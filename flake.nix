@@ -52,7 +52,7 @@
           inherit pkgs pname rs js;
           enable = true;
           inherit oldestSupportedVersion;
-          containerRelease = { registry = "ghcr.io/ev-estate"; };
+          containerRelease = { };
           gitignore.extra = ''
             ## Local TigerBeetle
             .tb/
@@ -276,14 +276,23 @@
         # Secret gitops owns — never baked here. `--print-required-vars` on the image is the
         # contract the gitops preflight diffs that Secret against.
         containerStd = v_flakes.container.implement {
-          inherit pkgs pname;
-          containers.invest-core = {
+          inherit pkgs;
+          containers.core = {
             port = corePort;
             # gRPC-only server: gitops swaps these httpGet probes for native `grpc` probes
             # (the standard grpc.health.v1 service answers them); the path is a required
             # contract placeholder.
             healthPath = "/";
             criticality = "normal";
+            secretEnv = {
+              DATABASE_URL = "required";
+              SENTRY_DSN = "optional";
+              CONCIERGE_CLIENT_SECRET = "optional";
+              CONCIERGE_TLS_CA_PEM = "optional";
+              SCOPE_LEDGER_TLS_CA_PEM = "optional";
+              SCOPE_LEDGER_TLS_CERT_PEM = "optional";
+              SCOPE_LEDGER_TLS_KEY_PEM = "optional";
+            };
             entrypoint = [ "/bin/invest-core" ];
             contents = [ investBins ];
             env = {
@@ -306,7 +315,7 @@
           };
           # The cabinet's BFF. Secrets (CONCIERGE_CLIENT_SECRET = concierge's
           # RP_CLIENT_SECRET_INVEST, SENTRY_DSN) arrive via the gitops Secret.
-          containers.invest-cabinet-backend = {
+          containers.cabinet-backend = {
             port = cabinetBackendPort;
             # The SHALLOW check on purpose: `healthPath` feeds all three kubelet probes, and
             # `/cabinet/api/health` dials invest-core and Postgres — with one replica, a
@@ -314,6 +323,7 @@
             # cabinet's "temporarily unavailable" banner (banking#355).
             healthPath = "/cabinet/api/health/live";
             criticality = "normal";
+            secretEnv = { DATABASE_URL = "required"; CONCIERGE_CLIENT_SECRET = "required"; SENTRY_DSN = "optional"; };
             entrypoint = [ "/bin/invest-cabinet-backend" ];
             contents = [ investBins ];
             env = {
@@ -337,12 +347,13 @@
           };
           # The cabinet's Next server, behind the ingress' `PathPrefix(/cabinet)`; the BFF's
           # `/cabinet/api` and `/cabinet/auth` prefixes go to the BFF ahead of it.
-          containers.invest-cabinet = {
+          containers.cabinet = {
             port = cabinetPort;
             # basePath mount: the app answers under /cabinet (a 3xx to the locale counts as
             # probe success), and the page renders without the BFF.
             healthPath = "/cabinet";
             criticality = "normal";
+            secretEnv = { };
             entrypoint = [ "${pkgs.nodejs}/bin/node" "${cabinetApp}/server.js" ];
             contents = [ pkgs.nodejs cabinetApp ];
             workingDir = "${cabinetApp}";
@@ -655,9 +666,9 @@
           nix run .#db            ensure the shared Postgres and the 'invest' database
           nix run .#tb            invest's local TigerBeetle on :3034
           nix run .#test          every check (clippy, tests against a throwaway Postgres + TigerBeetle, lock drift, the cabinet's tsc/eslint/i18n); -- --help lists them
-          nix build .#ev_invest-invest-core-container   the invest-core OCI image (containers.invest-core)
-          nix build .#ev_invest-invest-cabinet-backend-container   the cabinet BFF's OCI image
-          nix build .#ev_invest-invest-cabinet-container   the cabinet's OCI image (Next standalone)
+          nix build .#container-core   the invest-core OCI image (containers.core)
+          nix build .#container-cabinet-backend   the cabinet BFF's OCI image
+          nix build .#container-cabinet   the cabinet's OCI image (Next standalone)
           EOF
         '';
       in
