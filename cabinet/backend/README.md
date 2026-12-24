@@ -148,7 +148,9 @@ the fund has no weights. A building that analytics does not list is left out and
 
 When analytics is down, slower than 2 s, not configured, or answers against the contract, the
 answer is 503 with the code `exposure_unavailable`. A weight that is negative, above 1 or malformed
-refuses the whole answer, and so do weights that add up to more than 1. An answer of analytics is
+refuses the whole answer, and so do weights that add up to more than 1, more than 64 buildings in a
+fund, a building listed twice, a slug outside `[a-z0-9-]{1,64}`, a name outside 1–200 bytes, and an
+`as_of` that is not a calendar date. An answer of analytics is
 kept in memory for 5 minutes and a failure for 15 seconds, per replica; nothing is retried.
 
 Changed against banking: `admin/revenue` is the `fee` line of invest-core's
