@@ -27,7 +27,10 @@ use invest_domain::{
 };
 use uuid::Uuid;
 
-use crate::ports::approvals::{ApprovalState, Approvals};
+use crate::ports::{
+	approvals::{ApprovalState, Approvals},
+	page::{Page, PageRequest},
+};
 
 /// The policy port is READ-ONLY. There is deliberately no `set`: the only writer of
 /// `fee_policies` is the promotion of a scheduled [`FeePolicyChange`] (see
@@ -157,10 +160,10 @@ pub trait FeeAssessments: Repository<Aggregate = FeeAssessment> {
 	async fn charge(&self, assessment: &mut FeeAssessment, expected_accrued_at_unix: i64, now_unix: i64) -> Result<bool, DomainError>;
 
 	/// One investor's charges, newest first — the fee statement.
-	async fn list_by_user(&self, user: UserId) -> Result<Vec<AssessmentRecord>, DomainError>;
+	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError>;
 
 	/// Every charge against one fund, newest first — the operator's view.
-	async fn list_by_service(&self, service: &ServiceId) -> Result<Vec<AssessmentRecord>, DomainError>;
+	async fn list_by_service(&self, service: &ServiceId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError>;
 }
 #[async_trait]
 pub trait FeeSettlements: Repository<Aggregate = FeeSettlement> {
@@ -291,6 +294,7 @@ pub struct PositionAccrual {
 /// `charged_cash` differ exactly when a holding could not cover the charge.
 #[derive(Clone, Debug)]
 pub struct AssessmentRecord {
+	pub id: Uuid,
 	pub user: UserId,
 	pub service: ServiceId,
 	pub trigger: Trigger,

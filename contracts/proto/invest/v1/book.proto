@@ -127,11 +127,13 @@ message ListOpenOrdersRequest {
 message ListOrderHistoryRequest {
   string service = 1;  // empty = every allocation
   uint32 limit = 2;    // 0 = the server default (100); capped at 200
+  string cursor = 3;   // `next_cursor` of the previous page; empty = the first
 }
 
 message ListUserTradesRequest {
   string service = 1;  // empty = every allocation
   uint32 limit = 2;    // 0 = the server default (100); capped at 200
+  string cursor = 3;   // `next_cursor` of the previous page; empty = the first
 }
 
 message GetBookRequest {
@@ -217,6 +219,7 @@ message Order {
 
 message OrderList {
   repeated Order orders = 1;
+  string next_cursor = 2;  // ListOrderHistory only: opaque, empty on the last page
 }
 
 // One fill. On the public tape only `id`, `service`, `price`, `size`, `taker_side` and
@@ -237,6 +240,7 @@ message Trade {
 
 message TradeList {
   repeated Trade trades = 1;
+  string next_cursor = 2;  // ListUserTrades only: opaque, empty on the last page
 }
 
 // One aggregated price level of one side.

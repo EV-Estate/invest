@@ -28,7 +28,7 @@ use invest_domain::{
 	allocations::Allocation,
 	balance::{LedgerAccountKey, ServiceId},
 	book::{BookPolicy, CandleResolution, ClientOrderId, Locked, MatchingEngine, Order, OrderId, OrderKind, Price, Rejection, Side, Tif},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares},
 	users::UserId,
 };
@@ -43,6 +43,7 @@ use crate::{
 		ledger::Ledger,
 		money::{Hold, HoldState, MoneyKey, MoneyLedger, ReserveRequest, ScopeId, SubjectRef, VoidRequest},
 		nav::NavMarks,
+		page::{Page, PageRequest},
 		users::UserDirectory,
 	},
 };
@@ -149,9 +150,10 @@ impl BookFeed {
 pub async fn require_tradable(allocations: &dyn AllocationRegistry, service: &ServiceId, user: UserId) -> Result<Allocation, DomainError> {
 	let record = allocations_app::get_for(allocations, service, user, false).await?;
 	if !record.caller_access.permits_investing() {
-		return Err(DomainError::Precondition(format!(
-			"allocation '{service}' is not open to you for trading — an operator must grant you 'invest' access"
-		)));
+		return Err(DomainError::refused(
+			RefusalCode::AccessRequired,
+			format!("allocation '{service}' is not open to you for trading — an operator must grant you 'invest' access"),
+		));
 	}
 	Ok(record.allocation)
 }
@@ -336,7 +338,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 	// An order escrows money the moment it is recorded; a suspended holder may cancel but
 	// not place. Checked first, before any read that costs a round trip to a ledger.
 	if ports.users.standing(user).await?.is_some_and(|standing| !standing.active) {
-		return Err(DomainError::Forbidden("account is suspended".into()));
+		return Err(DomainError::refused(RefusalCode::AccountSuspended, "account is suspended"));
 	}
 	let allocation = require_tradable(ports.allocations, &request.service, user).await?;
 	let policy = policy(ports.store, &request.service).await?.policy;
@@ -374,7 +376,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 			funds_app::require_auth_subject(ports.users, user).await?;
 			let holding = ports.ledger.balance(&LedgerAccountKey::UserShares(request.service.clone(), user)).await?;
 			if Shares::from_base_units(holding.available()) < size.shares() {
-				return Err(DomainError::Validation("insufficient units to sell".into()));
+				return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to sell"));
 			}
 			(Locked::Units(size.shares()), None)
 		}
@@ -488,11 +490,11 @@ pub async fn cancel_order(store: &dyn BookStore, relay: &Notify, feed: &BookFeed
 pub async fn list_open_orders(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>) -> Result<Vec<OrderRecord>, DomainError> {
 	store.list_open(user, service).await
 }
-pub async fn list_order_history(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError> {
-	store.list_history(user, service, limit).await
+pub async fn list_order_history(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError> {
+	store.list_history(user, service, page).await
 }
-pub async fn list_user_trades(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError> {
-	store.list_user_trades(user, service, limit).await
+pub async fn list_user_trades(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError> {
+	store.list_user_trades(user, service, page).await
 }
 pub async fn list_trades(store: &dyn BookStore, service: &ServiceId, limit: u32) -> Result<Vec<TradeRecord>, DomainError> {
 	store.list_trades(service, limit).await

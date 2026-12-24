@@ -48,14 +48,14 @@ use crate::{
 	application::book::{self as book_app, BookPorts, BookSnapshotView, PlaceOrderRequest, StreamSlot, WatchFrame, WatchStreams},
 	ports::{
 		book::{BookLevel, BookPolicyRecord, Candle, OrderRecord, PendingTakerFeeRise, TakerFeeChange, TradeRecord, UserTrade},
+		page::PageRequest,
 		users::UserStanding,
 	},
 	services::support::{active_caller, caller_id, holds_permission, map_err, optional, require_permission, unix_now},
 };
 
-const DEFAULT_LIST_LIMIT: u32 = 100;
-const MAX_LIST_LIMIT: u32 = 200;
 const DEFAULT_TAPE_LIMIT: u32 = 50;
+const MAX_TAPE_LIMIT: u32 = 200;
 const DEFAULT_DEPTH: u32 = 20;
 const MAX_DEPTH: u32 = 50;
 /// How many public trades ride on each `WatchBook` frame.
@@ -152,6 +152,7 @@ impl BookService for BookSvc {
 		let records = book_app::list_open_orders(self.state.book.as_ref(), user, service.as_ref()).await.map_err(map_err)?;
 		Ok(Response::new(pb::OrderList {
 			orders: records.iter().map(|record| order_to_proto(record, true)).collect(),
+			next_cursor: String::new(),
 		}))
 	}
 
@@ -159,10 +160,11 @@ impl BookService for BookSvc {
 		let user = caller_id(&request)?;
 		let req = request.get_ref();
 		let service = parse_service_filter(&req.service)?;
-		let limit = bounded(req.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
-		let records = book_app::list_order_history(self.state.book.as_ref(), user, service.as_ref(), limit).await.map_err(map_err)?;
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let records = book_app::list_order_history(self.state.book.as_ref(), user, service.as_ref(), &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::OrderList {
-			orders: records.iter().map(|record| order_to_proto(record, true)).collect(),
+			orders: records.items.iter().map(|record| order_to_proto(record, true)).collect(),
+			next_cursor: records.next_cursor(),
 		}))
 	}
 
@@ -170,10 +172,11 @@ impl BookService for BookSvc {
 		let user = caller_id(&request)?;
 		let req = request.get_ref();
 		let service = parse_service_filter(&req.service)?;
-		let limit = bounded(req.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
-		let trades = book_app::list_user_trades(self.state.book.as_ref(), user, service.as_ref(), limit).await.map_err(map_err)?;
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let trades = book_app::list_user_trades(self.state.book.as_ref(), user, service.as_ref(), &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::TradeList {
-			trades: trades.iter().map(user_trade_to_proto).collect(),
+			trades: trades.items.iter().map(user_trade_to_proto).collect(),
+			next_cursor: trades.next_cursor(),
 		}))
 	}
 
@@ -198,10 +201,11 @@ impl BookService for BookSvc {
 	async fn list_trades(&self, request: Request<pb::ListTradesRequest>) -> Result<Response<pb::TradeList>, Status> {
 		let service = ServiceId::parse(&request.get_ref().service).map_err(map_err)?;
 		self.visible(&request, &service).await?;
-		let limit = bounded(request.get_ref().limit, DEFAULT_TAPE_LIMIT, MAX_LIST_LIMIT);
+		let limit = bounded(request.get_ref().limit, DEFAULT_TAPE_LIMIT, MAX_TAPE_LIMIT);
 		let trades = book_app::list_trades(self.state.book.as_ref(), &service, limit).await.map_err(map_err)?;
 		Ok(Response::new(pb::TradeList {
 			trades: trades.iter().map(public_trade_to_proto).collect(),
+			next_cursor: String::new(),
 		}))
 	}
 
@@ -646,9 +650,9 @@ mod tests {
 
 	#[test]
 	fn list_limits_default_and_cap() {
-		assert_eq!(bounded(0, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT), DEFAULT_LIST_LIMIT);
-		assert_eq!(bounded(7, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT), 7);
-		assert_eq!(bounded(10_000, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT), MAX_LIST_LIMIT);
+		assert_eq!(bounded(0, DEFAULT_TAPE_LIMIT, MAX_TAPE_LIMIT), DEFAULT_TAPE_LIMIT);
+		assert_eq!(bounded(7, DEFAULT_TAPE_LIMIT, MAX_TAPE_LIMIT), 7);
+		assert_eq!(bounded(10_000, DEFAULT_TAPE_LIMIT, MAX_TAPE_LIMIT), MAX_TAPE_LIMIT);
 	}
 
 	#[test]

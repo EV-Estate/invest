@@ -169,6 +169,9 @@ pub enum ApprovalsError {
 	/// The person confirms their sign-in again; the same request never passes.
 	#[error("concierge wants a fresh sign-in: {0}")]
 	ReauthRequired(String),
+	/// Without the requester too few active owners are left to decide.
+	#[error("concierge has too few owners to ask: {0}")]
+	NotEnoughOwners(String),
 	/// The namespace's cap on live proposals in one scope.
 	#[error("concierge is at its limit: {0}")]
 	Throttled(String),

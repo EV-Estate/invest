@@ -26,7 +26,7 @@ use invest_core::{
 	},
 	infrastructure::book::PgBook,
 	ports::{
-		AllocationRegistry,
+		AllocationRegistry, PageRequest,
 		book::{BookStore, OrderEscrow, OrderRecord, PlaceOutcome},
 		ledger::LedgerTransfer,
 		money::{AccountLabel, HoldState, MoneyEventKind, MoneyKey, MoneyLedger, Refusal, ReserveRequest, ScopeId, SubjectRef},
@@ -37,7 +37,7 @@ use invest_domain::{
 	allocations::{AllocationAccess, AllocationBacking, AllocationIcon},
 	balance::{LedgerAccountKey, ServiceId, TransferCode},
 	book::{BookPolicy, CancelReason, CandleResolution, ClientOrderId, Locked, Order, OrderId, OrderKind, OrderState, Price, PriceTimeEngine, Side, Tif},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	issuance::{IdempotencyKey, UnitHolder},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
@@ -316,9 +316,9 @@ async fn a_crossing_limit_buy_settles_delivery_versus_payment_with_the_takers_fe
 	let tape = book_app::list_trades(&h.book, &service, 10).await.unwrap();
 	assert_eq!(tape.len(), 1);
 	assert_eq!((tape[0].trade.price, tape[0].trade.size, tape[0].trade.taker_side), (price("1.5"), shares("10"), Side::Buy));
-	let mine = book_app::list_user_trades(&h.book, buyer, Some(&service), 10).await.unwrap();
+	let mine = book_app::list_user_trades(&h.book, buyer, Some(&service), &PageRequest::default()).await.unwrap().items;
 	assert_eq!((mine[0].side, mine[0].order_id, mine[0].fee), (Side::Buy, bid.order.id(), usdt("0.15")));
-	let theirs = book_app::list_user_trades(&h.book, seller, Some(&service), 10).await.unwrap();
+	let theirs = book_app::list_user_trades(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items;
 	assert_eq!(
 		(theirs[0].side, theirs[0].order_id, theirs[0].fee),
 		(Side::Sell, ask.order.id(), Usdt::ZERO),
@@ -331,7 +331,10 @@ async fn a_crossing_limit_buy_settles_delivery_versus_payment_with_the_takers_fe
 	assert_eq!(snapshot.change_24h_pct.as_deref(), Some("0.00"), "one trade: the reference is itself");
 	assert!(snapshot.revision >= 2, "a placement and a fill each bumped the revision");
 	assert_eq!(book_app::list_open_orders(&h.book, seller, None).await.unwrap().len(), 0);
-	assert_eq!(book_app::list_order_history(&h.book, seller, Some(&service), 10).await.unwrap().len(), 1);
+	assert_eq!(
+		book_app::list_order_history(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
 }
 
 #[tokio::test]
@@ -438,8 +441,14 @@ async fn a_post_only_order_rests_or_is_refused_and_a_self_trade_is_refused() {
 	let err = buy_result(&h, seller, &service, "1", "1").await.unwrap_err();
 	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("own")), "got {err:?}");
 	// Nothing was recorded for either refusal.
-	assert_eq!(book_app::list_order_history(&h.book, buyer, Some(&service), 10).await.unwrap().len(), 1);
-	assert_eq!(book_app::list_order_history(&h.book, seller, Some(&service), 10).await.unwrap().len(), 1);
+	assert_eq!(
+		book_app::list_order_history(&h.book, buyer, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
+	assert_eq!(
+		book_app::list_order_history(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
 }
 
 async fn buy_result(h: &Harness, user: UserId, service: &ServiceId, at: &str, size: &str) -> Result<OrderRecord, DomainError> {
@@ -566,8 +575,11 @@ async fn a_buy_banking_will_not_hold_is_refused_and_never_recorded() {
 	h.money.refuse("Reserve", Refusal::MandateRequired);
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
 	h.money.serve("Reserve");
-	assert!(matches!(&err, DomainError::Precondition(reason) if reason == "mandate_required"), "got {err:?}");
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty());
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::MandateRequired, message: reason } if reason == "mandate_required"),
+		"got {err:?}"
+	);
+	assert!(book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty());
 	assert_eq!(cash_of(&h, buyer), usdt("100"));
 }
 
@@ -730,7 +742,10 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	// Access: `view` may look but not trade; `hidden` cannot even find the book.
 	h.allocations.set_access(&service, AllocationAccess::View).await.unwrap();
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("invest")), "got {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::AccessRequired, message: ref m } if m.contains("invest")),
+		"got {err:?}"
+	);
 	book_app::require_visible(&h.allocations, &service, seller, false).await.unwrap();
 	h.allocations.set_access(&service, AllocationAccess::Hidden).await.unwrap();
 	assert!(matches!(
@@ -755,7 +770,16 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	h.users.record(seller, &UserStanding { active: false, permissions: None }, Some(&subject)).await.unwrap();
 	let refused = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await;
 	h.users.record(seller, &UserStanding { active: true, permissions: None }, Some(&subject)).await.unwrap();
-	assert!(matches!(refused, Err(DomainError::Forbidden(_))), "got {refused:?}");
+	assert!(
+		matches!(
+			refused,
+			Err(DomainError::Refused {
+				code: RefusalCode::AccountSuspended,
+				..
+			})
+		),
+		"got {refused:?}"
+	);
 }
 
 #[tokio::test]
@@ -779,13 +803,19 @@ async fn the_grid_and_the_balance_are_checked_before_anything_is_written() {
 		"a limit order needs a price"
 	);
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "11").await.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("units")), "more units than held: {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::InsufficientUnits, message: ref m } if m.contains("units")),
+		"more units than held: {err:?}"
+	);
 	// More cash than the compartment holds is banking's refusal of the hold.
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "11").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m == "insufficient_funds"), "more cash than held: {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::InsufficientFunds, message: ref m } if m == "insufficient_funds"),
+		"more cash than held: {err:?}"
+	);
 	assert_eq!(cash_of(&h, buyer), usdt("10"));
-	assert!(book_app::list_order_history(&h.book, seller, None, 10).await.unwrap().is_empty());
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty());
+	assert!(book_app::list_order_history(&h.book, seller, None, &PageRequest::default()).await.unwrap().items.is_empty());
+	assert!(book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty());
 }
 
 #[tokio::test]
@@ -1027,7 +1057,10 @@ async fn a_buy_that_fails_after_its_hold_releases_the_hold() {
 	h.money.outage("GetHold", 1);
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "10").await.unwrap_err();
 	assert!(matches!(err, DomainError::Repository(_)), "{err:?}");
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty(), "nothing written");
+	assert!(
+		book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty(),
+		"nothing written"
+	);
 	assert_eq!(cash_of(&h, buyer), usdt("100"), "the hold was released");
 }
 
@@ -1046,8 +1079,11 @@ async fn a_seller_banking_cannot_name_may_not_sell() {
 		.unwrap();
 
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("money ledger")), "{err:?}");
-	assert!(book_app::list_order_history(&h.book, seller, None, 10).await.unwrap().is_empty());
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::AccountPending, message: ref m } if m.contains("money ledger")),
+		"{err:?}"
+	);
+	assert!(book_app::list_order_history(&h.book, seller, None, &PageRequest::default()).await.unwrap().items.is_empty());
 }
 
 /// How many `order_released` facts the book wrote for an order — each one a void the relay

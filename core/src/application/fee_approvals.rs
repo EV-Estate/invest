@@ -25,7 +25,7 @@
 use std::time::Duration;
 
 use invest_domain::{
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::{FeePolicy, FeePolicyChangeId, FeePolicyChangeState},
 };
 use tracing::{error, info, warn};
@@ -160,7 +160,8 @@ pub struct FeeApprovalPorts<'a> {
 ///
 /// Anything short of an opened, matching proposal closes the change `rejected` and answers
 /// why ([`DomainError::Precondition`]; [`reauth_required`] when concierge did not take the
-/// proof). The proof is not kept, so a change that is not proposed here never is.
+/// proof, [`RefusalCode::NotEnoughOwners`] when too few owners are left to ask). The proof
+/// is not kept, so a change that is not proposed here never is.
 pub async fn propose(ports: &FeeApprovalPorts<'_>, change: FeePolicyChange, requested_by: &str, proof: &UserProof) -> Result<FeePolicyChange, DomainError> {
 	let current = ports.policies.find(&change.service).await?;
 	let fields = proposal_fields(&change, current.as_ref())?;
@@ -199,6 +200,14 @@ pub async fn propose(ports: &FeeApprovalPorts<'_>, change: FeePolicyChange, requ
 			info!(change_id = %change.id, "fee approvals: concierge did not take the requester's proof: {why}");
 			ports.changes.close_unapproved(change.id, None, "the requester's confirmed sign-in was not accepted").await?;
 			Err(reauth_required("confirm your sign-in again and submit the change again"))
+		}
+		Err(ApprovalsError::NotEnoughOwners(why)) => {
+			warn!(change_id = %change.id, "fee approvals: too few owners besides the requester: {why}");
+			ports.changes.close_unapproved(change.id, None, "too few active owners besides the requester").await?;
+			Err(DomainError::refused(
+				RefusalCode::NotEnoughOwners,
+				"the change was not put to the owners: too few active owners besides you can decide it",
+			))
 		}
 		Err(ApprovalsError::Refused(why)) => {
 			error!(change_id = %change.id, "fee approvals: concierge refused the proposal: {why}");
@@ -307,7 +316,7 @@ async fn report(
 				ports.changes.note_approval_state(change, state, None).await?;
 			}
 		}
-		Err(ApprovalsError::Refused(why) | ApprovalsError::ReauthRequired(why)) => {
+		Err(ApprovalsError::Refused(why) | ApprovalsError::ReauthRequired(why) | ApprovalsError::NotEnoughOwners(why)) => {
 			error!(%approval_id, ?outcome, "fee approvals: concierge refused the outcome, so it holds none for this proposal: {why}");
 		}
 		Err(err @ (ApprovalsError::Unavailable(_) | ApprovalsError::Throttled(_))) => {

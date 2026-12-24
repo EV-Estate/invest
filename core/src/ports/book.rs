@@ -27,7 +27,10 @@ use invest_domain::{
 };
 use uuid::Uuid;
 
-use crate::ports::money::{HoldId, ScopeId};
+use crate::ports::{
+	money::{HoldId, ScopeId},
+	page::{Page, PageRequest},
+};
 
 /// Whether an order row exists — the one question the hold reaper asks of the book, so it
 /// can be tested without a whole [`BookStore`].
@@ -108,11 +111,11 @@ pub trait BookStore: Send + Sync {
 	/// The caller's resting orders, oldest first, optionally on one allocation.
 	async fn list_open(&self, user: UserId, service: Option<&ServiceId>) -> Result<Vec<OrderRecord>, DomainError>;
 
-	/// The caller's orders in every state, newest first, at most `limit`.
-	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError>;
+	/// The caller's orders in every state, newest first.
+	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError>;
 
-	/// The caller's own fills from either side, newest first, at most `limit`.
-	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError>;
+	/// The caller's own fills from either side, newest first.
+	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError>;
 
 	/// The aggregated book: `depth` levels a side plus the tape's last trade and the
 	/// trailing-day figures.

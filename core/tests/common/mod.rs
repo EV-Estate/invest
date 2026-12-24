@@ -27,7 +27,7 @@ use invest_core::{
 	application::{
 		book::{BookFeed, WatchStreams},
 		fees as fee_app,
-		funds::FundPorts,
+		funds::{self as funds_app, FundPorts, RedeemRequest, SubscribeRequest},
 		issuance::IssueUnitsRequest,
 	},
 	infrastructure::{
@@ -49,7 +49,12 @@ use invest_core::{
 		tigerbeetle::TigerBeetle,
 		users::PgUsers,
 	},
-	ports::{fees::FeePorts, ledger::Ledger, users::UserStanding},
+	ports::{
+		RedemptionRepository, SubscriptionRecord, SubscriptionRepository,
+		fees::FeePorts,
+		ledger::Ledger,
+		users::{UserDirectory, UserStanding},
+	},
 };
 use invest_domain::{
 	authz::Permission,
@@ -59,6 +64,7 @@ use invest_domain::{
 	fees::{FeeAssessment, FeeSettlement, Trigger},
 	issuance::{IdempotencyKey, UnitHolder},
 	money::{Shares, Usdt},
+	redemptions::Redemption,
 	users::UserId,
 };
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, migrate::MigrateError, postgres::PgPoolOptions};
@@ -365,6 +371,31 @@ pub fn mint_request(service: &ServiceId, holder: UnitHolder, units: &str, cost_b
 /// A fresh idempotency key — a settlement the test means as new.
 pub fn fresh_key() -> IdempotencyKey {
 	IdempotencyKey::parse(&format!("itest-{}", uuid::Uuid::new_v4())).unwrap()
+}
+/// A subscription that carries no key — for a test that is not about retries.
+pub async fn subscribe(
+	ports: &FundPorts<'_>,
+	subscriptions: &dyn SubscriptionRepository,
+	users: &dyn UserDirectory,
+	user: UserId,
+	service: ServiceId,
+	cash: Usdt,
+	now: i64,
+) -> Result<SubscriptionRecord, DomainError> {
+	funds_app::subscribe(ports, subscriptions, users, user, SubscribeRequest { service, cash, key: None }, now).await
+}
+/// A redemption that carries no key — for a test that is not about retries.
+pub async fn request_redemption(
+	ports: &FundPorts<'_>,
+	redemptions: &dyn RedemptionRepository,
+	users: &dyn UserDirectory,
+	user: UserId,
+	service: ServiceId,
+	units: Shares,
+	now: i64,
+) -> Result<Redemption, DomainError> {
+	let request = RedeemRequest { service, units, key: None };
+	funds_app::request_redemption(ports, redemptions, users, user, request, now).await.map(|record| record.redemption)
 }
 /// Settle `service`'s fee class (all of it when `units` is `None`) as `settler`, under `key`,
 /// through the use case the operator's RPC runs — without draining the relay.

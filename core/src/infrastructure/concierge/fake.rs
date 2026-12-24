@@ -272,6 +272,11 @@ impl InMemoryApprovals {
 		self.lock().refuse_proof = why.map(str::to_owned);
 	}
 
+	/// While set, `Propose` finds too few owners besides the requester.
+	pub fn too_few_owners(&self, few: bool) {
+		self.lock().too_few_owners = few;
+	}
+
 	/// While set, every call answers UNAVAILABLE.
 	pub fn outage(&self, down: bool) {
 		self.lock().down = down;
@@ -426,6 +431,7 @@ struct ApprovalsState {
 	proofs: Vec<String>,
 	refuse: Option<String>,
 	refuse_proof: Option<String>,
+	too_few_owners: bool,
 	down: bool,
 }
 
@@ -444,6 +450,9 @@ impl Approvals for InMemoryApprovals {
 		guard.proofs.push(proof.token().to_owned());
 		if let Some(why) = &guard.refuse_proof {
 			return Err(ApprovalsError::ReauthRequired(format!("reauth_required: {why}")));
+		}
+		if guard.too_few_owners {
+			return Err(ApprovalsError::NotEnoughOwners("not_enough_owners_besides_initiator: (fake)".into()));
 		}
 		if let Some(why) = &guard.refuse {
 			return Err(ApprovalsError::Refused(why.clone()));

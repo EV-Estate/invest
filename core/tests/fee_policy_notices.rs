@@ -17,7 +17,7 @@ use invest_core::{
 	application::{
 		allocations as allocations_app, fee_approvals,
 		fee_notices::{self, MAX_ATTEMPTS},
-		fees as fee_app, funds as funds_app,
+		fees as fee_app,
 	},
 	infrastructure::{
 		concierge::{fake::InMemoryNotifier, notices::UnconfiguredNotifier},
@@ -117,7 +117,7 @@ async fn holder(h: &Harness, service: &ServiceId, member: bool) -> UserId {
 	let user = common::active_user(&e.users).await;
 	let amount = Usdt::parse_decimal("1000").unwrap();
 	e.money.fund(&ScopeId::invest(), &common::auth_subject(user), amount);
-	funds_app::subscribe(&e.fund_ports(), &e.subscriptions, &e.users, user, service.clone(), amount, now())
+	common::subscribe(&e.fund_ports(), &e.subscriptions, &e.users, user, service.clone(), amount, now())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&e.relay, &e.pool).await;

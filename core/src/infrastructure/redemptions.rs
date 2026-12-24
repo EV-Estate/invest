@@ -14,9 +14,10 @@ use async_trait::async_trait;
 use invest_domain::{
 	architecture::{Reader, Repository},
 	balance::{LedgerAccountKey, ServiceId},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	redemptions::{Redemption, RedemptionId, RedemptionState},
+	request_key::RequestKey,
 	users::UserId,
 };
 use sqlx::{PgConnection, PgPool};
@@ -24,12 +25,15 @@ use uuid::Uuid;
 
 use crate::{
 	infrastructure::{fee_accrual, outbox},
-	ports::{AwaitingOperation, QueuedRedemption, RedemptionRecord, RedemptionRepository, ledger::Ledger},
+	ports::{AwaitingOperation, Opened, Page, PageRequest, QueuedRedemption, RedemptionRecord, RedemptionRepository, ledger::Ledger, page::unknown_cursor},
 };
 
 const SELECT_BY_ID: &str = "SELECT id, user_id, service, units, nav, cash, state, failure_reason FROM redemptions WHERE id = $1";
 const SELECT_BY_ID_FOR_UPDATE: &str = "SELECT id, user_id, service, units, nav, cash, state, failure_reason FROM redemptions WHERE id = $1 FOR UPDATE";
-const SELECT_BY_USER: &str = "SELECT id, user_id, service, units, nav, cash, state, failure_reason FROM redemptions WHERE user_id = $1 ORDER BY created_at DESC";
+const SELECT_BY_KEY: &str = "SELECT id, user_id, service, units, nav, cash, state, failure_reason FROM redemptions WHERE user_id = $1 AND idempotency_key = $2";
+const SELECT_BY_USER: &str = "SELECT id, user_id, service, units, nav, cash, state, failure_reason FROM redemptions WHERE user_id = $1 \
+	   AND ($2::uuid IS NULL OR (created_at, id) < ((SELECT created_at FROM redemptions WHERE id = $2 AND user_id = $1), $2)) \
+	 ORDER BY created_at DESC, id DESC LIMIT $3";
 
 pub struct PgRedemptions {
 	pool: PgPool,
@@ -113,19 +117,34 @@ fn repo_err(err: sqlx::Error) -> DomainError {
 	DomainError::Repository(err.to_string())
 }
 
-async fn insert_row(conn: &mut PgConnection, redemption: &Redemption) -> Result<(), DomainError> {
-	sqlx::query("INSERT INTO redemptions (id, user_id, service, units, nav, cash, state) VALUES ($1, $2, $3, $4, $5, $6, $7)")
-		.bind(redemption.id().raw())
-		.bind(redemption.user().raw())
-		.bind(redemption.service().as_str())
-		.bind(redemption.units().base_units().to_string())
-		.bind(redemption.nav().map(|n| n.base_units().to_string()))
-		.bind(redemption.cash().map(|c| c.base_units().to_string()))
-		.bind(redemption.state().as_str())
-		.execute(&mut *conn)
+/// `false` when the user's `key` already names another redemption: nothing was written.
+async fn insert_row(conn: &mut PgConnection, redemption: &Redemption, key: Option<RequestKey>) -> Result<bool, DomainError> {
+	let written = sqlx::query(
+		"INSERT INTO redemptions (id, user_id, service, units, nav, cash, state, idempotency_key) \
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+	)
+	.bind(redemption.id().raw())
+	.bind(redemption.user().raw())
+	.bind(redemption.service().as_str())
+	.bind(redemption.units().base_units().to_string())
+	.bind(redemption.nav().map(|n| n.base_units().to_string()))
+	.bind(redemption.cash().map(|c| c.base_units().to_string()))
+	.bind(redemption.state().as_str())
+	.bind(key.map(RequestKey::raw))
+	.execute(&mut *conn)
+	.await
+	.map_err(repo_err)?;
+	Ok(written.rows_affected() == 1)
+}
+
+async fn find_by_key(conn: &mut PgConnection, user: UserId, key: RequestKey) -> Result<Option<RedemptionRecord>, DomainError> {
+	let row = sqlx::query_as::<_, RedemptionRow>(SELECT_BY_KEY)
+		.bind(user.raw())
+		.bind(key.raw())
+		.fetch_optional(conn)
 		.await
 		.map_err(repo_err)?;
-	Ok(())
+	row.map(RedemptionRow::into_record).transpose()
 }
 
 /// Persist a state transition — `state`, and `nav`/`cash` set at settle. We hold the row
@@ -264,7 +283,7 @@ pub(crate) async fn oldest_awaiting_age_secs(pool: &PgPool) -> Result<i64, Domai
 
 #[async_trait]
 impl RedemptionRepository for PgRedemptions {
-	async fn open(&self, redemption: &mut Redemption) -> Result<(), DomainError> {
+	async fn open(&self, redemption: &mut Redemption, key: Option<RequestKey>) -> Result<Opened<RedemptionRecord>, DomainError> {
 		let mut tx = self.pool.begin().await.map_err(repo_err)?;
 		let (user, service) = (redemption.user(), redemption.service().clone());
 		// Serialize the requests on this holding, then decide on what is free once the
@@ -278,15 +297,30 @@ impl RedemptionRepository for PgRedemptions {
 			.execute(&mut *tx)
 			.await
 			.map_err(repo_err)?;
+		if let Some(key) = key
+			&& let Some(existing) = find_by_key(&mut tx, user, key).await?
+		{
+			return Ok(Opened::Existing(existing));
+		}
 		let available = self.ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?.available();
 		let claimed = outbox::units_in_flight(&mut tx, user.raw(), service.as_str()).await?;
 		if available.saturating_sub(claimed) < redemption.units().base_units() {
-			return Err(DomainError::Validation("insufficient units to redeem".into()));
+			return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to redeem"));
 		}
-		insert_row(&mut tx, redemption).await?;
+		if !insert_row(&mut tx, redemption, key).await? {
+			// The lock above is per product: a request for another product under the same key
+			// passed the lookup beside this one, and the unique index let only one in.
+			let existing = match key {
+				Some(key) => find_by_key(&mut tx, user, key).await?,
+				None => None,
+			};
+			return existing
+				.map(Opened::Existing)
+				.ok_or_else(|| DomainError::Repository(format!("redemption {} was not written and its key names no other", redemption.id())));
+		}
 		outbox::drain_to_outbox(&mut tx, redemption, true).await?;
 		tx.commit().await.map_err(repo_err)?;
-		Ok(())
+		Ok(Opened::New)
 	}
 
 	async fn settle(&self, id: RedemptionId, nav: Nav) -> Result<Redemption, DomainError> {
@@ -380,13 +414,21 @@ impl RedemptionRepository for PgRedemptions {
 		row.map(RedemptionRow::into_domain).transpose()
 	}
 
-	async fn list_by_user(&self, user: UserId) -> Result<Vec<RedemptionRecord>, DomainError> {
+	async fn find_by_key(&self, user: UserId, key: RequestKey) -> Result<Option<RedemptionRecord>, DomainError> {
+		let mut conn = self.pool.acquire().await.map_err(repo_err)?;
+		find_by_key(&mut conn, user, key).await
+	}
+
+	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<RedemptionRecord>, DomainError> {
 		let rows = sqlx::query_as::<_, RedemptionRow>(SELECT_BY_USER)
 			.bind(user.raw())
+			.bind(page.cursor())
+			.bind(page.rows())
 			.fetch_all(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter().map(RedemptionRow::into_record).collect()
+		let records = rows.into_iter().map(RedemptionRow::into_record).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.redemption.id().raw())
 	}
 
 	async fn list_queued(&self) -> Result<Vec<QueuedRedemption>, DomainError> {
@@ -397,17 +439,33 @@ impl RedemptionRepository for PgRedemptions {
 		.fetch_all(&self.pool)
 		.await
 		.map_err(repo_err)?;
-		rows.into_iter()
-			.map(|r| {
-				Ok(QueuedRedemption {
-					id: RedemptionId::from_raw(r.id),
-					user_id: UserId::from_raw(r.user_id),
-					service: ServiceId::parse(&r.service)?,
-					units: Shares::from_base_units(parse_units(&r.units, "redemption units")?),
-					created_at: r.created_at,
-				})
-			})
-			.collect()
+		rows.into_iter().map(QueuedRow::into_domain).collect()
+	}
+
+	async fn queue_page(&self, page: &PageRequest) -> Result<Page<QueuedRedemption>, DomainError> {
+		if let Some(cursor) = page.cursor() {
+			let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM redemptions WHERE id = $1)")
+				.bind(cursor)
+				.fetch_one(&self.pool)
+				.await
+				.map_err(repo_err)?;
+			if !known {
+				return Err(unknown_cursor());
+			}
+		}
+		let rows = sqlx::query_as::<_, QueuedRow>(
+			"SELECT id, user_id, service, units, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at \
+			 FROM redemptions WHERE state = 'queued' \
+			   AND ($1::uuid IS NULL OR (redemptions.created_at, id) > ((SELECT r.created_at FROM redemptions r WHERE r.id = $1), $1)) \
+			 ORDER BY redemptions.created_at ASC, id ASC LIMIT $2",
+		)
+		.bind(page.cursor())
+		.bind(page.rows())
+		.fetch_all(&self.pool)
+		.await
+		.map_err(repo_err)?;
+		let queued = rows.into_iter().map(QueuedRow::into_domain).collect::<Result<Vec<_>, _>>()?;
+		Ok(page.cut(queued, |item| item.id.raw()))
 	}
 }
 
@@ -419,4 +477,16 @@ struct QueuedRow {
 	service: String,
 	units: String,
 	created_at: i64,
+}
+
+impl QueuedRow {
+	fn into_domain(self) -> Result<QueuedRedemption, DomainError> {
+		Ok(QueuedRedemption {
+			id: RedemptionId::from_raw(self.id),
+			user_id: UserId::from_raw(self.user_id),
+			service: ServiceId::parse(&self.service)?,
+			units: Shares::from_base_units(parse_units(&self.units, "redemption units")?),
+			created_at: self.created_at,
+		})
+	}
 }

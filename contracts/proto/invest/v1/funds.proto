@@ -31,6 +31,24 @@ package invest.v1;
 // `scope_frozen`, …), its verdict on an approval (`approval_rejected`, `approval_expired`,
 // `proposal_refused`, …), or one of invest's own (`units_unavailable`,
 // `money_ledger_unavailable`, `not_found`, `refused`).
+//
+// A refusal a client must tell apart carries its code in the `x-invest-error-code` response
+// metadata (`invest_domain::error::RefusalCode`); the status message is prose.
+//
+// RETRIES. Subscribe and Redeem take an `idempotency_key`: a UUID the client makes for one
+// intent, in the hyphenated form of exactly 36 characters (else INVALID_ARGUMENT,
+// `invalid_idempotency_key`). It is unique per caller and operation, and remembered for good.
+//   - The same key on the same terms answers the record the first call made, as it stands
+//     now, and creates nothing. One the first call left without banking's answer is carried on.
+//     A subscription banking refused answers the same refusal again.
+//   - The same key with another service or amount is ALREADY_EXISTS, `idempotency_conflict`.
+//   - A refusal before anything is recorded leaves the key unused.
+// An EMPTY key is accepted, for a client older than the field: every such call is a new
+// request. The cabinet BFF never sends one.
+//
+// PAGES. A list takes `limit` (0 = 100, at most 200) and `cursor` (empty = the first page) and
+// answers `next_cursor` (empty = the last page). The cursor is opaque and belongs to the
+// list and the caller it was given to; any other is INVALID_ARGUMENT, `invalid_cursor`.
 service FundsService {
   // Subscribe `amount` of the caller's compartment in the product's scope into a fund,
   // minting units at the current NAV. Returns the subscription; its units land once the
@@ -102,20 +120,28 @@ service FundsService {
 message SubscribeRequest {
   string service = 1;  // the fund/service id
   string amount = 2;   // decimal USDT to subscribe (cash in)
+  string idempotency_key = 3;  // see RETRIES above
 }
 
-message ListSubscriptionsRequest {}
+message ListSubscriptionsRequest {
+  uint32 limit = 1;   // see PAGES above
+  string cursor = 2;
+}
 
 message RedeemRequest {
   string service = 1;  // the fund/service id
   string units = 2;    // decimal units to redeem
+  string idempotency_key = 3;  // see RETRIES above
 }
 
 message CancelRedemptionRequest {
   string redemption_id = 1;
 }
 
-message ListRedemptionsRequest {}
+message ListRedemptionsRequest {
+  uint32 limit = 1;   // see PAGES above
+  string cursor = 2;
+}
 
 message SettleRedemptionRequest {
   string redemption_id = 1;
@@ -141,7 +167,10 @@ message ResolveAwaitingRedemptionRequest {
   string operation_id = 4;
 }
 
-message ListRedemptionQueueRequest {}
+message ListRedemptionQueueRequest {
+  uint32 limit = 1;   // see PAGES above
+  string cursor = 2;
+}
 
 // One queued redemption for the operator queue. `created_at` is unix seconds.
 message RedemptionQueueItem {
@@ -158,6 +187,7 @@ message RedemptionQueueItem {
 
 message RedemptionQueue {
   repeated RedemptionQueueItem items = 1;
+  string next_cursor = 2;
 }
 
 message GetPositionRequest {
@@ -185,9 +215,10 @@ message ListFundNavHistoryRequest {
 // of the NAV mark used (0 when the fund is on the bootstrap seed NAV).
 message Position {
   string service = 1;
-  string units = 2;       // units held free in the holding (decimal)
+  // Units in the holding (decimal). Those a pending redemption will burn are still counted.
+  string units = 2;
   string nav = 3;         // current NAV per share (decimal USDT)
-  string value = 4;       // units × nav (decimal USDT)
+  string value = 4;       // (units + units_in_orders) × nav (decimal USDT)
   string cost_basis = 5;  // net cash invested, average cost (decimal USDT)
   string pnl = 6;         // value − cost_basis (signed decimal USDT)
   int64 nav_as_of = 7;    // unix seconds of the NAV mark (0 = seed NAV)
@@ -195,6 +226,11 @@ message Position {
   // Still theirs — `value` and `pnl` price `units + units_in_orders` — but not free to
   // redeem or sell again until the order fills or is cancelled.
   string units_in_orders = 8;
+  // What the holder may redeem or sell now, and everything else they own: units in resting
+  // sell orders, in pending redemptions, and claimed by a request the relay has not
+  // applied yet. `units_free + units_committed = units + units_in_orders`.
+  string units_free = 9;
+  string units_committed = 10;
 }
 
 message PositionList {
@@ -217,6 +253,7 @@ message Subscription {
 
 message SubscriptionList {
   repeated Subscription subscriptions = 1;
+  string next_cursor = 2;
 }
 
 // A redemption in the accept-and-queue saga. `units` are fixed at request; `nav`/`cash`
@@ -236,6 +273,7 @@ message Redemption {
 
 message RedemptionList {
   repeated Redemption redemptions = 1;
+  string next_cursor = 2;
 }
 
 // The current price of a fund's share, derived (AUM / units_outstanding) and frozen

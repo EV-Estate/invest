@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use invest_domain::{
 	balance::{LedgerAccountKey, ServiceId},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::{self, ChangeRequirement, FeeAssessment, FeeAssessmentId, FeeCharge, FeePolicy, FeePolicyChangeId, FeeSettlement, FeeSettlementId, PositionSnapshot, Trigger},
 	issuance::IdempotencyKey,
 	money::{Nav, Shares, Usdt},
@@ -49,6 +49,7 @@ use crate::{
 		ledger::Ledger,
 		money::MoneyLedger,
 		nav::NavMarks,
+		page::{Page, PageRequest},
 		redemptions::RedemptionRepository,
 		users::UserDirectory,
 	},
@@ -214,11 +215,12 @@ pub async fn schedule_policy(ports: &FeePolicyPorts<'_>, requester: UserId, requ
 		ChangeRequirement::OwnerConsilium => {
 			// concierge takes the proposal only in the name its proof's `sub` carries, which is
 			// the requester's `auth_subject`; without it the proof could not be used.
-			let subject = ports
-				.users
-				.auth_subject(requester)
-				.await?
-				.ok_or_else(|| DomainError::Precondition("your account is not known to invest yet, so the owners cannot be asked in your name — try again shortly".into()))?;
+			let subject = ports.users.auth_subject(requester).await?.ok_or_else(|| {
+				DomainError::refused(
+					RefusalCode::AccountPending,
+					"your account is not known to invest yet, so the owners cannot be asked in your name — try again shortly",
+				)
+			})?;
 			let proof = request
 				.requester_proof
 				.ok_or_else(|| fee_approvals::reauth_required("a change the owners decide is put to them in the name of the person who asks; confirm your sign-in and submit it again"))?;
@@ -381,12 +383,12 @@ pub async fn promote_due(changes: &dyn FeePolicyChanges, now: i64, failures: &mu
 	Ok(promoted)
 }
 /// One investor's fee statement, newest first.
-pub async fn list_assessments(assessments: &dyn FeeAssessments, user: UserId) -> Result<Vec<AssessmentRecord>, DomainError> {
-	assessments.list_by_user(user).await
+pub async fn list_assessments(assessments: &dyn FeeAssessments, user: UserId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
+	assessments.list_by_user(user, page).await
 }
 /// Every charge against one fund (operator).
-pub async fn list_fund_assessments(assessments: &dyn FeeAssessments, service: &ServiceId) -> Result<Vec<AssessmentRecord>, DomainError> {
-	assessments.list_by_service(service).await
+pub async fn list_fund_assessments(assessments: &dyn FeeAssessments, service: &ServiceId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
+	assessments.list_by_service(service, page).await
 }
 /// The manager's uncollected fee units in a fund, and what they are worth right now.
 pub async fn fee_shares(ledger: &dyn Ledger, money: &dyn MoneyLedger, nav: &dyn NavMarks, service: &ServiceId, now_unix: i64) -> Result<(Shares, Usdt), DomainError> {

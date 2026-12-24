@@ -5,6 +5,7 @@
 
 use invest_domain::{
 	balance::ServiceId,
+	error::{DomainError, RefusalCode},
 	fees::{ChangeRequirement, CrystallizationPeriod, FeePolicy, FeePolicyChangeId, FeePolicyChangeState, ManagementBasis},
 	users::UserId,
 };
@@ -198,8 +199,14 @@ fn a_refusal_only_a_fresh_sign_in_cures_reaches_the_bff_bare() {
 	assert_eq!(status.code(), tonic::Code::FailedPrecondition);
 	assert_eq!(status.message(), "reauth_required: confirm your sign-in");
 
-	let other = schedule_err(invest_domain::error::DomainError::Precondition("a fund with no holders".into()));
+	let other = schedule_err(DomainError::Precondition("a fund with no holders".into()));
 	assert_eq!(other.code(), tonic::Code::FailedPrecondition);
 	assert!(!other.message().starts_with(fee_approvals::REAUTH_REQUIRED), "{}", other.message());
 	assert!(!fee_approvals::is_reauth_required("reauth_requiredness: no"));
+
+	let coded = schedule_err(DomainError::refused(RefusalCode::NotEnoughOwners, "too few"));
+	assert_eq!(
+		coded.metadata().get(invest_contracts::REFUSAL_CODE_METADATA).and_then(|word| word.to_str().ok()),
+		Some("not_enough_owners")
+	);
 }

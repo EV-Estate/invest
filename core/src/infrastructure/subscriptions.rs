@@ -14,6 +14,7 @@ use invest_domain::{
 	balance::ServiceId,
 	error::DomainError,
 	money::{Nav, Shares, Usdt},
+	request_key::RequestKey,
 	subscriptions::{Subscription, SubscriptionId, SubscriptionState},
 	users::UserId,
 };
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use crate::{
 	infrastructure::{fees::parse_units, outbox},
 	ports::{
-		SubscriptionRecord, SubscriptionRepository,
+		Opened, Page, PageRequest, SubscriptionRecord, SubscriptionRepository,
 		money::{HoldId, ScopeId},
 	},
 };
@@ -108,26 +109,42 @@ async fn lock_state(conn: &mut PgConnection, id: SubscriptionId) -> Result<Subsc
 
 #[async_trait]
 impl SubscriptionRepository for PgSubscriptions {
-	async fn open(&self, subscription: &Subscription, scope: &ScopeId) -> Result<(), DomainError> {
-		sqlx::query("INSERT INTO subscriptions (id, user_id, service, cash, nav, units, state, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-			.bind(subscription.id().raw())
-			.bind(subscription.user().raw())
-			.bind(subscription.service().as_str())
-			.bind(subscription.cash().base_units().to_string())
-			.bind(subscription.nav().base_units().to_string())
-			.bind(subscription.units().base_units().to_string())
-			.bind(subscription.state().as_str())
-			.bind(scope.as_str())
-			.execute(&self.pool)
-			.await
-			.map_err(repo_err)?;
-		Ok(())
+	async fn open(&self, subscription: &Subscription, scope: &ScopeId, key: Option<RequestKey>) -> Result<Opened<SubscriptionRecord>, DomainError> {
+		// The unique index decides, not a read before it: the second of two racing requests
+		// waits here for the first to commit and then writes nothing.
+		let written = sqlx::query(
+			"INSERT INTO subscriptions (id, user_id, service, cash, nav, units, state, scope, idempotency_key) \
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+		)
+		.bind(subscription.id().raw())
+		.bind(subscription.user().raw())
+		.bind(subscription.service().as_str())
+		.bind(subscription.cash().base_units().to_string())
+		.bind(subscription.nav().base_units().to_string())
+		.bind(subscription.units().base_units().to_string())
+		.bind(subscription.state().as_str())
+		.bind(scope.as_str())
+		.bind(key.map(RequestKey::raw))
+		.execute(&self.pool)
+		.await
+		.map_err(repo_err)?;
+		if written.rows_affected() == 1 {
+			return Ok(Opened::New);
+		}
+		let existing = match key {
+			Some(key) => self.find_by_key(subscription.user(), key).await?,
+			None => None,
+		};
+		existing
+			.map(Opened::Existing)
+			.ok_or_else(|| DomainError::Repository(format!("subscription {} was not written and its key names no other", subscription.id())))
 	}
 
 	async fn reserved(&self, subscription: &mut Subscription, hold: &HoldId) -> Result<(), DomainError> {
 		let mut tx = self.pool.begin().await.map_err(repo_err)?;
-		if lock_state(&mut tx, subscription.id()).await? == SubscriptionState::Reserved {
-			// Already recorded by an earlier answer for the same hold: nothing to drain twice.
+		// Decided on the row, never on the caller's copy: a sibling retry may have recorded the
+		// same hold already, and the relay settled it since — a second event would mint again.
+		if lock_state(&mut tx, subscription.id()).await? != SubscriptionState::Reserving {
 			return Ok(());
 		}
 		subscription.reserved()?;
@@ -145,7 +162,9 @@ impl SubscriptionRepository for PgSubscriptions {
 
 	async fn refused(&self, subscription: &mut Subscription, reason: &str) -> Result<(), DomainError> {
 		let mut tx = self.pool.begin().await.map_err(repo_err)?;
-		lock_state(&mut tx, subscription.id()).await?;
+		if lock_state(&mut tx, subscription.id()).await? != SubscriptionState::Reserving {
+			return Ok(());
+		}
 		subscription.refuse()?;
 		sqlx::query("UPDATE subscriptions SET state = $2, failure_reason = $3, updated_at = now() WHERE id = $1 AND state = 'reserving'")
 			.bind(subscription.id().raw())
@@ -167,12 +186,31 @@ impl SubscriptionRepository for PgSubscriptions {
 		row.map(SubscriptionRow::into_record).transpose()
 	}
 
-	async fn list_by_user(&self, user: UserId) -> Result<Vec<SubscriptionRecord>, DomainError> {
-		let rows = sqlx::query_as::<_, SubscriptionRow>(concat!("SELECT ", columns!(), " FROM subscriptions WHERE user_id = $1 ORDER BY created_at DESC, id"))
+	async fn find_by_key(&self, user: UserId, key: RequestKey) -> Result<Option<SubscriptionRecord>, DomainError> {
+		let row = sqlx::query_as::<_, SubscriptionRow>(concat!("SELECT ", columns!(), " FROM subscriptions WHERE user_id = $1 AND idempotency_key = $2"))
 			.bind(user.raw())
-			.fetch_all(&self.pool)
+			.bind(key.raw())
+			.fetch_optional(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter().map(SubscriptionRow::into_record).collect()
+		row.map(SubscriptionRow::into_record).transpose()
+	}
+
+	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<SubscriptionRecord>, DomainError> {
+		let rows = sqlx::query_as::<_, SubscriptionRow>(concat!(
+			"SELECT ",
+			columns!(),
+			" FROM subscriptions WHERE user_id = $1 \
+			   AND ($2::uuid IS NULL OR (created_at, id) < ((SELECT created_at FROM subscriptions WHERE id = $2 AND user_id = $1), $2)) \
+			 ORDER BY created_at DESC, id DESC LIMIT $3"
+		))
+		.bind(user.raw())
+		.bind(page.cursor())
+		.bind(page.rows())
+		.fetch_all(&self.pool)
+		.await
+		.map_err(repo_err)?;
+		let records = rows.into_iter().map(SubscriptionRow::into_record).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.subscription.id().raw())
 	}
 }

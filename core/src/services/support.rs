@@ -9,8 +9,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use evconcierge_auth::claims_of;
-use invest_domain::{authz::Permission, error::DomainError, redemptions::RedemptionId, users::UserId};
-use tonic::{Request, Status};
+use invest_contracts::REFUSAL_CODE_METADATA;
+use invest_domain::{
+	authz::Permission,
+	error::{DomainError, RefusalClass, RefusalCode},
+	redemptions::RedemptionId,
+	users::UserId,
+};
+use tonic::{Request, Status, metadata::MetadataValue};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -64,8 +70,11 @@ pub(super) async fn active_caller<T>(state: &AppState, request: &Request<T>) -> 
 	let caller = caller_id(request)?;
 	match state.users.standing(caller).await.map_err(|_| Status::unavailable("internal error"))? {
 		Some(standing) if standing.active => Ok(caller),
-		Some(_) => Err(Status::permission_denied("account is suspended")),
-		None => Err(Status::failed_precondition("your account is not known to invest yet — try again shortly")),
+		Some(_) => Err(map_err(DomainError::refused(RefusalCode::AccountSuspended, "account is suspended"))),
+		None => Err(map_err(DomainError::refused(
+			RefusalCode::AccountPending,
+			"your account is not known to invest yet — try again shortly",
+		))),
 	}
 }
 
@@ -99,6 +108,17 @@ pub(super) fn map_err(err: DomainError) -> Status {
 		DomainError::Forbidden(_) => Status::permission_denied(err.to_string()),
 		DomainError::Precondition(_) => Status::failed_precondition(err.to_string()),
 		DomainError::Conflict(_) => Status::already_exists(err.to_string()),
+		DomainError::Refused { code, .. } => {
+			let mut status = match code.class() {
+				RefusalClass::Validation => Status::invalid_argument(err.to_string()),
+				RefusalClass::Conflict => Status::already_exists(err.to_string()),
+				RefusalClass::Forbidden => Status::permission_denied(err.to_string()),
+				RefusalClass::Precondition => Status::failed_precondition(err.to_string()),
+				RefusalClass::Unavailable => Status::unavailable(err.to_string()),
+			};
+			status.metadata_mut().insert(REFUSAL_CODE_METADATA, MetadataValue::from_static(code.as_str()));
+			status
+		}
 		DomainError::Repository(detail) => {
 			tracing::error!("repository failure behind a gRPC call: {detail}");
 			Status::unavailable("internal error")
@@ -117,6 +137,19 @@ mod tests {
 		let status = map_err(DomainError::Repository("connection refused to 10.42.0.1:5432".into()));
 		assert_eq!(status.code(), Code::Unavailable);
 		assert!(!status.message().contains("10.42"), "{}", status.message());
+	}
+
+	/// The code travels beside the status, spelled as the contract has it.
+	#[test]
+	fn a_refusal_carries_its_code_in_the_metadata() {
+		for code in RefusalCode::ALL {
+			let status = map_err(DomainError::refused(code, "why"));
+			assert_eq!(status.metadata().get(REFUSAL_CODE_METADATA).and_then(|v| v.to_str().ok()), Some(code.as_str()));
+			assert!(status.message().ends_with("why"), "{}", status.message());
+		}
+		assert_eq!(map_err(DomainError::refused(RefusalCode::IdempotencyConflict, "")).code(), Code::AlreadyExists);
+		assert_eq!(map_err(DomainError::refused(RefusalCode::MoneyUnavailable, "")).code(), Code::Unavailable);
+		assert!(map_err(DomainError::Conflict("x".into())).metadata().get(REFUSAL_CODE_METADATA).is_none());
 	}
 
 	#[test]

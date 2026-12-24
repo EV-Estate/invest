@@ -12,7 +12,7 @@
 //! cancel withdraws the proposal, now or on a later round.
 
 use invest_core::{
-	application::{allocations as allocations_app, fee_approvals, fees as fee_app, funds as funds_app},
+	application::{allocations as allocations_app, fee_approvals, fees as fee_app},
 	ports::{
 		AllocationRegistry,
 		approvals::{ApprovalOutcome, ApprovalState, ApprovalValue, UserProof},
@@ -24,7 +24,7 @@ use invest_core::{
 use invest_domain::{
 	allocations::{AllocationAccess, AllocationIcon},
 	balance::ServiceId,
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::{ChangeRequirement, CrystallizationPeriod, FeePolicy, FeePolicyChangeId, FeePolicyChangeState, MIN_NOTICE_SECS, ManagementBasis},
 	money::Usdt,
 	users::UserId,
@@ -96,7 +96,7 @@ async fn holder(h: &Harness, service: &ServiceId) -> UserId {
 	let user = common::active_user(&h.users).await;
 	let amount = Usdt::parse_decimal("1000").unwrap();
 	h.money.fund(&ScopeId::invest(), &common::auth_subject(user), amount);
-	funds_app::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), amount, now())
+	common::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), amount, now())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -234,8 +234,16 @@ async fn an_owner_change_by_a_requester_invest_does_not_know_yet_is_refused_befo
 
 	let err = schedule(&h, UserId::new(), &service, dearer()).await.unwrap_err();
 
-	assert!(matches!(err, DomainError::Precondition(ref why) if why.contains("not known to invest")), "got {err:?}");
-	assert!(!is_reauth_required(&err), "a fresh sign-in would not help");
+	assert!(
+		matches!(
+			err,
+			DomainError::Refused {
+				code: RefusalCode::AccountPending,
+				..
+			}
+		),
+		"got {err:?}"
+	);
 	assert!(h.changes.pending(&service).await.unwrap().is_none(), "nothing was recorded");
 	assert!(h.approvals.proposals().is_empty() && h.approvals.proofs().is_empty(), "nothing was proposed");
 }
@@ -562,6 +570,29 @@ async fn an_open_proposal_follows_concierge_and_a_refused_one_closes_at_once() {
 	h.approvals.refuse_proposals(Some("FailedPrecondition: the platform pauses after its owners changed"));
 	let err = schedule(&h, common::active_user(&h.users).await, &service, dearer()).await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(ref why) if why.contains("pauses")), "got {err:?}");
+	let refused = h.changes.list(&service).await.unwrap().into_iter().next().unwrap();
+	assert_eq!(refused.state, FeePolicyChangeState::Rejected, "the history keeps the refused change");
+	assert!(h.changes.pending(&service).await.unwrap().is_none(), "and it holds no pending slot");
+}
+
+#[tokio::test]
+async fn a_change_too_few_owners_could_decide_is_closed_and_says_so_by_its_code() {
+	let Some(h) = harness().await else { return };
+	let service = open_fund(&h).await;
+	h.approvals.too_few_owners(true);
+
+	let err = schedule(&h, common::active_user(&h.users).await, &service, dearer()).await.unwrap_err();
+
+	assert!(
+		matches!(
+			err,
+			DomainError::Refused {
+				code: RefusalCode::NotEnoughOwners,
+				..
+			}
+		),
+		"got {err:?}"
+	);
 	let refused = h.changes.list(&service).await.unwrap().into_iter().next().unwrap();
 	assert_eq!(refused.state, FeePolicyChangeState::Rejected, "the history keeps the refused change");
 	assert!(h.changes.pending(&service).await.unwrap().is_none(), "and it holds no pending slot");

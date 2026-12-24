@@ -270,16 +270,23 @@ message FeeAssessment {
   string debt_carried = 9;     // what deferred to the next charge
   string high_water_mark = 10; // the investor's mark AFTER this charge
   int64 assessed_at = 11;      // unix seconds
+  string id = 12;
 }
 
 message FeeAssessmentList {
   repeated FeeAssessment assessments = 1;
+  string next_cursor = 2;  // opaque; empty on the last page
 }
 
-message ListFeeAssessmentsRequest {}
+message ListFeeAssessmentsRequest {
+  uint32 limit = 1;   // 0 = the server default (100); capped at 200
+  string cursor = 2;  // `next_cursor` of the previous page; empty = the first
+}
 
 message ListFundFeeAssessmentsRequest {
   string service = 1;
+  uint32 limit = 2;   // as ListFeeAssessmentsRequest
+  string cursor = 3;
 }
 
 message GetAccruedFeesRequest {

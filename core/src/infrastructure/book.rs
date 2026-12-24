@@ -40,7 +40,10 @@ use uuid::Uuid;
 
 use crate::{
 	infrastructure::outbox,
-	ports::book::{BookDepth, BookLevel, BookPolicyRecord, BookStore, CancelOutcome, Candle, OrderEscrow, OrderRecord, PlaceOutcome, TakerFeeChange, TradeRecord, UserTrade},
+	ports::{
+		book::{BookDepth, BookLevel, BookPolicyRecord, BookStore, CancelOutcome, Candle, OrderEscrow, OrderRecord, PlaceOutcome, TakerFeeChange, TradeRecord, UserTrade},
+		page::{Page, PageRequest},
+	},
 };
 
 mod taker_fee;
@@ -90,11 +93,13 @@ const SELECT_OPEN_ORDERS: &str = "SELECT id, service, user_id, client_order_id, 
 	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) AND state IN ('open', 'partially_filled') ORDER BY seq ASC";
 const SELECT_ORDER_HISTORY: &str = "SELECT id, service, user_id, client_order_id, side, kind, tif, price, size, filled, notional_filled, fee_paid, reserved, state, reject_reason, cancel_reason, \
 	 EXTRACT(EPOCH FROM created_at)::bigint AS created_at, EXTRACT(EPOCH FROM updated_at)::bigint AS updated_at \
-	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) ORDER BY seq DESC LIMIT $3";
+	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) \
+	   AND ($3::uuid IS NULL OR seq < (SELECT seq FROM book_orders WHERE id = $3 AND user_id = $1)) ORDER BY seq DESC LIMIT $4";
 #[cfg(test)]
 const TRADE_COLUMNS: &str = "id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at";
 const SELECT_USER_TRADES: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
-	 FROM book_trades WHERE (buyer_id = $1 OR seller_id = $1) AND ($2::text IS NULL OR service = $2) ORDER BY seq DESC LIMIT $3";
+	 FROM book_trades WHERE (buyer_id = $1 OR seller_id = $1) AND ($2::text IS NULL OR service = $2) \
+	   AND ($3::uuid IS NULL OR seq < (SELECT seq FROM book_trades WHERE id = $3 AND (buyer_id = $1 OR seller_id = $1))) ORDER BY seq DESC LIMIT $4";
 const SELECT_TAPE: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
 	 FROM book_trades WHERE service = $1 ORDER BY seq DESC LIMIT $2";
 const SELECT_TRADE_BY_ID: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
@@ -813,26 +818,30 @@ impl BookStore for PgBook {
 		rows.into_iter().map(OrderRow::into_record).collect()
 	}
 
-	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError> {
+	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError> {
 		let rows = sqlx::query_as::<_, OrderRow>(SELECT_ORDER_HISTORY)
 			.bind(user.raw())
 			.bind(service.map(ServiceId::as_str))
-			.bind(i64::from(limit))
+			.bind(page.cursor())
+			.bind(page.rows())
 			.fetch_all(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter().map(OrderRow::into_record).collect()
+		let records = rows.into_iter().map(OrderRow::into_record).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.order.id().raw())
 	}
 
-	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError> {
+	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError> {
 		let rows = sqlx::query_as::<_, TradeRow>(SELECT_USER_TRADES)
 			.bind(user.raw())
 			.bind(service.map(ServiceId::as_str))
-			.bind(i64::from(limit))
+			.bind(page.cursor())
+			.bind(page.rows())
 			.fetch_all(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter()
+		let fills = rows
+			.into_iter()
 			.map(|row| {
 				let record = row.into_record()?;
 				let trade = &record.trade;
@@ -845,7 +854,8 @@ impl BookStore for PgBook {
 				let fee = if trade.taker_side == side { trade.fee } else { Usdt::ZERO };
 				Ok(UserTrade { trade: record, side, order_id, fee })
 			})
-			.collect()
+			.collect::<Result<Vec<_>, DomainError>>()?;
+		page.page(fills, |fill| fill.trade.trade.id.raw())
 	}
 
 	async fn depth(&self, service: &ServiceId, depth: u32) -> Result<BookDepth, DomainError> {

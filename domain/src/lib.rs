@@ -52,6 +52,7 @@ pub mod fees;
 pub mod issuance;
 pub mod money;
 pub mod redemptions;
+pub mod request_key;
 pub mod subscriptions;
 pub mod users;
 

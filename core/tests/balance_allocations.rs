@@ -16,7 +16,7 @@ use invest_core::{
 	application::{allocations as allocations_app, book::BookFeed, funds as funds_app, issuance as issuance_app},
 	infrastructure::{issuance::PgUnitIssuances, money_events::Pass, nav::PgNav, positions::PgFundPositions},
 	ports::{
-		AllocationRegistry, FundPositionReader, RedemptionRepository, SubscriptionRepository,
+		AllocationRegistry, FundPositionReader, PageRequest, RedemptionRepository, SubscriptionRepository,
 		ledger::{CompletionKind, LedgerError, LedgerTransfer, PendingCompletion},
 		money::{AccountLabel, HoldState, MoneyEventKind, Refusal, ScopeId},
 		nav::NavMarks,
@@ -25,7 +25,7 @@ use invest_core::{
 use invest_domain::{
 	allocations::{Allocation, AllocationAccess, AllocationIcon, AllocationId},
 	balance::{LedgerAccountKey, ServiceId, TransferCode, ValuationId},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	issuance::{IdempotencyKey, UnitHolder},
 	money::{Nav, Shares, Usdt},
 	redemptions::{RedemptionId, RedemptionState},
@@ -35,6 +35,8 @@ use invest_domain::{
 use uuid::Uuid;
 
 mod common;
+#[path = "balance_allocations/money_requests.rs"]
+mod money_requests;
 
 use common::{as_caller, operator};
 
@@ -96,7 +98,7 @@ async fn cost_basis(h: &Harness, user: UserId, service: &ServiceId) -> Option<Us
 }
 
 async fn subscribe(h: &Harness, user: UserId, service: &ServiceId, cash: &str, now: i64) -> Result<invest_core::ports::SubscriptionRecord, DomainError> {
-	funds_app::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(cash), now).await
+	common::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(cash), now).await
 }
 
 async fn subscription_state(h: &Harness, id: invest_domain::subscriptions::SubscriptionId) -> (SubscriptionState, Option<String>) {
@@ -106,9 +108,10 @@ async fn subscription_state(h: &Harness, id: invest_domain::subscriptions::Subsc
 
 async fn redemption_record(h: &Harness, user: UserId, id: RedemptionId) -> invest_core::ports::RedemptionRecord {
 	h.redemptions
-		.list_by_user(user)
+		.list_by_user(user, &PageRequest::default())
 		.await
 		.unwrap()
+		.items
 		.into_iter()
 		.find(|record| record.redemption.id() == id)
 		.expect("the redemption is listed")
@@ -447,7 +450,7 @@ async fn subscribe_holds_the_cash_captures_it_and_mints_at_nav() {
 	assert!(subscribe(&h, user, &service, "50", stale).await.is_err());
 	assert_eq!(compartment(&h, user), usdt("100"), "nothing was held for a refused subscription");
 
-	let listed = funds_app::list_subscriptions(&h.subscriptions, user).await.unwrap();
+	let listed = funds_app::list_subscriptions(&h.subscriptions, user, &PageRequest::default()).await.unwrap().items;
 	assert_eq!(listed.len(), 2, "the stale refusal never wrote a row");
 	assert!(listed.iter().all(|r| r.subscription.state() == SubscriptionState::Settled));
 }
@@ -461,12 +464,18 @@ async fn a_refused_hold_fails_the_subscription_with_banking_s_reason() {
 	let user = funded_user(&h, &ScopeId::invest(), "50").await;
 
 	let err = subscribe(&h, user, &service, "100", now_unix()).await.unwrap_err();
-	assert!(matches!(&err, DomainError::Precondition(reason) if reason == "insufficient_funds"), "{err:?}");
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::InsufficientFunds, message: reason } if reason == "insufficient_funds"),
+		"{err:?}"
+	);
 	h.money.refuse("Reserve", Refusal::MandateRequired);
 	let err = subscribe(&h, user, &service, "10", now_unix()).await.unwrap_err();
-	assert!(matches!(&err, DomainError::Precondition(reason) if reason == "mandate_required"), "{err:?}");
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::MandateRequired, message: reason } if reason == "mandate_required"),
+		"{err:?}"
+	);
 
-	let listed = funds_app::list_subscriptions(&h.subscriptions, user).await.unwrap();
+	let listed = funds_app::list_subscriptions(&h.subscriptions, user, &PageRequest::default()).await.unwrap().items;
 	let reasons: Vec<_> = listed.iter().map(|r| (r.subscription.state(), r.failure_reason.clone())).collect();
 	assert_eq!(
 		reasons,
@@ -568,7 +577,7 @@ async fn redeem_when_the_account_covers_it_pays_out_and_burns() {
 
 	// 40 units at the seed NAV: the account (100) covers 40, so it settles on request —
 	// the cash is the relay's to pay, so the answer is `settling`, not yet `completed`.
-	let r = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now)
+	let r = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now)
 		.await
 		.unwrap();
 	assert_eq!(r.state(), RedemptionState::Settling);
@@ -593,7 +602,7 @@ async fn queued_short_redemption(h: &Harness, user: UserId, service: &ServiceId,
 	funds_app::record_valuation(&h.nav, h.ledger.as_ref(), ValuationId::new(), service.clone(), usdt(aum), "op")
 		.await
 		.unwrap();
-	let r = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares(units), now)
+	let r = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares(units), now)
 		.await
 		.unwrap();
 	assert_eq!(r.state(), RedemptionState::Queued, "a short account queues the redemption");
@@ -658,7 +667,7 @@ async fn redemption_past_the_ceilings(h: &Harness, user: UserId, service: &Servi
 	subscribe(h, user, service, "100", now_unix()).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	h.money.refuse("Payout", Refusal::ApprovalRequired);
-	let r = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now_unix())
+	let r = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -748,7 +757,7 @@ async fn a_payout_the_owners_reject_fails_the_redemption_and_returns_the_units()
 	// The event is missed — the consumer passed it before the verdict existed — and the
 	// sweep re-asks banking.
 	h.money.refuse("Payout", Refusal::ApprovalRequired);
-	let lapsed = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now_unix())
+	let lapsed = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("40"), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -816,7 +825,7 @@ async fn a_retry_after_the_payout_was_requested_waits_on_that_operation_and_pays
 async fn two_awaiting(h: &Harness, user: UserId, service: &ServiceId) -> [RedemptionId; 2] {
 	let first = redemption_past_the_ceilings(h, user, service).await;
 	h.money.refuse("Payout", Refusal::ApprovalRequired);
-	let second = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("20"), now_unix())
+	let second = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("20"), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -907,7 +916,7 @@ async fn cancelling_or_failing_a_queued_redemption_returns_the_units() {
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	assert_eq!(units_available(&h, &user_shares).await, shares("100"), "the cancel released the lock");
 
-	let r = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
+	let r = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
 		.await
 		.unwrap();
 	assert_eq!(r.state(), RedemptionState::Queued);
@@ -930,10 +939,10 @@ async fn settles_compound_the_basis_and_a_repeat_settle_reduces_it_once() {
 	subscribe(&h, user, &service, "100", now).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 
-	let first = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("50"), now)
+	let first = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("50"), now)
 		.await
 		.unwrap();
-	let second = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("25"), now)
+	let second = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("25"), now)
 		.await
 		.unwrap();
 	let again = funds_app::settle_redemption(&h.fund_ports(), &h.redemptions, first.id(), now).await.unwrap();
@@ -960,13 +969,19 @@ async fn a_valuation_poster_cannot_redeem_inside_the_cooldown() {
 	funds_app::post_fund_valuation(&h.allocations, &h.nav, h.ledger.as_ref(), service.clone(), usdt("250"), &user.to_string(), now_unix())
 		.await
 		.unwrap();
-	let err = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("1"), now_unix())
+	let err = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("1"), now_unix())
 		.await
 		.unwrap_err();
-	assert!(matches!(&err, DomainError::Precondition(m) if m.contains("posted a valuation")), "{err:?}");
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::ValuationCooldown, message: m } if m.contains("posted a valuation")),
+		"{err:?}"
+	);
 	h.money.credit(&ScopeId::invest(), &AccountLabel::allocation(&service).unwrap(), usdt("1000"));
 	let err = funds_app::settle_redemption(&h.fund_ports(), &h.redemptions, queued, now_unix()).await.unwrap_err();
-	assert!(matches!(&err, DomainError::Precondition(m) if m.contains("posted a valuation")), "{err:?}");
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::ValuationCooldown, message: m } if m.contains("posted a valuation")),
+		"{err:?}"
+	);
 
 	// Their mark aged out of the window: the operator's NAV-2 mark prices the settle again.
 	sqlx::query("UPDATE fund_valuations SET posted_at = posted_at - make_interval(secs => $3) WHERE service = $1 AND posted_by = $2")
@@ -997,7 +1012,7 @@ async fn a_redemption_whose_burn_could_not_be_reserved_is_never_paid() {
 	subscribe(&h, user, &service, "100", now_unix()).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 
-	let r = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("100"), now_unix())
+	let r = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("100"), now_unix())
 		.await
 		.unwrap();
 	assert_eq!(r.state(), RedemptionState::Settling, "covered: Requested and Settled are both queued");
@@ -1036,13 +1051,16 @@ async fn units_spoken_for_by_an_undrained_event_cannot_be_redeemed_again() {
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 
 	// The first redemption's Requested is still in the outbox when the second arrives.
-	funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
+	common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
 		.await
 		.unwrap();
-	let err = funds_app::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
+	let err = common::request_redemption(&h.fund_ports(), &h.redemptions, &h.users, user, service.clone(), shares("60"), now_unix())
 		.await
 		.unwrap_err();
-	assert!(matches!(&err, DomainError::Validation(m) if m.contains("insufficient units")), "{err:?}");
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::InsufficientUnits, message: m } if m.contains("insufficient units")),
+		"{err:?}"
+	);
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	assert_eq!(compartment(&h, user), usdt("60"), "paid once");
 	assert_eq!(units(&h, &LedgerAccountKey::UserShares(service.clone(), user)).await, shares("40"));

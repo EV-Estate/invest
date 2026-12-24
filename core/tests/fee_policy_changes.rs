@@ -21,7 +21,7 @@
 //! an active row above them cannot exist to be lowered.
 
 use invest_core::{
-	application::{allocations as allocations_app, fees as fee_app, funds as funds_app},
+	application::{allocations as allocations_app, fees as fee_app},
 	infrastructure::fee_policy_changes::PgFeePolicyChanges,
 	ports::{
 		AllocationRegistry,
@@ -144,7 +144,7 @@ async fn person(h: &Harness) -> UserId {
 async fn holder(h: &Harness, service: &ServiceId, amount: &str) -> UserId {
 	let user = person(h).await;
 	h.money.fund(&ScopeId::invest(), &common::auth_subject(user), usdt(amount));
-	funds_app::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now())
+	common::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;

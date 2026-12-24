@@ -18,7 +18,12 @@
 //! keys compartments by.
 
 use async_trait::async_trait;
-use invest_domain::{architecture::Gateway, balance::ServiceId, error::DomainError, money::Usdt};
+use invest_domain::{
+	architecture::Gateway,
+	balance::ServiceId,
+	error::{DomainError, RefusalCode},
+	money::Usdt,
+};
 use thiserror::Error;
 
 #[async_trait]
@@ -502,6 +507,23 @@ pub fn machine_reason(raw: &str, fallback: &str) -> String {
 	if machine { raw.to_owned() } else { fallback.to_owned() }
 }
 
+/// The answer to a money request whose record says `reason` — a [`failure_reason`], or a
+/// [`RefusalCode`] invest closed it with. One function for the first answer and for every
+/// repeat of the request, so the two cannot differ.
+pub fn recorded_refusal(reason: &str) -> DomainError {
+	match reason {
+		"not_found" | "conflict" | "invalid_request" | "money_ledger_unavailable" | "protocol_error" => DomainError::refused(
+			RefusalCode::MoneyUnavailable,
+			"the money ledger did not take the hold and this request is closed — nothing was bought, try again as a new request",
+		),
+		reason => refused_by_banking(reason),
+	}
+}
+/// banking's refusal as a client sees it: the code to act on, and banking's own word for it.
+fn refused_by_banking(reason: &str) -> DomainError {
+	DomainError::refused(RefusalCode::parse(reason).unwrap_or(RefusalCode::MoneyRefused), reason)
+}
+
 impl From<MoneyLedgerError> for DomainError {
 	/// For a read on a request path: a refusal is the state standing in the way, an
 	/// unknown account is not found; everything else is infrastructure and never reaches
@@ -509,7 +531,7 @@ impl From<MoneyLedgerError> for DomainError {
 	fn from(err: MoneyLedgerError) -> Self {
 		match err {
 			// A reason banking sends that is not a machine code never reaches a client verbatim.
-			MoneyLedgerError::Refused(refusal) => DomainError::Precondition(machine_reason(refusal.reason(), "refused")),
+			MoneyLedgerError::Refused(refusal) => refused_by_banking(&machine_reason(refusal.reason(), "refused")),
 			MoneyLedgerError::NotFound => DomainError::NotFound {
 				entity: "scope account",
 				id: "money ledger".into(),
@@ -587,6 +609,9 @@ mod tests {
 		let err: DomainError = MoneyLedgerError::Unimplemented { rpc: "Reserve" }.into();
 		assert!(matches!(err, DomainError::Repository(_)), "{err:?}");
 		let err: DomainError = MoneyLedgerError::Refused(Refusal::ScopeFrozen).into();
-		assert!(matches!(err, DomainError::Precondition(ref r) if r == "scope_frozen"), "{err:?}");
+		assert!(
+			matches!(err, DomainError::Refused { code: RefusalCode::ScopeFrozen, ref message } if message == "scope_frozen"),
+			"{err:?}"
+		);
 	}
 }

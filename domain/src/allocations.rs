@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	balance::ServiceId,
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Shares, contains_url},
 	users::UserId,
 };
@@ -535,16 +535,19 @@ impl Allocation {
 	pub fn ensure_capacity(&self, issued: Shares, minting: Shares) -> Result<(), DomainError> {
 		let after = issued
 			.checked_add(minting)
-			.ok_or_else(|| DomainError::Validation(format!("allocation '{}' cannot mint that many units", self.service)))?;
+			.ok_or_else(|| DomainError::refused(RefusalCode::CapacityExceeded, format!("allocation '{}' cannot mint that many units", self.service)))?;
 		if after > self.unit_cap {
 			let remaining = self.unit_cap.checked_sub(issued).unwrap_or(Shares::ZERO);
-			return Err(DomainError::Validation(format!(
-				"allocation '{}' has {} units left of its {} unit cap — this subscription would mint {}",
-				self.service,
-				remaining.to_decimal_string(),
-				self.unit_cap.to_decimal_string(),
-				minting.to_decimal_string(),
-			)));
+			return Err(DomainError::refused(
+				RefusalCode::CapacityExceeded,
+				format!(
+					"allocation '{}' has {} units left of its {} unit cap — this subscription would mint {}",
+					self.service,
+					remaining.to_decimal_string(),
+					self.unit_cap.to_decimal_string(),
+					minting.to_decimal_string(),
+				),
+			));
 		}
 		Ok(())
 	}
@@ -610,10 +613,10 @@ impl Allocation {
 	pub fn ensure_cash_backed(&self) -> Result<(), DomainError> {
 		match self.backing {
 			AllocationBacking::Cash => Ok(()),
-			AllocationBacking::InKind => Err(DomainError::Precondition(format!(
-				"units of '{}' are not backed by fund cash — sell them on the book instead of redeeming",
-				self.service
-			))),
+			AllocationBacking::InKind => Err(DomainError::refused(
+				RefusalCode::NotRedeemable,
+				format!("units of '{}' are not backed by fund cash — sell them on the book instead of redeeming", self.service),
+			)),
 		}
 	}
 
@@ -666,15 +669,26 @@ impl Allocation {
 	pub fn ensure_subscribable(&self, caller_access: AllocationAccess) -> Result<(), DomainError> {
 		match self.state {
 			AllocationState::Open => {}
-			AllocationState::Draft => return Err(DomainError::Validation(format!("allocation '{}' is not open for subscriptions yet", self.service))),
-			AllocationState::Closed => return Err(DomainError::Validation(format!("allocation '{}' is closed to new subscriptions", self.service))),
+			AllocationState::Draft =>
+				return Err(DomainError::refused(
+					RefusalCode::ProductClosed,
+					format!("allocation '{}' is not open for subscriptions yet", self.service),
+				)),
+			AllocationState::Closed =>
+				return Err(DomainError::refused(
+					RefusalCode::ProductClosed,
+					format!("allocation '{}' is closed to new subscriptions", self.service),
+				)),
 		}
 		if !caller_access.permits_investing() {
-			return Err(DomainError::Precondition(format!(
-				"allocation '{}' is not open to you for investment — an operator must grant you '{}' access",
-				self.service,
-				AllocationAccess::Invest.as_str(),
-			)));
+			return Err(DomainError::refused(
+				RefusalCode::AccessRequired,
+				format!(
+					"allocation '{}' is not open to you for investment — an operator must grant you '{}' access",
+					self.service,
+					AllocationAccess::Invest.as_str(),
+				),
+			));
 		}
 		Ok(())
 	}
@@ -685,7 +699,7 @@ impl Allocation {
 	pub fn ensure_redeemable(&self) -> Result<(), DomainError> {
 		match self.state {
 			AllocationState::Open | AllocationState::Closed => Ok(()),
-			AllocationState::Draft => Err(DomainError::Validation(format!("allocation '{}' has never been open", self.service))),
+			AllocationState::Draft => Err(DomainError::refused(RefusalCode::ProductClosed, format!("allocation '{}' has never been open", self.service))),
 		}
 	}
 
@@ -1037,7 +1051,16 @@ mod tests {
 		allocation.open();
 		assert!(allocation.is_listed_for(allocation.access()));
 		let err = allocation.ensure_subscribable(allocation.access()).unwrap_err();
-		assert!(matches!(err, DomainError::Precondition(_)), "locked is a precondition, not bad input: {err:?}");
+		assert!(
+			matches!(
+				err,
+				DomainError::Refused {
+					code: RefusalCode::AccessRequired,
+					..
+				}
+			),
+			"locked is its own refusal: {err:?}"
+		);
 	}
 
 	#[test]
@@ -1059,11 +1082,21 @@ mod tests {
 		// Closed wins over locked: the answer that stays true after any grant.
 		allocation.close();
 		let err = allocation.ensure_subscribable(AllocationAccess::View).unwrap_err();
-		assert!(matches!(err, DomainError::Validation(ref m) if m.contains("closed")), "{err:?}");
+		assert!(
+			matches!(err, DomainError::Refused { code: RefusalCode::ProductClosed, ref message } if message.contains("closed")),
+			"{err:?}"
+		);
 
 		allocation.open();
-		assert!(matches!(allocation.ensure_subscribable(AllocationAccess::Hidden).unwrap_err(), DomainError::Precondition(_)));
-		assert!(matches!(allocation.ensure_subscribable(AllocationAccess::View).unwrap_err(), DomainError::Precondition(_)));
+		for access in [AllocationAccess::Hidden, AllocationAccess::View] {
+			assert!(matches!(
+				allocation.ensure_subscribable(access).unwrap_err(),
+				DomainError::Refused {
+					code: RefusalCode::AccessRequired,
+					..
+				}
+			));
+		}
 		assert!(allocation.ensure_subscribable(AllocationAccess::Invest).is_ok());
 	}
 
@@ -1152,7 +1185,10 @@ mod tests {
 		assert!(allocation.ensure_capacity(issued, Shares::parse_decimal("1").unwrap()).is_ok());
 		// One base unit more is not. The message names the headroom the caller has left.
 		let err = allocation.ensure_capacity(issued, Shares::from_base_units(1_000_000_000_000_000_000 + 1)).unwrap_err();
-		assert!(matches!(err, DomainError::Validation(ref m) if m.contains("1 units left")), "{err:?}");
+		assert!(
+			matches!(err, DomainError::Refused { code: RefusalCode::CapacityExceeded, ref message } if message.contains("1 units left")),
+			"{err:?}"
+		);
 	}
 
 	#[test]
@@ -1328,7 +1364,7 @@ mod tests {
 		assert!(allocation.ensure_redeemable().is_ok());
 		let err = allocation.ensure_cash_backed().unwrap_err();
 		assert!(
-			matches!(err, DomainError::Precondition(ref m) if m.contains("not backed by fund cash") && m.contains("book")),
+			matches!(err, DomainError::Refused { code: RefusalCode::NotRedeemable, ref message } if message.contains("not backed by fund cash") && message.contains("book")),
 			"{err:?}"
 		);
 

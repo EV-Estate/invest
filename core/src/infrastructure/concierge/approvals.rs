@@ -38,6 +38,10 @@ const USER_TOKEN_HEADER: &str = "x-ev-user-token";
 /// How concierge starts the message of a FAILED_PRECONDITION about the requester's proof.
 const REAUTH_REQUIRED: &str = "reauth_required:";
 
+/// How concierge starts the message of a FAILED_PRECONDITION when the owners besides the
+/// requester are too few to decide.
+const NOT_ENOUGH_OWNERS: &str = "not_enough_owners_besides_initiator:";
+
 /// How concierge starts the message of an UNAUTHENTICATED about the requester's token (an
 /// unknown or ended session) — unlike one about invest's own credential.
 const INVALID_USER_TOKEN: &str = "invalid user token";
@@ -86,6 +90,9 @@ fn classify(rpc: &str, status: &Status) -> ApprovalsError {
 	let message = format!("{rpc}: {:?}: {}", status.code(), status.message());
 	if status.code() == Code::FailedPrecondition && status.message().starts_with(REAUTH_REQUIRED) {
 		return ApprovalsError::ReauthRequired(message);
+	}
+	if status.code() == Code::FailedPrecondition && status.message().starts_with(NOT_ENOUGH_OWNERS) {
+		return ApprovalsError::NotEnoughOwners(message);
 	}
 	if status.code() == Code::Unauthenticated && status.message().starts_with(INVALID_USER_TOKEN) {
 		return ApprovalsError::Refused(message);
@@ -286,6 +293,17 @@ mod tests {
 		assert!(matches!(refused, ApprovalsError::Refused(_)), "{refused:?}");
 		let elsewhere = classify("Propose", &Status::invalid_argument("reauth_required: not this code"));
 		assert!(matches!(elsewhere, ApprovalsError::Refused(_)), "{elsewhere:?}");
+	}
+
+	#[test]
+	fn too_few_owners_are_told_apart_by_concierges_word() {
+		let few = classify(
+			"Propose",
+			&Status::failed_precondition("not_enough_owners_besides_initiator: not enough active owners besides the initiator"),
+		);
+		assert!(matches!(few, ApprovalsError::NotEnoughOwners(_)), "{few:?}");
+		let prose = classify("Propose", &Status::failed_precondition("not enough active owners besides the initiator"));
+		assert!(matches!(prose, ApprovalsError::Refused(_)), "the prose is not the contract: {prose:?}");
 	}
 
 	/// The requester's token refused is a refusal of this request; invest's own credential
