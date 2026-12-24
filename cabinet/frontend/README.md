@@ -43,14 +43,23 @@ invest's own permissions, as the session lists them (`shared/config/route-permis
 | `/admin/valuation` | `invest:allocation:manage` or `invest:valuation:post` (posting a mark is the second's act; the redemption queue beside it is the first's) |
 | every other `/admin/*` | `invest:allocation:manage` |
 
-The rail shows the console group when the session's `user.isAdmin` is true (the BFF sets
+The shell shows the console section when the session's `user.isAdmin` is true (the BFF sets
 it for either permission) and, inside it, only the rows the seat can open. Both are
 cosmetic: the BFF and invest-core re-check every request.
 
+## The shell
+
+`views/shell` is the frame: the top bar (sections, search, support, account) and, below
+`md`, the tab bar. `Ctrl+K` (`⌘K` on a Mac) opens the search palette over screens,
+products and console rows; `z g` then a letter goes to a screen, `z ?` lists the keys
+(`@evinvest/keymap` through the uikit; a field keeps its typing). Where the session does
+not cover the page, a full-screen state replaces the frame: sign-in, 403, or a retry
+while the BFF cannot say (`views/shell/model/screen.ts`).
+
 ## Sign-in and session
 
-- **Guest:** every page renders; the route gate shows a sign-in wall in the dimmed
-  shell. "Sign in" sets `?login`, which mounts concierge's `<mfe-concierge-sign-in>`
+- **Guest:** every page renders; where a session is needed the frame shows a full-screen
+  sign-in wall over a dimmed skeleton. "Sign in" sets `?login`, which mounts concierge's `<mfe-concierge-sign-in>`
   (`features/auth`), loaded from the registry at
   `https://evinvest.ltd/mfe/concierge/registry.json`.
 - **After sign-in** (`ev:signed-in`) the page navigates to the BFF's RP login,
@@ -262,7 +271,7 @@ Rules:
   A balance, a position, a profile or an operation stays in memory, which dies
   with the page. Sign-out clears both halves.
 - **Warm ahead of the click.** `application/prefetch.ts` maps each route to the
-  reads it makes; the rail and the tab bar warm the target on pointer or keyboard
+  reads it makes; the top bar and the tab bar warm the target on pointer or keyboard
   intent, and the shell warms the shared reads at idle. That is what makes the
   *first* visit to a screen skeleton-free too.
 
@@ -307,7 +316,7 @@ Rules:
   the card is settling and the card stutters. Sections publish this through
   `shared/ui/motion/entrance`; `Settled`, `Reveal` and `StaggerItem` all read
   it, so it is automatic and there is nothing to pass down.
-- **Chrome does not animate on navigation.** The rail, the tab bar and the
+- **Chrome does not animate on navigation.** The top bar, the tab bar and the
   system banner stay put; the entrance belongs to page content. The mobile app
   bar is the exception, and only because it *is* the page's title.
 - **A figure lands without an animation frame.** `AnimatedNumber` counts on
@@ -335,7 +344,7 @@ Rules:
 - **Alerts and result cards that replace one another share one
   `PanelPresence`.** A submit that fails should swap review → error in place
   rather than emptying the column and refilling it. See `views/invest/deal-panels`.
-- **Nav markers are the kit's.** The rail and the tab bar are uikit `ShellNav` and
+- **Nav markers are the kit's.** The top bar and the tab bar are uikit `NavMenu` and
   `BottomTabBar`; their markers move as the kit decides, not per app.
 - Note the eslint guard on arbitrary Tailwind values applies here too — motion
   values live in props and tokens, not in class strings.

@@ -3,7 +3,6 @@ import { type ReactNode, Suspense } from "react";
 
 import { AppFrame } from "@/application/layout/app-frame";
 import { CacheWarmer } from "@/application/layout/cache-warmer";
-import { RouteGate } from "@/application/layout/route-gate";
 import { SessionAnalytics } from "@/application/layout/session-analytics";
 import { SessionKeeper } from "@/application/layout/session-keeper";
 import { SessionProvider } from "@/application/layout/session-provider";
@@ -13,9 +12,9 @@ import { COOKIES, isSessionId } from "@/shared/config/cookies";
 import { renderTimeZone } from "@/shared/config/time-zone";
 import { TimeZoneProvider } from "@/shared/lib/time-zone";
 
-// The app frame for every cabinet page. Every page renders for a guest too: the route gate
-// walls off what the session does not cover, and the sign-in dialog opens over the dimmed
-// frame rather than on a page of its own. SessionProvider holds the one session every part of
+// The app frame for every cabinet page. Every page renders for a guest too: the frame's gate
+// walls off what the session does not cover, and the sign-in dialog opens over that screen
+// rather than on a page of its own. SessionProvider holds the one session every part of
 // the frame reads, and SessionKeeper keeps its tokens fresh for as long as the frame is open.
 //
 // Screens show times in the reader's own zone; the provider tells them which zone the
@@ -31,13 +30,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <SessionAnalytics />
       <CacheWarmer />
       <TimeZoneSync />
-      {/* The frame reads the URL (the rail's marker, the sign-in flag), so it renders under
+      {/* The frame reads the URL (the active section, the sign-in flag), so it renders under
           a boundary of its own rather than holding the whole page to the client. */}
       <Suspense>
-        <AppFrame>
-          <TimeZoneProvider value={timeZone}>
-            <RouteGate maybeSignedIn={maybeSignedIn}>{children}</RouteGate>
-          </TimeZoneProvider>
+        <AppFrame maybeSignedIn={maybeSignedIn}>
+          <TimeZoneProvider value={timeZone}>{children}</TimeZoneProvider>
         </AppFrame>
         <SignInDialog />
         <SignInReturn />

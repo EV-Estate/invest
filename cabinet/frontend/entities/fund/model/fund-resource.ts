@@ -4,9 +4,9 @@
 // that move them. Views import from here, not from `../api/fund-client`.
 //
 // The catalog is the one read that is neither personal nor volatile: it is the operator's
-// registry of open funds, it is asked for by the rail on EVERY signed-in screen, and it is
+// registry of open funds, it is asked for by the shell on EVERY signed-in screen, and it is
 // what names a fund in Home's activity rows, in Operations, and on the product page. It gets
-// a five-minute window and a sessionStorage mirror, so a reload paints the rail's product
+// a five-minute window and a sessionStorage mirror, so a reload paints the shell's product
 // list before the network answers.
 
 import {

@@ -44,7 +44,7 @@ export function AllocationsView() {
     try {
       await fn();
       // Registering, renaming, opening or re-gating a fund also changes what investors
-      // see: the rail's Products group, the fund picker, the invest card's badge and the
+      // see: the shell's products menu, the fund picker, the invest card's badge and the
       // subscribe control's own gate all read the investor-facing catalog.
       revalidateTag(TAG.catalog);
       await read.refresh();

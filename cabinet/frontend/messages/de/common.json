@@ -2343,9 +2343,9 @@
     "en": "Primary",
     "t": "Hauptnavigation"
   },
-  "nav.a11y.secondary": {
-    "en": "Secondary",
-    "t": "Sekundärnavigation"
+  "nav.a11y.skip": {
+    "en": "Skip to content",
+    "t": "Zum Inhalt springen"
   },
   "nav.account": {
     "en": "Account",
@@ -2363,13 +2363,25 @@
     "en": "Approvals",
     "t": "Freigaben"
   },
+  "nav.desc.account": {
+    "en": "Profile, security and verification",
+    "t": "Profil, Sicherheit und Verifizierung"
+  },
+  "nav.desc.invest": {
+    "en": "Products you can invest in",
+    "t": "Produkte, in die Sie investieren können"
+  },
+  "nav.desc.portfolio": {
+    "en": "What you own and what it is worth",
+    "t": "Was Ihnen gehört und was es wert ist"
+  },
+  "nav.desc.wallet": {
+    "en": "Your cash",
+    "t": "Ihr Guthaben"
+  },
   "nav.fees": {
     "en": "Fees",
     "t": "Gebühren"
-  },
-  "nav.group.fund": {
-    "en": "Your account",
-    "t": "Ihr Konto"
   },
   "nav.heldThrough": {
     "en": "Held through allocations",
@@ -2390,6 +2402,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Ertragsstatistik"
+  },
+  "nav.search": {
+    "en": "Search",
+    "t": "Suche"
   },
   "nav.signOut": {
     "en": "Sign out",
@@ -2530,6 +2546,66 @@
   "profile.kyc.contact": {
     "en": "Contact {contact}",
     "t": "{contact} kontaktieren"
+  },
+  "shell.find.actions": {
+    "en": "Actions",
+    "t": "Aktionen"
+  },
+  "shell.find.again": {
+    "en": "Search again",
+    "t": "Erneut suchen"
+  },
+  "shell.find.all": {
+    "en": "All",
+    "t": "Alle"
+  },
+  "shell.find.close": {
+    "en": "Close",
+    "t": "Schließen"
+  },
+  "shell.find.empty": {
+    "en": "Nothing matches",
+    "t": "Keine Treffer"
+  },
+  "shell.find.help": {
+    "en": "Help",
+    "t": "Hilfe"
+  },
+  "shell.find.jump": {
+    "en": "Jump",
+    "t": "Springen"
+  },
+  "shell.find.move": {
+    "en": "Move",
+    "t": "Bewegen"
+  },
+  "shell.find.open": {
+    "en": "Open",
+    "t": "Öffnen"
+  },
+  "shell.find.placeholder": {
+    "en": "Search everything",
+    "t": "Alles durchsuchen"
+  },
+  "shell.find.recent": {
+    "en": "Recent",
+    "t": "Zuletzt gesucht"
+  },
+  "shell.find.run": {
+    "en": "Run",
+    "t": "Ausführen"
+  },
+  "shell.find.screens": {
+    "en": "Screens",
+    "t": "Ansichten"
+  },
+  "shell.goTo": {
+    "en": "Go to",
+    "t": "Gehe zu"
+  },
+  "shell.keys": {
+    "en": "Keyboard shortcuts",
+    "t": "Tastenkürzel"
   },
   "status.backHome": {
     "en": "Back to home",

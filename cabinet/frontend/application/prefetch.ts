@@ -21,7 +21,7 @@ import { adminAllocationsResource, allocationTreasuryResource, fundRevenueResour
 import { bookPolicyResource, bookSnapshotResource, bookTradesResource, openOrdersResource } from "@/entities/book/model/book-resource";
 import { allocationsResource, fundNavResource, positionsResource, redemptionsResource } from "@/entities/fund/model/fund-resource";
 
-// Zone-relative paths, exactly as the rail writes them (basePath is not part of these).
+// Zone-relative paths, exactly as the navigation writes them (basePath is not part of these).
 // Ordered longest-prefix-first so `/invest/<service>` isn't answered by `/invest`.
 const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = [
   { prefix: "/admin/revenue", warm: () => fundRevenueResource.prefetch() },
@@ -87,7 +87,7 @@ export function prefetchRoute(href: string): void {
 
 /**
  * Handlers to spread onto a nav link so intent warms its screen. `onFocus` is not optional
- * garnish: a keyboard user tabbing the rail has to get the same head start a pointer does.
+ * garnish: a keyboard user tabbing the navigation has to get the same head start a pointer does.
  */
 export function prefetchOn(href: string) {
   const warm = () => prefetchRoute(href);
@@ -96,7 +96,7 @@ export function prefetchOn(href: string) {
 
 /**
  * Warm what nearly every screen in the cabinet reads: the positions and the fund catalog
- * the rail itself lists. Called once when the signed-in shell mounts.
+ * the navigation itself lists. Called once when the signed-in shell mounts.
  *
  * At idle, so the current screen's own reads go first — nothing here is needed to paint the
  * page the user actually asked for.
