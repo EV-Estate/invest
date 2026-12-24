@@ -69,7 +69,6 @@
             errors = {
               exclude = [
                 "rust-tests"
-                "cabinet-frontend-test" # the cabinet has no unit tests yet
               ];
               augment = [ rustTests lockDrift i18n ];
             };
