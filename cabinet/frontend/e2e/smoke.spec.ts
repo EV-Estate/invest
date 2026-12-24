@@ -34,19 +34,21 @@ async function stubExternal(context: BrowserContext, seen: Set<string>): Promise
   );
 }
 
-/** The two cookies the BFF sets for a session of `user`. */
+/** The two cookies the BFF sets for a session of `user`; those of `ENDED` have outlived theirs. */
 const session = (user: string, baseURL: string | undefined) => [
   { name: "invest_session", value: user.repeat(43), url: baseURL ?? "" },
   { name: "invest_csrf", value: `csrf-${user}`, url: baseURL ?? "" },
 ];
 
-for (const who of ["guest", "signed-in"] as const) {
+const ENDED = "z";
+
+for (const who of ["guest", "guest with an ended session", "signed-in"] as const) {
   test.describe(who, () => {
     const external = new Set<string>();
     test.afterAll(() => console.log(`${who}: stubbed external requests`, [...external]));
     test.beforeEach(async ({ context, baseURL }) => {
       await stubExternal(context, external);
-      if (who === "signed-in") await context.addCookies(session("a", baseURL));
+      if (who !== "guest") await context.addCookies(session(who === "signed-in" ? "a" : ENDED, baseURL));
     });
 
     for (const path of PAGES) {
@@ -60,7 +62,7 @@ for (const who of ["guest", "signed-in"] as const) {
         await expect(page.getByRole("main")).toBeVisible();
         // The home page and the funds are the session's own: a wall for a guest, none for a session.
         if (path === "/cabinet/en" || path === "/cabinet/en/invest") {
-          await expect(page.getByText("Sign in to see this")).toHaveCount(who === "guest" ? 1 : 0);
+          await expect(page.getByText("Sign in to see this")).toHaveCount(who === "signed-in" ? 0 : 1);
         }
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, "horizontal overflow in px").toBeLessThanOrEqual(0);
@@ -69,6 +71,31 @@ for (const who of ["guest", "signed-in"] as const) {
     }
   });
 }
+
+test.describe("/login", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  test("should open the sign-in dialog for a guest whose ended session left its cookies", async ({ page, context, baseURL }) => {
+    await context.addCookies(session(ENDED, baseURL));
+    await page.goto("/cabinet/en/login");
+    await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+    await expect(page).toHaveURL(/\/cabinet\/en\?login=$/);
+  });
+
+  test("should open the page to return to, and no dialog, for a live session", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    // Drawn even for a moment, the dialog would be a flash at a signed-in reader.
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        if (document.body?.innerText.includes("Continue to sign in")) document.documentElement.dataset.dialogSeen = "";
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto("/cabinet/en/login?returnTo=/invest");
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest$/);
+    await expect(page.getByRole("heading", { name: "Invest", exact: true })).toBeVisible();
+    await expect(page.locator("html[data-dialog-seen]")).toHaveCount(0);
+  });
+});
 
 test.describe("session", () => {
   test.beforeEach(async ({ context }, { project }) => {
@@ -121,6 +148,18 @@ test.describe("session", () => {
     await page.unroute("**/api/auth/logout");
     await page.reload();
     await expect(page.getByText("Sign in to see this")).toBeVisible();
+  });
+
+  test("should give a session without a CSRF cookie a new one, and sign out with it", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL).filter(({ name }) => name === "invest_session"));
+    await page.goto("/cabinet/en");
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("another account is signed in now")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Account" }).click();
+    const answered = page.waitForResponse("**/api/auth/logout");
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    expect((await answered).status()).toBe(204);
   });
 
   test("should mount the account page anew after a sign-out in another tab", async ({ context, baseURL }) => {

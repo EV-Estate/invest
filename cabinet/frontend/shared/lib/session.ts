@@ -5,8 +5,8 @@
 //
 // The session cookie is the invest BFF's (an RP session opened after concierge's
 // `authorize` round trip); the BFF holds the short-lived tokens behind it and refreshes
-// them when the session endpoint is read. A tab left idle still looks signed in to
-// `proxy.ts` while its tokens have lapsed, so two callers keep the page working without a
+// them when the session endpoint is read. A tab left idle still holds its
+// cookie after its tokens have lapsed, so two callers keep the page working without a
 // reload: the api client (heals a 401 in place) and the session keeper (reads this before the
 // tokens lapse).
 //

@@ -4,7 +4,7 @@ import { useT } from "@evinvest/i18n/react";
 
 import { SignInDialog as ConciergeSignIn } from "@evinvest/concierge/react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 import { buttonVariants } from "@evinvest/uikit";
 
@@ -13,6 +13,7 @@ import { forgetReturnPage, rememberReturnPage, returnPageOf } from "@/features/a
 import { useSignInDialog } from "@/features/auth/model/use-sign-in-dialog";
 import { BASE_PATH } from "@/shared/config/base-path";
 import { useConciergeElement } from "@/shared/lib/platform-mfe";
+import { sessionUser } from "@/shared/lib/session-state";
 import { useSession } from "@/shared/lib/use-session";
 
 /**
@@ -23,13 +24,22 @@ export function SignInDialog() {
   const t = useT();
   const dialog = useSignInDialog();
   const params = useSearchParams();
-  // Signing in from another tab leaves nothing to ask for in this one.
   const session = useSession();
-  const open = dialog.open && session.status !== "active";
+  const signedIn = sessionUser(session) !== null;
+  // `/login` asks for the dialog without knowing who is there, so it waits for the BFF's answer
+  // rather than flash at a signed-in reader.
+  const open = dialog.open && !signedIn && session.status !== "loading";
   const element = useConciergeElement("signIn", open);
   const pathname = usePathname();
   const page = returnPageOf(pathname, params);
   const login = loginHref(page);
+
+  // Left in the URL, the request would open the dialog again after a sign-out.
+  const withdraw = useEffectEvent(dialog.withdraw);
+  const answered = dialog.open && signedIn;
+  useEffect(() => {
+    if (answered) withdraw();
+  }, [answered]);
 
   // Google and GitHub are buttons inside the element, so the page is kept while it is open.
   useEffect(() => {

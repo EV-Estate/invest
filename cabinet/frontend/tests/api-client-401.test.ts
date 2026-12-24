@@ -260,3 +260,74 @@ describe("an error of the BFF", () => {
     expect(error).toMatchObject({ message: "x", apiCode: null });
   });
 });
+
+describe("cookies that outlive or miss their session", () => {
+  const cookieIs = (token: string | null) => vi.stubGlobal("document", { cookie: token === null ? "" : `invest_csrf=${token}` });
+  /** Counts the reads of the session endpoint. */
+  const counted = (...list: Answer[]) => {
+    const reads = { count: 0 };
+    sessions = list.map((answer) => () => {
+      reads.count += 1;
+      return answer();
+    });
+    return reads;
+  };
+
+  it("should leave a guest with a stale token a guest, on one read", async () => {
+    cookieIs("csrf-old");
+    const reads = counted(guest);
+    answers = [refused];
+    const { getJson, sessionCookieMoved, changes, SessionExpiredError } = await page();
+    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/y")).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(sent).toEqual([]);
+    expect(reads.count).toBe(1);
+    expect(sessionCookieMoved()).toBe(false);
+    expect(changes).toEqual(["guest"]);
+  });
+
+  it("should send a mutation with the token the session's own answer brought", async () => {
+    const reads = counted(() => {
+      if (document.cookie === "") cookieIs("minted");
+      return signedIn("a");
+    });
+    answers = [() => Response.json({ ok: 1 })];
+    const { postJson, changes } = await page();
+    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
+    await postJson("/api/orders", {});
+    expect(sentCsrf).toEqual(["minted", "minted"]);
+    // The new token could as well be another sign-in's, so it is asked about once more.
+    expect(reads.count).toBe(2);
+    expect(changes).toEqual(["active"]);
+  });
+
+  it("should take a token minted under an open page for the same session", async () => {
+    cookieIs("csrf-a");
+    const reads = counted(() => {
+      if (document.cookie === "") cookieIs("minted");
+      return signedIn("a");
+    });
+    answers = [() => Response.json({ ok: 1 })];
+    const { postJson, changes } = await page();
+    await postJson("/api/orders", {});
+    cookieIs(null);
+    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
+    expect(sentCsrf).toEqual(["csrf-a", "minted"]);
+    expect(reads.count).toBe(3);
+    expect(changes).toEqual(["active"]);
+  });
+
+  it("should become a guest once when the session dies and its cookies stay", async () => {
+    cookieIs("csrf-a");
+    const reads = counted(() => signedIn("a"), guest);
+    answers = [() => Response.json({ ok: 1 }), refused];
+    const { getJson, postJson, sessionCookieMoved, changes, SessionExpiredError } = await page();
+    await getJson("/api/x");
+    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(sent).toHaveLength(2);
+    expect(reads.count).toBe(2);
+    expect(sessionCookieMoved()).toBe(false);
+    expect(changes).toEqual(["active", "guest"]);
+  });
+});

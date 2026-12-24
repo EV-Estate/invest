@@ -15,13 +15,11 @@ export function useSignInDialog() {
   const pathname = usePathname();
   const params = useSearchParams();
 
-  /** The page, as it reads without the dialog. */
-  function without(): string {
+  function replaceWithout(...names: string[]): void {
     const rest = new URLSearchParams(params);
-    rest.delete(SIGN_IN_PARAM);
-    rest.delete(AUTH_ERROR_PARAM);
+    for (const name of names) rest.delete(name);
     const search = rest.toString();
-    return search ? `${pathname}?${search}` : pathname;
+    router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
   }
 
   return {
@@ -34,7 +32,11 @@ export function useSignInDialog() {
       router.replace(`${pathname}?${query.toString()}`, { scroll: false });
     },
     hide() {
-      router.replace(without(), { scroll: false });
+      replaceWithout(SIGN_IN_PARAM, AUTH_ERROR_PARAM);
+    },
+    /** Withdraw the request to sign in, and leave a failure's notice to its reader. */
+    withdraw() {
+      replaceWithout(SIGN_IN_PARAM);
     },
   };
 }

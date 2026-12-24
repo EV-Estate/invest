@@ -1,6 +1,8 @@
 // Cookie names this app reads. The session and CSRF cookies are minted by the invest BFF
-// (the RP session it opens after concierge's `authorize` round trip), never here; the
-// proxy gates on `session` and `csrf-client.ts` reads `csrf` for the double-submit header.
+// (the RP session it opens after concierge's `authorize` round trip), never here.
+// Both outlive the session by up to 30 days, so neither one's presence means "signed in":
+// only the BFF's session endpoint says that. `csrf-client.ts` reads `csrf` for the
+// double-submit header.
 
 import { config } from "../../config.ts";
 

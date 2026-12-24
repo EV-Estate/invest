@@ -156,6 +156,17 @@ describe("finishSignOut", () => {
     expect(store.get(PENDING)).toBe(MARK);
   });
 
+  it("should end as a guest when the session died by itself and its cookies stayed", async () => {
+    store.set(PENDING, MARK);
+    alive = false;
+    logouts = [done];
+    const { finishSignOut, currentSession, signOutFailed } = await page();
+    await finishSignOut();
+    expect(currentSession().status).toBe("guest");
+    expect(signOutFailed()).toBe(false);
+    expect(store.has(PENDING)).toBe(false);
+  });
+
   it("should do nothing without a mark", async () => {
     logouts = [];
     const { finishSignOut } = await page();

@@ -22,7 +22,7 @@ import { TimeZoneProvider } from "@/shared/lib/time-zone";
 // server rendered in, so hydration reproduces it (`shared/lib/time-zone.tsx`).
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const timeZone = await renderTimeZone();
-  const signedIn = isSessionId((await cookies()).get(COOKIES.session)?.value);
+  const maybeSignedIn = isSessionId((await cookies()).get(COOKIES.session)?.value);
   return (
     <SessionProvider>
       <SessionKeeper />
@@ -36,7 +36,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <Suspense>
         <AppFrame>
           <TimeZoneProvider value={timeZone}>
-            <RouteGate signedIn={signedIn}>{children}</RouteGate>
+            <RouteGate maybeSignedIn={maybeSignedIn}>{children}</RouteGate>
           </TimeZoneProvider>
         </AppFrame>
         <SignInDialog />

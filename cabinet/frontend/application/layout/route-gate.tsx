@@ -20,13 +20,14 @@ import { UnavailableScreen } from "@/shared/ui/unavailable-screen";
  * BFF is the boundary — but it is what keeps a guest's page from firing a request that could
  * only answer 401.
  *
- * `signedIn` is the server's word on whether a session cookie came with the page: until the
- * session is read, a signed-in reader gets the page and a guest the wall.
+ * `maybeSignedIn` is whether a session cookie came with the page. No cookie is a guest for
+ * certain; a cookie may outlive its session, so it only picks what the page shows until the
+ * BFF has answered. Requests wait for that answer, and a guest's are never sent.
  *
  * The page is mounted anew for each visitor: one that needs no session (the account page)
  * stays on screen through a sign-out, and would keep the last user's data for the next.
  */
-export function RouteGate({ signedIn, children }: { signedIn: boolean; children: ReactNode }) {
+export function RouteGate({ maybeSignedIn, children }: { maybeSignedIn: boolean; children: ReactNode }) {
   const t = useT();
   const session = useSession();
   const visit = useVisit();
@@ -36,8 +37,8 @@ export function RouteGate({ signedIn, children }: { signedIn: boolean; children:
   const requirement = requirementOf(pathname);
   const unknown = session.status === "loading" || session.status === "unavailable";
 
-  if (meets(requirement, session) || (session.status === "loading" && signedIn)) return <Fragment key={visit}>{children}</Fragment>;
-  if (session.status === "guest" || (unknown && !signedIn)) {
+  if (meets(requirement, session) || (session.status === "loading" && maybeSignedIn)) return <Fragment key={visit}>{children}</Fragment>;
+  if (session.status === "guest" || (unknown && !maybeSignedIn)) {
     return (
       <AuthWall
         className="m-4 min-h-[60dvh] sm:m-8"

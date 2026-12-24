@@ -1,6 +1,7 @@
 // A stand-in for the invest BFF: just enough JSON for the smoke spec, no Rust stack.
-// The session cookie's first letter is the user; without a cookie the caller is a guest, and
-// a data route answers them 401, as the BFF does. The login needs no provider: it signs
+// The session cookie's first letter is the user, "a" or "b"; any other is a session that has
+// ended, whose cookies stay in the browser. That caller, like one without a cookie, is a guest,
+// and a data route answers them 401, as the BFF does. The login needs no provider: it signs
 // "a" in and goes back, or "b" after the account chooser; with an auth_error it only goes back. An unknown route answers 404 and is logged as MISS.
 import { createServer } from "node:http";
 
@@ -26,16 +27,17 @@ const SIGN_OUT = ["invest_session=; Path=/; Max-Age=0", "invest_csrf=; Path=/; M
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://stub");
   const route = `${req.method} ${url.pathname}`;
-  const user = /(?:^|;\s*)invest_session=(\w)/.exec(req.headers.cookie ?? "")?.[1];
+  const user = /(?:^|;\s*)invest_session=([ab])/.exec(req.headers.cookie ?? "")?.[1];
   const answer = (status, body, headers = {}) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(JSON.stringify(body));
   };
 
   if (route === "GET /health") return answer(200, {});
-  if (route === "GET /cabinet/api/auth/session") return answer(200, user ? investor(user) : guest);
+  const csrf = /(?:^|;\s*)invest_csrf=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+  // It clears no cookie, and sets one only for a live session that has no CSRF token.
+  if (route === "GET /cabinet/api/auth/session") return answer(200, user ? investor(user) : guest, user && !csrf ? { "set-cookie": "invest_csrf=csrf-minted; Path=/" } : {});
   if (route === "POST /cabinet/api/auth/logout") {
-    const csrf = /(?:^|;\s*)invest_csrf=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
     if (!csrf || csrf !== req.headers["x-ev-csrf"]) return answer(403, { error: "csrf", code: "csrf" });
     const expected = req.headers["x-ev-expected-user"];
     if (user && expected !== undefined && expected !== userId(user)) return answer(409, { error: "another account is signed in now; reload the page", code: "user_mismatch" });
