@@ -1,10 +1,11 @@
 // A stand-in for the invest BFF: just enough JSON for the smoke spec, no Rust stack.
-// The session cookie's first letter is the user, "a" to "f"; any other is a session that has
+// The session cookie's first character is the user, "a" to "f", "1" or "2"; any other is a session that has
 // ended, whose cookies stay in the browser. That caller, like one without a cookie, is a guest,
 // and a data route answers them 401, as the BFF does. The login needs no provider: it signs
 // "a" in and goes back, or "b" after the account chooser; with an auth_error it only goes back. An unknown route answers 404 and is logged as MISS.
 // "a" and "b" own nothing; "c" to "f" hold units of one product. "d"'s positions never load,
-// "e"'s NAV and redemptions never load, and "f"'s NAV is stale.
+// "e"'s NAV and redemptions never load, and "f"'s NAV is stale. "1" is an admin with both console
+// permissions, and "2" is a suspended seat.
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2] ?? 50972);
@@ -16,6 +17,12 @@ const investor = (id) => ({
   user: { userId: userId(id), email: `${id}@example.com`, emailVerified: true, status: "active", role: "investor", isAdmin: false, roleIsBreakGlass: false },
 });
 const guest = { authenticated: false, permissions: [] };
+const sessionOf = (id) => {
+  const session = investor(id);
+  if (id === "1") return { ...session, permissions: ["invest:allocation:manage", "invest:valuation:post"], user: { ...session.user, isAdmin: true } };
+  if (id === "2") return { ...session, user: { ...session.user, status: "disabled" } };
+  return session;
+};
 
 const routes = {
   "GET /cabinet/api/allocations": { allocations: [] },
@@ -39,7 +46,12 @@ const holderRoutes = {
 
 const UNAVAILABLE = new Set(["d GET /cabinet/api/funds/positions", "e GET /cabinet/api/funds/nav", "e GET /cabinet/api/funds/redemptions"]);
 const staleRoutes = { ...holderRoutes, "GET /cabinet/api/funds/nav": { ...holderRoutes["GET /cabinet/api/funds/nav"], stale: true } };
-const routesOf = { c: holderRoutes, d: holderRoutes, e: holderRoutes, f: staleRoutes };
+const adminRoutes = {
+  ...holderRoutes,
+  "GET /cabinet/api/admin/allocations": { allocations: [] },
+  "GET /cabinet/api/admin/valuation/queue": { items: [], next_cursor: null },
+};
+const routesOf = { c: holderRoutes, d: holderRoutes, e: holderRoutes, f: staleRoutes, 1: adminRoutes };
 
 // One record per key, as the BFF keeps it; every other body rule is left to the BFF's own tests.
 const subscriptions = new Map();
@@ -68,7 +80,7 @@ const SIGN_OUT = ["invest_session=; Path=/; Max-Age=0", "invest_csrf=; Path=/; M
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://stub");
   const route = `${req.method} ${url.pathname}`;
-  const user = /(?:^|;\s*)invest_session=([a-f])/.exec(req.headers.cookie ?? "")?.[1];
+  const user = /(?:^|;\s*)invest_session=([a-f12])/.exec(req.headers.cookie ?? "")?.[1];
   const answer = (status, body, headers = {}) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(JSON.stringify(body));
@@ -77,7 +89,7 @@ createServer(async (req, res) => {
   if (route === "GET /health") return answer(200, {});
   const csrf = /(?:^|;\s*)invest_csrf=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   // It clears no cookie, and sets one only for a live session that has no CSRF token.
-  if (route === "GET /cabinet/api/auth/session") return answer(200, user ? investor(user) : guest, user && !csrf ? { "set-cookie": "invest_csrf=csrf-minted; Path=/" } : {});
+  if (route === "GET /cabinet/api/auth/session") return answer(200, user ? sessionOf(user) : guest, user && !csrf ? { "set-cookie": "invest_csrf=csrf-minted; Path=/" } : {});
   if (route === "POST /cabinet/api/auth/logout") {
     if (!csrf || csrf !== req.headers["x-ev-csrf"]) return answer(403, { error: "csrf", code: "csrf" });
     const expected = req.headers["x-ev-expected-user"];

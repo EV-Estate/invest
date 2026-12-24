@@ -65,7 +65,7 @@ export function ProductCardBody({ product, nav: navRead, fee, book }: ProductTer
     <Card>
       <CardContent className="flex h-full flex-col gap-4 py-5">
         <div className="flex items-center gap-3">
-          {/* Tinted by service id, not fixed to t1: the card and the rail's row are the
+          {/* Tinted by service id, not fixed to t1: the card and the products menu's row are the
               same fund seen twice, and a single accent for every card made a catalog of
               them read as one block. */}
           <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", productTone(product.service))}>

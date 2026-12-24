@@ -112,6 +112,14 @@
   }
 }
 
+/* A phone's menu and search rows are touch targets (44px); the kit sizes them for a pointer. */
+@media (max-width: 767px) {
+  [data-slot="dropdown-menu-item"],
+  [data-slot="find-row"] {
+    min-height: 2.75rem;
+  }
+}
+
 /* Onboarding stage: which placeholder shape Home's server HTML keeps.
    The server renders the candidates (features/onboarding/ui/checklist-skeleton)
    and an inline script copies this browser's stage onto <html> before the first

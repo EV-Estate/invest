@@ -4,7 +4,7 @@
 // sends the browser is decided here from plain values instead.
 //
 // Nothing here keeps a guest out: every page renders for anyone, and what a caller may see
-// on it is the route gate's (`application/layout/route-gate.tsx`), from the session's
+// on it is the route gate's (`application/layout/app-frame.tsx`), from the session's
 // permissions. `/login` is no page of its own — it is the page to return to, asked to open
 // the sign-in dialog (`?login`). Always asked: a session cookie outlives its session, so only
 // the page, which asks the BFF, can tell that there is nobody to sign in.

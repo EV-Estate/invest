@@ -17,8 +17,8 @@ const CSP_HEADER = "content-security-policy";
 // visit. A no-op while `experiments` is empty.
 const ab = createAbMiddleware(experiments);
 
-// Every page renders for a guest; what it shows them is the route gate's
-// (`application/layout/route-gate.tsx`), and the BFF still verifies the session on every
+// Every page renders for a guest; what it shows them is the frame gate's
+// (`application/layout/app-frame.tsx`), and the BFF still verifies the session on every
 // API call. This module imports `next/server` and so cannot be unit-tested at all — what it
 // decides about `/login` lives in `shared/lib/session-gate.ts`.
 //

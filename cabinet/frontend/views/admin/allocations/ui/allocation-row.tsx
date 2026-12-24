@@ -41,7 +41,7 @@ export function AllocationRow({ row, busy, editing, onEdit, onSave, onToggle, on
       <TableRow>
         <TableCell className={EDGE_CELL}>
           {/* The mark is shown in the row, not only inside the editor: it is what an
-              investor sees in the rail, so an operator must be able to check it without
+              investor sees in the navigation, so an operator must be able to check it without
               opening a form that could then be saved by accident. */}
           <div className="flex items-center gap-2.5">
             <ProductIcon icon={row.icon} className="size-4 shrink-0 text-ink-soft" />

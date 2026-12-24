@@ -2343,9 +2343,9 @@
     "en": "Primary",
     "t": "Основная"
   },
-  "nav.a11y.secondary": {
-    "en": "Secondary",
-    "t": "Дополнительная"
+  "nav.a11y.skip": {
+    "en": "Skip to content",
+    "t": "Перейти к содержимому"
   },
   "nav.account": {
     "en": "Account",
@@ -2363,13 +2363,25 @@
     "en": "Approvals",
     "t": "Одобрения"
   },
+  "nav.desc.account": {
+    "en": "Profile, security and verification",
+    "t": "Профиль, безопасность и верификация"
+  },
+  "nav.desc.invest": {
+    "en": "Products you can invest in",
+    "t": "Продукты, в которые можно инвестировать"
+  },
+  "nav.desc.portfolio": {
+    "en": "What you own and what it is worth",
+    "t": "Чем вы владеете и сколько это стоит"
+  },
+  "nav.desc.wallet": {
+    "en": "Your cash",
+    "t": "Ваши деньги"
+  },
   "nav.fees": {
     "en": "Fees",
     "t": "Комиссии"
-  },
-  "nav.group.fund": {
-    "en": "Your account",
-    "t": "Ваш счёт"
   },
   "nav.heldThrough": {
     "en": "Held through allocations",
@@ -2390,6 +2402,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Статистика дохода"
+  },
+  "nav.search": {
+    "en": "Search",
+    "t": "Поиск"
   },
   "nav.signOut": {
     "en": "Sign out",
@@ -2530,6 +2546,66 @@
   "profile.kyc.contact": {
     "en": "Contact {contact}",
     "t": "Написать на {contact}"
+  },
+  "shell.find.actions": {
+    "en": "Actions",
+    "t": "Действия"
+  },
+  "shell.find.again": {
+    "en": "Search again",
+    "t": "Искать снова"
+  },
+  "shell.find.all": {
+    "en": "All",
+    "t": "Все"
+  },
+  "shell.find.close": {
+    "en": "Close",
+    "t": "Закрыть"
+  },
+  "shell.find.empty": {
+    "en": "Nothing matches",
+    "t": "Ничего не найдено"
+  },
+  "shell.find.help": {
+    "en": "Help",
+    "t": "Помощь"
+  },
+  "shell.find.jump": {
+    "en": "Jump",
+    "t": "Перескочить"
+  },
+  "shell.find.move": {
+    "en": "Move",
+    "t": "Переместить"
+  },
+  "shell.find.open": {
+    "en": "Open",
+    "t": "Открыть"
+  },
+  "shell.find.placeholder": {
+    "en": "Search everything",
+    "t": "Искать везде"
+  },
+  "shell.find.recent": {
+    "en": "Recent",
+    "t": "Недавние"
+  },
+  "shell.find.run": {
+    "en": "Run",
+    "t": "Выполнить"
+  },
+  "shell.find.screens": {
+    "en": "Screens",
+    "t": "Экраны"
+  },
+  "shell.goTo": {
+    "en": "Go to",
+    "t": "Перейти к"
+  },
+  "shell.keys": {
+    "en": "Keyboard shortcuts",
+    "t": "Сочетания клавиш"
   },
   "status.backHome": {
     "en": "Back to home",

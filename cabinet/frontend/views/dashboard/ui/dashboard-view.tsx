@@ -41,7 +41,7 @@ export function DashboardView({ initial }: { initial?: DashboardSeed }) {
   const usd = useCallback((value: Usdt) => formatUsd(value, locale), [locale]);
   const signedUsd = useCallback((value: Usdt) => formatSignedUsd(value, locale), [locale]);
   // Both reads are shared with other screens and cached, so a return paints the holdings on
-  // the first frame. The catalog is the same registry the rail lists products from: a fund
+  // the first frame. The catalog is the same registry the shell lists products from: a fund
   // row should name the product, not the slug that keys it.
   const positions = useSeededResource(positionsResource, initial?.positions);
   const catalogRead = useSeededResource(allocationsResource, initial?.catalog);

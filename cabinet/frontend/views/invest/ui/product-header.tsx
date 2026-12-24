@@ -33,7 +33,7 @@ export function ProductHeader({ product, nav, held, panel, onPanel, bookSeed }: 
     <StaggerItem as="header" className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-3">
-          {/* The same mark and tint the rail and the invest card drew, so arriving here
+          {/* The same mark and tint the products menu and the invest card drew, so arriving here
               from either one lands on a header that is recognisably the row just clicked. */}
           <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", productTone(product.service))}>
             <ProductIcon icon={product.icon} className="size-5" />

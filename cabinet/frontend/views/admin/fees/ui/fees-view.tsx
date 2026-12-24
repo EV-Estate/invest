@@ -78,7 +78,7 @@ export function FeesView() {
   const policiesFailed = !policies.data && Boolean(policies.error);
   const failed = catalogFailed ? catalog : policiesFailed ? policies : null;
   // A verdict, not a failure: `/api/admin/fees/*` admits only admins and owners, so an
-  // operator who typed the URL (the rail no longer offers it — banking#269) gets told whose
+  // operator who typed the URL (the navigation no longer offers it — banking#269) gets told whose
   // screen this is instead of a retry button over a 403 that will never turn into a 200.
   // Decided ahead of the cards below, each of which would otherwise open its own refused
   // read against the same gate.

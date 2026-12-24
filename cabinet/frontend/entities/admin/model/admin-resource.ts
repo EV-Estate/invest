@@ -110,7 +110,7 @@ export const redemptionQueueResource = defineResource({
 });
 
 // The operator listing — drafts and closed products included, unlike the investor-facing
-// `/api/allocations` the rail reads. Two different questions, two different cache entries.
+// `/api/allocations` the shell reads. Two different questions, two different cache entries.
 export const adminAllocationsResource = defineResource({
   name: "admin.allocations",
   fetch: fetchAdminAllocations,

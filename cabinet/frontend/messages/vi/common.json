@@ -2343,9 +2343,9 @@
     "en": "Primary",
     "t": "Điều hướng chính"
   },
-  "nav.a11y.secondary": {
-    "en": "Secondary",
-    "t": "Điều hướng phụ"
+  "nav.a11y.skip": {
+    "en": "Skip to content",
+    "t": "Bỏ qua đến nội dung"
   },
   "nav.account": {
     "en": "Account",
@@ -2363,13 +2363,25 @@
     "en": "Approvals",
     "t": "Phê duyệt"
   },
+  "nav.desc.account": {
+    "en": "Profile, security and verification",
+    "t": "Hồ sơ, bảo mật và xác minh"
+  },
+  "nav.desc.invest": {
+    "en": "Products you can invest in",
+    "t": "Các sản phẩm bạn có thể đầu tư"
+  },
+  "nav.desc.portfolio": {
+    "en": "What you own and what it is worth",
+    "t": "Những gì bạn sở hữu và giá trị của chúng"
+  },
+  "nav.desc.wallet": {
+    "en": "Your cash",
+    "t": "Tiền của bạn"
+  },
   "nav.fees": {
     "en": "Fees",
     "t": "Phí"
-  },
-  "nav.group.fund": {
-    "en": "Your account",
-    "t": "Tài khoản của bạn"
   },
   "nav.heldThrough": {
     "en": "Held through allocations",
@@ -2390,6 +2402,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Thống kê doanh thu"
+  },
+  "nav.search": {
+    "en": "Search",
+    "t": "Tìm kiếm"
   },
   "nav.signOut": {
     "en": "Sign out",
@@ -2530,6 +2546,66 @@
   "profile.kyc.contact": {
     "en": "Contact {contact}",
     "t": "Liên hệ {contact}"
+  },
+  "shell.find.actions": {
+    "en": "Actions",
+    "t": "Thao tác"
+  },
+  "shell.find.again": {
+    "en": "Search again",
+    "t": "Tìm lại"
+  },
+  "shell.find.all": {
+    "en": "All",
+    "t": "Tất cả"
+  },
+  "shell.find.close": {
+    "en": "Close",
+    "t": "Đóng"
+  },
+  "shell.find.empty": {
+    "en": "Nothing matches",
+    "t": "Không có kết quả"
+  },
+  "shell.find.help": {
+    "en": "Help",
+    "t": "Trợ giúp"
+  },
+  "shell.find.jump": {
+    "en": "Jump",
+    "t": "Nhảy tới"
+  },
+  "shell.find.move": {
+    "en": "Move",
+    "t": "Di chuyển"
+  },
+  "shell.find.open": {
+    "en": "Open",
+    "t": "Mở"
+  },
+  "shell.find.placeholder": {
+    "en": "Search everything",
+    "t": "Tìm mọi thứ"
+  },
+  "shell.find.recent": {
+    "en": "Recent",
+    "t": "Gần đây"
+  },
+  "shell.find.run": {
+    "en": "Run",
+    "t": "Chạy"
+  },
+  "shell.find.screens": {
+    "en": "Screens",
+    "t": "Màn hình"
+  },
+  "shell.goTo": {
+    "en": "Go to",
+    "t": "Đi đến"
+  },
+  "shell.keys": {
+    "en": "Keyboard shortcuts",
+    "t": "Phím tắt"
   },
   "status.backHome": {
     "en": "Back to home",
