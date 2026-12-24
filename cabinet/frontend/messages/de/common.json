@@ -1539,6 +1539,14 @@
     "en": "Continue to sign in",
     "t": "Weiter zur Anmeldung"
   },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Du bist weiterhin angemeldet. Versuche es in einer Minute erneut."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "Die Anmeldung ist gerade nicht verfügbar"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Anmelden"
@@ -2222,6 +2230,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Ertragsstatistik"
+  },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Abmelden"
   },
   "nav.support": {
     "en": "Support",

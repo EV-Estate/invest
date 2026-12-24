@@ -16,18 +16,23 @@
 //     raced the pre-flight) refreshes the session and replays the request ONCE. Replaying
 //     is safe for mutations too: a 401 is only ever an auth verdict, raised by the BFF's
 //     gate before any upstream call (see backend/src/routes) or by the owning plane's own
-//     gate before it applies anything — never by a request that half-executed.
+//     gate before it applies anything — never by a request that half-executed. It is
+//     replayed for the SAME user only: another tab may have switched the account meanwhile,
+//     and one person's order must not be sent in another's name.
 //
-// Only a BFF that answers "genuinely signed out" ends as SessionExpiredError (the
-// keeper picks the same answer up and moves to /login). An unreachable session endpoint
-// is left as an ordinary failure, so a blip never bounces anyone out of the cabinet.
+// This is also the one place a 401 is handled. One that survives the heal ends the session
+// for the whole page (`expireSession`): the provider goes to guest once, however many
+// requests failed, and clears the caches; the request itself throws SessionExpiredError. A
+// known guest's requests are not sent at all — every BFF read needs a session. When the
+// session endpoint cannot answer, the 401 stays an ordinary failure: the tokens may only
+// have lapsed, and a blip must not sign anyone out.
 
 import type { Translate } from "@evinvest/i18n";
 
 import { apiPath } from "@/shared/config/base-path";
 import { csrfHeader } from "@/shared/lib/csrf-client";
 import { replaying } from "@/shared/lib/replay";
-import { cachedSession, refreshIfStale, refreshSession, sessionGeneration } from "@/shared/lib/session";
+import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionGeneration } from "@/shared/lib/session";
 import { wordFor } from "@/shared/lib/wire-words";
 
 /** The session is provably gone — offer sign-in, not a retry. */
@@ -241,7 +246,10 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
 
   // Pre-flight: rotate a cookie that is old enough to be at risk before spending the
   // request on it. Cheap — single-flight with every other session reader on the page.
+  const caller = currentUserId();
   await refreshIfStale();
+  assertStill(caller);
+  const sender = currentUserId();
   const generation = sessionGeneration();
 
   // A rollout blip (502/503/504, dropped connection) is retried for reads only — a
@@ -251,9 +259,13 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
   if (res.status === 401) {
     // Heal: if the BFF already answered while this request was in flight, the replay
     // just uses the cookie that answer re-set; otherwise refresh first.
-    const session = sessionGeneration() > generation ? cachedSession() : await refreshSession();
-    if (session && !session.authenticated) throw new SessionExpiredError();
+    if (sessionGeneration() === generation) await refreshSession();
+    assertStill(sender);
     res = await replaying(() => send(url, init), replayable);
+    if (res.status === 401 && sessionGeneration() !== generation) {
+      expireSession();
+      throw new SessionExpiredError();
+    }
   }
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -276,6 +288,11 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
     throw new RequestError(detail.en, res.status, detail.code, data);
   }
   return data;
+}
+
+/** Refuse to go on for a guest, or for anyone but the user the request was made by. */
+function assertStill(userId: string | null): void {
+  if (currentSession().status === "guest" || (userId !== null && currentUserId() !== userId)) throw new SessionExpiredError();
 }
 
 /** Network-level failure → the same friendly surface as an error response. */

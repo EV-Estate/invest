@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { AUTH_ERROR_PARAM } from "@/features/auth/model/return-page";
 import { SIGN_IN_PARAM } from "@/shared/lib/session-gate";
 
 /**
@@ -18,6 +19,7 @@ export function useSignInDialog() {
   function without(): string {
     const rest = new URLSearchParams(params);
     rest.delete(SIGN_IN_PARAM);
+    rest.delete(AUTH_ERROR_PARAM);
     const search = rest.toString();
     return search ? `${pathname}?${search}` : pathname;
   }

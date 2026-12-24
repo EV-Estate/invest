@@ -2,3 +2,4 @@
 // the invest RP session starts once the platform session exists.
 export { useSignInDialog } from "@/features/auth/model/use-sign-in-dialog";
 export { SignInDialog } from "@/features/auth/ui/sign-in-dialog";
+export { SignInReturn } from "@/features/auth/ui/sign-in-return";

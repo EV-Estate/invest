@@ -9,14 +9,16 @@ import { AuthWall, Button } from "@evinvest/uikit";
 import { useSignInDialog } from "@/features/auth";
 import { meets, requirementOf } from "@/shared/config/route-permissions";
 import { useCabinetPathname } from "@/shared/lib/cabinet-route";
-import { SESSION_UNAVAILABLE, useSession } from "@/shared/lib/use-session";
+import { useSession } from "@/shared/lib/use-session";
 import { ForbiddenScreen } from "@/shared/ui/forbidden-screen";
+import { UnavailableScreen } from "@/shared/ui/unavailable-screen";
 
 /**
  * What the page shows this caller: itself when the session meets what the section needs
  * (`shared/config/route-permissions.ts`), a sign-in wall for a guest, a 403 for an account
- * that lacks it. Cosmetic in the sense the BFF is the boundary — but it is what keeps a
- * guest's page from firing a request that could only answer 401.
+ * that lacks it, a retry while nobody can say who they are. Cosmetic in the sense the
+ * BFF is the boundary — but it is what keeps a guest's page from firing a request that could
+ * only answer 401.
  *
  * `signedIn` is the server's word on whether a session cookie came with the page: until the
  * session is read, a signed-in reader gets the page and a guest the wall.
@@ -28,12 +30,10 @@ export function RouteGate({ signedIn, children }: { signedIn: boolean; children:
   const dialog = useSignInDialog();
 
   const requirement = requirementOf(pathname);
-  const unknown = session === null || session === SESSION_UNAVAILABLE;
-  const guest = unknown ? !signedIn : !session.authenticated;
-  const allowed = requirement === null || (unknown ? signedIn : meets(requirement, session));
+  const unknown = session.status === "loading" || session.status === "unavailable";
 
-  if (allowed) return <>{children}</>;
-  if (guest) {
+  if (meets(requirement, session) || (session.status === "loading" && signedIn)) return <>{children}</>;
+  if (session.status === "guest" || (unknown && !signedIn)) {
     return (
       <AuthWall
         className="m-4 min-h-[60dvh] sm:m-8"
@@ -46,5 +46,5 @@ export function RouteGate({ signedIn, children }: { signedIn: boolean; children:
       </AuthWall>
     );
   }
-  return <ForbiddenScreen />;
+  return unknown ? <UnavailableScreen /> : <ForbiddenScreen />;
 }

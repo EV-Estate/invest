@@ -1,35 +1,30 @@
 "use client";
 
-// Browser-side session hook: reads the invest BFF's principal (`/cabinet/api/auth/session`;
-// the response never returns a token) so client components can read the session's
-// permissions the route gate and the admin nav decide on. Server-side authorization is
-// still authoritative; this only shapes the UI.
+// The session as components read it, from the one SessionProvider
+// (`application/layout/session-provider.tsx`).
 //
-// The fetch, its module-level cache and the single-flight live in `shared/lib/session.ts`
-// — shared with the api client and the session keeper, so every consumer on a page
-// (rail, route gate, admin views) and every cookie rotation are ONE request. Only
-// resolved responses are cached; a fetch failure yields the SESSION_UNAVAILABLE sentinel
-// and retries on the next mount, so a transient blip never sticks (or bounces anyone to
-// /login). Consumers also re-render when the keeper's rotation returns a different
-// principal — a sign-out in another tab reaches this one without a reload.
+// The provider hands down a store, not a value. The page hydrates in pieces, and a piece
+// that hydrates after the BFF has answered must still draw what the server drew: a context
+// value would already have moved on by then, while the server snapshot below is read by every
+// component for its own hydration.
+//
+// It shapes the UI only: the BFF and invest-core decide what a request may do.
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
-import type { SessionInfo } from "@/shared/contracts/admin";
-import { SESSION_UNAVAILABLE, cachedSession, onSessionChange, readSession } from "@/shared/lib/session";
+import { LOADING, type SessionState } from "@/shared/lib/session-state";
 
-export { SESSION_UNAVAILABLE };
+export interface SessionView {
+  current(): SessionState;
+  subscribe(listener: () => void): () => void;
+}
 
-export function useSession(): SessionInfo | null {
-  const [session, setSession] = useState<SessionInfo | null>(cachedSession);
-  useEffect(() => {
-    let active = true;
-    void readSession().then((s) => active && setSession(s));
-    const stop = onSessionChange((s) => active && setSession(s));
-    return () => {
-      active = false;
-      stop();
-    };
-  }, []);
-  return session;
+export const SessionContext = createContext<SessionView | null>(null);
+
+const serverSnapshot = (): SessionState => LOADING;
+
+export function useSession(): SessionState {
+  const view = useContext(SessionContext);
+  if (view === null) throw new Error("useSession outside SessionProvider");
+  return useSyncExternalStore(view.subscribe, view.current, serverSnapshot);
 }

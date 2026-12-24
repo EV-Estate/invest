@@ -56,15 +56,22 @@ cosmetic: the BFF and invest-core re-check every request.
 - **After sign-in** (`ev:signed-in`) the page navigates to the BFF's RP login,
   `/cabinet/api/auth/login?return_to=<this page>`. The BFF runs concierge's
   `authorize` → `code` → `/cabinet/auth/callback` for the RP client `invest` and sets the
-  session cookie. An OAuth round trip (Google, GitHub) returns to
-  `https://invest.evinvest.ltd/cabinet`: concierge accepts a `return_to` only when its path
-  is one of the `invest` scope's `return_paths`, which is `/cabinet` alone. The
-  evinvest.ltd session exists by then, so the next "Sign in" is silent.
+  session cookie.
+- **An OAuth round trip** (Google, GitHub) returns to `https://invest.evinvest.ltd/cabinet`:
+  concierge accepts a `returnTo` only when its path is, byte for byte, one of the `invest`
+  scope's `return_paths`. The page the dialog was opened on waits in `sessionStorage`
+  (10 minutes, one use); `SignInReturn` picks it up on the root and goes on through the RP
+  login, which is silent by then. A failed trip (`?auth_error=`) reopens the dialog there.
 - **Session:** the BFF's `invest_session` cookie (`__Host-` in production) is the
   only credential this app forwards; `GET /cabinet/api/auth/session` returns the
   principal (`SessionInfo` in `shared/contracts/admin.ts`) and refreshes the tokens
   behind it. CSRF: double-submit, cookie `invest_csrf`, header `x-ev-csrf`.
-- **Sign-out** from the account element: `POST /cabinet/api/auth/logout`, then
+- **In the browser** `SessionProvider` (`application/layout`) holds the one session:
+  `loading`, `guest`, `active`, `unavailable` (the BFF cannot say) or `forbidden` (a
+  suspended seat). Components read it with `useSession()`. Only `shared/lib/api-client.ts`
+  handles a 401. Client caches belong to one user id and are cleared when it changes. Tabs
+  tell each other the new user id over a `BroadcastChannel`, and each asks the BFF itself.
+- **Sign-out** (`features/sign-out`) from the account chip and the account element: `POST /cabinet/api/auth/logout`, then
   concierge's confirm page ends the evinvest.ltd session and returns to
   `https://invest.evinvest.ltd/cabinet` (the cabinet navigates there itself; the element's
   own sign-out would return to the host's `/`, which concierge refuses for `invest`).

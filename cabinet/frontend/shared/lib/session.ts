@@ -1,20 +1,21 @@
 "use client";
 
-// The browser's view of the invest RP session, and the one call that keeps it alive.
+// The browser's view of the invest RP session: one store per page, and the one call that
+// keeps the session alive.
 //
 // The session cookie is the invest BFF's (an RP session opened after concierge's
 // `authorize` round trip); the BFF holds the short-lived tokens behind it and refreshes
-// them when this endpoint is read. A tab left idle still looks signed in to `proxy.ts`
-// while its tokens have lapsed, so two callers keep the page working without a reload:
-// the api client (heals a 401 in place) and the session keeper (reads this before the
-// tokens lapse). See `shared/lib/api-client.ts` and `application/layout/session-keeper.tsx`.
+// them when the session endpoint is read. A tab left idle still looks signed in to
+// `proxy.ts` while its tokens have lapsed, so two callers keep the page working without a
+// reload: the api client (heals a 401 in place) and the session keeper (reads this before the
+// tokens lapse).
+//
+// React reads the store through `application/layout/session-provider.tsx`, which also acts
+// on its changes; components use `useSession()`. Only code below React reads it directly.
 
 import { apiPath } from "@/shared/config/base-path";
-import type { SessionInfo } from "@/shared/contracts/admin";
-
-/// A fetch/parse failure — same shape as a server-resolved "not signed in", but
-/// identity-distinguishable so consumers don't force a re-login on a network blip.
-export const SESSION_UNAVAILABLE: SessionInfo = Object.freeze({ authenticated: false, permissions: [] });
+import { openSessionChannel, type SessionChannel } from "@/shared/lib/session-channel";
+import { GUEST, LOADING, UNAVAILABLE, parseSession, sessionUser, type KnownUser, type SessionState, type SettledSession } from "@/shared/lib/session-state";
 
 const ENDPOINT = apiPath("/api/auth/session");
 
@@ -23,88 +24,148 @@ const ENDPOINT = apiPath("/api/auth/session");
 /// BFF present a lapsed token.
 export const STALE_MS = 4 * 60_000;
 
-let cached: SessionInfo | null = null;
-let inflight: Promise<SessionInfo | null> | null = null;
-/// Bumped on every REFRESH ATTEMPT (not just the successful ones) so an unreachable
-/// endpoint — local dev may run without a BFF — is retried on the same slow
-/// cadence instead of before every request.
-let attemptedAt = 0;
-/// Bumped on every BFF answer, so a caller can tell "the cookie was re-set while my
-/// request was in flight" from "nothing has happened since".
-let generation = 0;
-const listeners = new Set<(session: SessionInfo) => void>();
+/** `from` is whose session the page knew before this change. */
+export type SessionListener = (state: SessionState, from: KnownUser) => void;
 
-/** The last session the BFF resolved, if any consumer has fetched it yet. */
-export function cachedSession(): SessionInfo | null {
-  return cached;
+export interface SessionStoreOptions {
+  /** One read of the BFF. `null` is "the answer is unknown"; it never rejects. */
+  read: () => Promise<SettledSession | null>;
+  channel?: SessionChannel | null;
+  now?: () => number;
 }
 
-/** How many times the BFF has answered — a cheap "did the session change under me". */
-export function sessionGeneration(): number {
-  return generation;
+export interface SessionStore {
+  current(): SessionState;
+  /** Whose session this page last learned of; kept while the answer is asked for again. */
+  known(): KnownUser;
+  /** How many times the session was settled — a cheap "did it change under me". */
+  generation(): number;
+  subscribe(listener: SessionListener): () => void;
+  /** Read the BFF now. Concurrent callers share one read. `null`: unknown, or overtaken. */
+  refresh(): Promise<SettledSession | null>;
+  /** Wait for the first answer, and read again once the last one is `STALE_MS` old. */
+  ensureFresh(): Promise<void>;
+  /** The BFF refused this session: a guest from here on. Repeated calls change nothing. */
+  expire(): void;
+  /** Stop trusting what the page knows and ask again. */
+  verify(): void;
 }
 
-/** Subscribe to BFF answers (a keeper rotation, a 401 heal, a sign-out). */
-export function onSessionChange(listener: (session: SessionInfo) => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
+export function createSessionStore({ read, channel = null, now = Date.now }: SessionStoreOptions): SessionStore {
+  let state: SessionState = LOADING;
+  let known: KnownUser;
+  let generation = 0;
+  let inflight: Promise<SettledSession | null> | null = null;
+  /// Moves when the session is settled by something other than a read, so that a read which
+  /// started before a sign-out cannot bring the session back.
+  let epoch = 0;
+  /// Stamped on every ATTEMPT, not only on the successful ones, so an unreachable endpoint —
+  /// local dev may run without a BFF — is retried on the slow cadence, not before every request.
+  let attemptedAt = 0;
+  const listeners = new Set<SessionListener>();
+
+  function move(next: SessionState, from: KnownUser): void {
+    // The keeper's reads mostly answer what is already known; telling React would re-render
+    // the whole frame for nothing.
+    if (JSON.stringify(next) === JSON.stringify(state)) return;
+    state = next;
+    for (const listener of listeners) listener(next, from);
+  }
+
+  function settle(next: SettledSession, announce: boolean): void {
+    const from = known;
+    const userId = sessionUser(next)?.userId ?? null;
+    known = userId;
+    generation += 1;
+    attemptedAt = now();
+    move(next, from);
+    if (announce && from !== userId) channel?.post(userId);
+  }
+
+  function refresh(announce = true): Promise<SettledSession | null> {
+    if (inflight) return inflight;
+    const started = epoch;
+    attemptedAt = now();
+    const run = read()
+      .then((answer) => {
+        if (started !== epoch) return null;
+        // A blip never signs anyone out: a page that already has a session keeps it.
+        if (answer === null) {
+          if (state.status === "loading") move(UNAVAILABLE, known);
+          return null;
+        }
+        settle(answer, announce);
+        return answer;
+      })
+      .finally(() => {
+        if (inflight === run) inflight = null;
+      });
+    inflight = run;
+    return run;
+  }
+
+  /** Forget the read in flight: it started before what is happening now. */
+  function overtake(): void {
+    epoch += 1;
+    inflight = null;
+  }
+
+  function verify(announce: boolean): void {
+    overtake();
+    move(LOADING, known);
+    void refresh(announce);
+  }
+
+  channel?.listen((userId) => {
+    if (userId === known && state.status !== "loading" && state.status !== "unavailable") return;
+    // Not announced: the tab that spoke knows already, and two tabs must not answer each other.
+    verify(false);
+  });
+
+  return {
+    current: () => state,
+    known: () => known,
+    generation: () => generation,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    refresh: () => refresh(),
+    async ensureFresh() {
+      if (state.status === "loading" && inflight) await inflight;
+      else if (now() - attemptedAt >= STALE_MS) await refresh();
+    },
+    expire() {
+      if (state.status === "guest") return;
+      overtake();
+      settle(GUEST, true);
+    },
+    verify: () => verify(true),
   };
 }
 
-/** The cached session, fetching once if nothing has yet. Never rejects. */
-export function readSession(): Promise<SessionInfo> {
-  if (cached) return Promise.resolve(cached);
-  return refreshSession().then((session) => session ?? SESSION_UNAVAILABLE);
+async function readBff(): Promise<SettledSession | null> {
+  try {
+    const res = await fetch(ENDPOINT, { headers: { accept: "application/json" }, cache: "no-store" });
+    // A 5xx means the session's fate is unknown (the BFF keeps the session on a store blip
+    // rather than signing anyone out) — report unknown, never signed-out.
+    return res.ok ? parseSession(await res.json()) : null;
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Round-trip the BFF session endpoint, which refreshes the tokens behind the session.
- *
- * Single-flight: concurrent callers (several 401s at once, a keeper tick landing on a
- * page load) coalesce into ONE refresh. Resolves to the principal, to
- * `{ authenticated: false }` when the BFF says the session is genuinely gone, or to
- * `null` when the answer is UNKNOWN (offline, 5xx, no BFF in dev) — the distinction
- * callers need before bouncing anyone to /login.
- */
-export function refreshSession(): Promise<SessionInfo | null> {
-  inflight ??= (async () => {
-    attemptedAt = Date.now();
-    try {
-      const res = await fetch(ENDPOINT, { headers: { accept: "application/json" }, cache: "no-store" });
-      // A 5xx means the session's fate is unknown (the BFF keeps the session on a
-      // store blip rather than signing anyone out) — report unknown, never signed-out.
-      if (!res.ok) return null;
-      const session = (await res.json()) as SessionInfo;
-      cached = session;
-      attemptedAt = Date.now();
-      generation += 1;
-      for (const listener of listeners) listener(session);
-      return session;
-    } catch {
-      return null;
-    } finally {
-      inflight = null;
-    }
-  })();
-  return inflight;
-}
+const store = createSessionStore({ read: readBff, channel: openSessionChannel() });
 
-/**
- * Rotate the access cookie if the session hasn't been confirmed for STALE_MS — the
- * pre-flight both the api client and the keeper use. A no-op (and never a round-trip)
- * on a page that is already talking to the BFF regularly.
- */
-export async function refreshIfStale(): Promise<void> {
-  if (Date.now() - attemptedAt < STALE_MS) return;
-  await refreshSession();
-}
+export const currentSession = store.current;
+export const onSessionChange = store.subscribe;
+export const sessionGeneration = store.generation;
+export const refreshSession = store.refresh;
+export const refreshIfStale = store.ensureFresh;
+export const expireSession = store.expire;
+export const verifySession = store.verify;
 
-/** Test seam: drop all module state so each case starts from a cold page load. */
-export function resetSessionForTests(): void {
-  cached = null;
-  inflight = null;
-  attemptedAt = 0;
-  generation = 0;
-  listeners.clear();
-}
+/** The signed-in user's id, or `null` for a guest and while nobody is known. */
+export const currentUserId = (): string | null => store.known() ?? null;

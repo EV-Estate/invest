@@ -1539,6 +1539,14 @@
     "en": "Continue to sign in",
     "t": "Tiếp tục đăng nhập"
   },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Bạn vẫn đang đăng nhập. Hãy thử lại sau một phút."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "Hiện không thể đăng nhập"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Đăng nhập"
@@ -2222,6 +2230,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Thống kê doanh thu"
+  },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Đăng xuất"
   },
   "nav.support": {
     "en": "Support",

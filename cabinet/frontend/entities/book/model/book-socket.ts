@@ -11,8 +11,8 @@
 // ── How it degrades ───────────────────────────────────────────────────────────
 //
 //   1000  the feed ended        → reconnect at once; the first frame is a full snapshot
-//   4401  the access token lapsed → rotate the session; the keeper moves to /login if it
-//                                  is genuinely gone, otherwise reconnect with the fresh cookie
+//   4401  the access token lapsed → rotate the session; the page turns guest if it is
+//                                  genuinely gone, otherwise reconnect with the fresh cookie
 //   4503  the hub has no feed   → POLL the two REST reads at POLL_MS and retry the socket
 //                                  on the slowest cadence; the page says "polling"
 //   else  a blip                → poll underneath, reconnect with backoff
@@ -180,11 +180,10 @@ function onClosed(ch: Channel, code: number): BookStreamStatus {
   if (POLICY_CLOSE_CODES.has(code)) ch.attempts = MAX_ATTEMPTS;
   if (code === CLOSE_EXPIRED) {
     // The handshake verifies `ev_access` as the REST routes do. Rotating the session is
-    // what re-sets that cookie; if the shell answers "genuinely signed out", the session
-    // keeper (`application/layout/session-keeper.tsx`) is what moves to /login — this
-    // store never navigates on its own. An unknown answer falls back to the backoff.
+    // what re-sets that cookie; if the BFF answers "genuinely signed out", the
+    // SessionProvider turns the page to guest — this store never navigates on its own. An unknown answer falls back to the backoff.
     void refreshSession().then((session) => {
-      if (session?.authenticated) ch.attempts = 0;
+      if (session?.status === "active") ch.attempts = 0;
     });
   }
   return "reconnecting";

@@ -1539,6 +1539,14 @@
     "en": "Continue to sign in",
     "t": "Перейти ко входу"
   },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Вы всё ещё в системе. Попробуйте ещё раз через минуту."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "Вход сейчас недоступен"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Войти"
@@ -2222,6 +2230,10 @@
   "nav.revenue": {
     "en": "Revenue stats",
     "t": "Статистика дохода"
+  },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Выйти"
   },
   "nav.support": {
     "en": "Support",
