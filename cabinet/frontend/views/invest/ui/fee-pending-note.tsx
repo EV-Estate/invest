@@ -23,20 +23,18 @@ export function FeePendingNote({ pending }: { pending: FeePolicy["pending"] }) {
   // Same reason as `MarkDate`: a policy read on the server is formatted there first.
   const zone = useTimeZone();
   if (!pending || (pending.state !== "scheduled" && pending.state !== "awaiting_consilium")) return null;
-  // proto3 JSON drops a zero, so an absent rate here IS a zero rate, not a missing one.
   const words = {
-    management: pct(pending.management_bps ?? 0),
-    performance: pct(pending.performance_bps ?? 0),
-    hurdle: pct(pending.hurdle_bps ?? 0),
+    management: pct(pending.management_bps),
+    performance: pct(pending.performance_bps),
+    hurdle: pct(pending.hurdle_bps),
     basis: basisLabel(pending.basis, t),
     period: crystallizationLabel(pending.crystallization, t),
   };
-  const terms = ((pending.hurdle_bps ?? 0) > 0 ? t("admin.fees.summaryHurdle", "{management} p.a. · {performance} of the gain above {hurdle} · {basis} · {period}", words) : t("admin.fees.summary", "{management} p.a. · {performance} of the gain · {basis} · {period}", words));
+  const terms = (pending.hurdle_bps > 0 ? t("admin.fees.summaryHurdle", "{management} p.a. · {performance} of the gain above {hurdle} · {basis} · {period}", words) : t("admin.fees.summary", "{management} p.a. · {performance} of the gain · {basis} · {period}", words));
   return (
     <Note tone="accent">
       {pending.state === "scheduled"
-        ? // The generated type admits a number for an int64; the wire carries a string.
-          t("invest.feeChangeScheduled", "Terms change on {at}: {terms}.", { at: formatMoment(String(pending.effective_from ?? "0"), locale, zone), terms })
+        ? t("invest.feeChangeScheduled", "Terms change on {at}: {terms}.", { at: formatMoment(pending.effective_from, locale, zone), terms })
         : t("invest.feeChangeProposed", "A change is proposed and awaits the owners: {terms}.", { terms })}
     </Note>
   );

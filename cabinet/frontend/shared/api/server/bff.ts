@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cookies } from "next/headers";
+import * as z from "zod/mini";
 
 import { config } from "@/config";
 import { apiPath } from "@/shared/config/base-path";
@@ -30,10 +31,10 @@ const READ_TIMEOUT_MS = 3_000;
  * cookie. `CABINET_BACKEND_URL` is the bare origin and the BFF serves everything under
  * `/cabinet`, so the prefix is put on here as `next.config.ts` does for the browser.
  *
- * `accept` narrows the parsed body; a body it rejects is reported as no data rather than
- * cast into a type it does not have.
+ * A body that does not match `answer` is no data. The browser read that follows meets the
+ * same body and reports it.
  */
-export async function bffRead<T>(path: `/api/${string}`, accept: (body: unknown) => body is T): Promise<ServerRead<T> | null> {
+export async function bffRead<T>(path: `/api/${string}`, answer: z.ZodMiniType<T>): Promise<ServerRead<T> | null> {
   const session = (await cookies()).get(COOKIES.session)?.value;
   if (!isSessionId(session)) return null;
   try {
@@ -45,8 +46,8 @@ export async function bffRead<T>(path: `/api/${string}`, accept: (body: unknown)
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     if (!res.ok) return null;
-    const body: unknown = await res.json();
-    return accept(body) ? { data: body, fetchedAt: Date.now() } : null;
+    const body = z.safeParse(answer, await res.json());
+    return body.success ? { data: body.data, fetchedAt: Date.now() } : null;
   } catch {
     return null;
   }

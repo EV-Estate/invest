@@ -5,6 +5,7 @@
 
 import { Suspense, use } from "react";
 
+import { PENDING_READ } from "@/shared/lib/resource";
 import { type ProductCardSeed, ProductCard, ProductCardBody } from "@/views/invest/ui/product-card";
 import type { Product } from "@/views/invest/lib/product";
 
@@ -17,7 +18,7 @@ import type { Product } from "@/views/invest/lib/product";
 export function SeededProductCard({ seeds, product }: { seeds?: Promise<Readonly<Record<string, ProductCardSeed>>>; product: Product }) {
   if (!seeds) return <ProductCard product={product} />;
   return (
-    <Suspense fallback={<ProductCardBody product={product} nav={null} navFailed={false} policy={undefined} bookOpen={undefined} />}>
+    <Suspense fallback={<ProductCardBody product={product} nav={PENDING_READ} fee={PENDING_READ} book={PENDING_READ} />}>
       <CardFromSeeds seeds={seeds} product={product} />
     </Suspense>
   );

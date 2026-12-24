@@ -24,7 +24,7 @@ import { BookUnbackedAck } from "@/views/admin/allocations/ui/book-unbacked-ack"
 
 const TEAL_CTA = "bg-primary text-on-primary hover:bg-primary/90";
 
-export function BookForm({ allocation, policy, busy, saved, onSubmit }: { allocation: Allocation; policy: BookPolicy | null; busy: boolean; saved: boolean; onSubmit: (body: SetBookPolicyBody) => Promise<boolean> }) {
+export function BookForm({ allocation, policy, busy, saved, onSubmit }: { allocation: Allocation; policy: BookPolicy; busy: boolean; saved: boolean; onSubmit: (body: SetBookPolicyBody) => Promise<boolean> }) {
   const t = useT();
   const [draft, setDraft] = useState<BookPolicyDraft>(() => bookPolicyDraft(policy));
   // Opened by default when any advanced figure is already set — a value the operator

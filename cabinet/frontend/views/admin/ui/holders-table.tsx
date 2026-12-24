@@ -13,15 +13,15 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Progress } from "@evinvest/uikit";
 
 import type { UnitHolding } from "@/shared/contracts/admin";
-import { formatUnits, isZero, shareBps } from "@/shared/lib/money";
+import { asUnits, formatUnits, shareBps, type Units } from "@/shared/lib/money";
 import { pct } from "@/shared/lib/rate";
 import { holderLabel } from "@/views/admin/lib/format";
 
-export function HoldersTable({ holders, outstanding, queued = "0" }: { holders: UnitHolding[]; outstanding: string; queued?: string }) {
+export function HoldersTable({ holders, outstanding, queued = asUnits(0n) }: { holders: UnitHolding[]; outstanding: Units; queued?: Units }) {
   const t = useT();
   const locale = useLocale();
 
-  if (isZero(outstanding)) {
+  if (outstanding === 0n) {
     return (
       <Empty className="border">
         <EmptyHeader>
@@ -31,7 +31,7 @@ export function HoldersTable({ holders, outstanding, queued = "0" }: { holders: 
           <EmptyTitle>{t("admin.alloc.holders.empty", "No units issued yet")}</EmptyTitle>
           <EmptyDescription>{t("admin.alloc.holders.emptyHint", "The split by holder appears once a subscription or an in-kind issuance mints the first unit.")}</EmptyDescription>
         </EmptyHeader>
-        {!isZero(queued) && (
+        {queued > 0n && (
           // The one fact the zero state can report: a mint is recorded and waiting on the
           // relay — the same figure that keeps "Pin cap" disabled next door.
           <EmptyContent>
@@ -53,7 +53,7 @@ export function HoldersTable({ holders, outstanding, queued = "0" }: { holders: 
       {holders.map((line) => (
         <HolderLine key={`${line.holder.kind}:${line.holder.id}`} line={line} outstanding={outstanding} />
       ))}
-      {!isZero(queued) && (
+      {queued > 0n && (
         // No share bar: a queued mint is not part of the outstanding figure it would be
         // measured against, so a percentage here would be a lie either way.
         <div className="flex items-baseline justify-between gap-3 border-t border-border pt-2">
@@ -65,7 +65,7 @@ export function HoldersTable({ holders, outstanding, queued = "0" }: { holders: 
   );
 }
 
-function HolderLine({ line, outstanding }: { line: UnitHolding; outstanding: string }) {
+function HolderLine({ line, outstanding }: { line: UnitHolding; outstanding: Units }) {
   const t = useT();
   const locale = useLocale();
   const bps = shareBps(line.units, outstanding);

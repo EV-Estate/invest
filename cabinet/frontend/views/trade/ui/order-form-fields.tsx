@@ -8,11 +8,14 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, Spinner, ToggleGroup, ToggleGroupItem } from "@evinvest/uikit";
 
 import { ORDER_TIFS } from "@/entities/book/lib/vocabulary";
-import type { Position } from "@/shared/contracts";
+import type { PositionList } from "@/shared/contracts";
 import type { OrderTif } from "@/shared/contracts/book";
 import { cn } from "@/shared/lib/cn";
-import { asDecimal, orderDraftProblem, orderNotional, takerFee, type OrderContext, type OrderDraft } from "@/views/trade/lib/order-form";
-import { formatUnits, formatUsdt, isZero } from "@/views/trade/lib/format";
+import { pluralCount, toWire } from "@/shared/lib/money";
+import type { Read } from "@/shared/lib/resource";
+import { ReadFigure } from "@/shared/ui/read-state";
+import { orderDraftProblem, orderNotional, takerFee, type OrderContext, type OrderDraft } from "@/views/trade/lib/order-form";
+import { formatUnits, formatUsdt } from "@/views/trade/lib/format";
 import { OrderForm, OrderFormRow, OrderFormSubmit } from "@/views/trade/ui/terminal";
 
 const tifLabels = (t: Translate): Record<OrderTif, string> => ({
@@ -30,7 +33,7 @@ const tifHints = (t: Translate): Record<OrderTif, string> => ({
 export function OrderFormFields({
   draft,
   context,
-  position,
+  positions,
   disabled,
   busy,
   onChange,
@@ -38,7 +41,7 @@ export function OrderFormFields({
 }: {
   draft: OrderDraft;
   context: OrderContext;
-  position: Position | null;
+  positions: Read<PositionList>;
   disabled: boolean;
   busy: boolean;
   onChange: (update: (draft: OrderDraft) => OrderDraft) => void;
@@ -48,6 +51,7 @@ export function OrderFormFields({
   const locale = useLocale();
   const problem = orderDraftProblem(draft, context);
   const notional = orderNotional(draft, context);
+  const free = context.availableUnits;
   const fee = notional === null ? null : takerFee(notional, draft, context.policy);
   const buying = draft.side === "buy";
   const market = draft.kind === "market";
@@ -72,7 +76,7 @@ export function OrderFormFields({
             {t("trade.form.price", "Price (USDT)")}
           </Label>
           <Input id="order-price" inputMode="decimal" placeholder="0.00" value={draft.price} disabled={disabled} onChange={(e) => onChange((d) => ({ ...d, price: e.target.value }))} className="w-full font-mono-tech tabular-nums" />
-          {priceProblem && draft.price.trim() !== "" && <p className="text-xs text-accent-error">{problem === "tick" ? t("trade.form.problem.tick", "Price must be a multiple of {tick}", { tick: formatUsdt(context.policy?.price_tick, locale) }) : t("trade.form.problem.price", "Enter a price above zero")}</p>}
+          {priceProblem && draft.price.trim() !== "" && <p className="text-xs text-accent-error">{problem === "tick" ? t("trade.form.problem.tick", "Price must be a multiple of {tick}", { tick: context.policy ? formatUsdt(context.policy.price_tick, locale) : "" }) : t("trade.form.problem.price", "Enter a price above zero")}</p>}
         </div>
       )}
 
@@ -81,14 +85,14 @@ export function OrderFormFields({
           <Label htmlFor="order-size" className="text-xs text-ink-soft">
             {t("trade.form.size", "Size (units)")}
           </Label>
-          {!buying && position?.units && !isZero(position.units) && (
-            <button type="button" className="text-xs text-primary-ink hover:underline" disabled={disabled} onClick={() => onChange((d) => ({ ...d, size: position.units ?? "" }))}>
+          {!buying && free !== null && free > 0n && (
+            <button type="button" className="text-xs text-primary-ink hover:underline" disabled={disabled} onClick={() => onChange((d) => ({ ...d, size: toWire(free) }))}>
               {t("ui.max", "Max")}
             </button>
           )}
         </div>
         <Input id="order-size" inputMode="decimal" placeholder="0" value={draft.size} disabled={disabled} onChange={(e) => onChange((d) => ({ ...d, size: e.target.value }))} className="w-full font-mono-tech tabular-nums" />
-        {sizeProblem && draft.size.trim() !== "" && <p className="text-xs text-accent-error">{problem === "lot" ? t("trade.form.problem.lot", "Size must be a multiple of {lot}", { lot: formatUnits(context.policy?.lot_size, locale) }) : problem === "funds" ? t("trade.form.problem.funds", "More than you have available") : t("trade.form.problem.size", "Enter a size above zero")}</p>}
+        {sizeProblem && draft.size.trim() !== "" && <p className="text-xs text-accent-error">{problem === "lot" ? t("trade.form.problem.lot", "Size must be a multiple of {lot}", { lot: context.policy ? formatUnits(context.policy.lot_size, locale) : "" }) : problem === "funds" ? t("trade.form.problem.funds", "More than you have available") : t("trade.form.problem.size", "Enter a size above zero")}</p>}
         {problem === "noQuote" && <p className="text-xs text-accent-error">{t("trade.form.problem.noQuote", "Nothing on the other side to trade against — place a limit order instead.")}</p>}
       </div>
 
@@ -114,14 +118,17 @@ export function OrderFormFields({
       )}
 
       <div className="space-y-1 border-t border-border pt-2">
-        <OrderFormRow label={(market ? t("trade.form.notionalEstimate", "Est. value") : t("trade.form.notional", "Order value"))} value={notional === null ? "—" : `${formatUsdt(asDecimal(notional), locale)} USDT`} />
-        <OrderFormRow label={t("trade.form.fee", "Taker fee")} value={fee === null ? "—" : `${formatUsdt(asDecimal(fee), locale)} USDT`} />
+        <OrderFormRow label={(market ? t("trade.form.notionalEstimate", "Est. value") : t("trade.form.notional", "Order value"))} value={notional === null ? "—" : `${formatUsdt(notional, locale)} USDT`} />
+        <OrderFormRow label={t("trade.form.fee", "Taker fee")} value={fee === null ? "—" : `${formatUsdt(fee, locale)} USDT`} />
         {/* An unknown cash figure is left out rather than shown as a dash that reads like zero. */}
-        {(!buying || context.availableCash !== null) && (
+        {buying && context.availableCash !== null && (
+          <OrderFormRow label={t("trade.form.available", "Available")} className={cn(problem === "funds" && "text-accent-error")} value={`${formatUsdt(context.availableCash, locale)} USDT`} />
+        )}
+        {!buying && (
           <OrderFormRow
             label={t("trade.form.available", "Available")}
             className={cn(problem === "funds" && "text-accent-error")}
-            value={buying ? `${formatUsdt(context.availableCash ?? undefined, locale)} USDT` : context.availableUnits === null ? "—" : t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: Number(context.availableUnits), units: formatUnits(context.availableUnits, locale) })}
+            value={<ReadFigure read={positions}>{() => free !== null && t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(free), units: formatUnits(free, locale) })}</ReadFigure>}
           />
         )}
       </div>

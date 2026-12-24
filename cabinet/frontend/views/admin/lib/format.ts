@@ -16,7 +16,7 @@ import { wordFor } from "@/shared/lib/wire-words";
 
 /** `formatAmount` is a decimal amount → grouped display with no currency symbol; the
  *  admin tables spell the unit out in the header instead. */
-export { compactUnits, formatAmount as amount, formatNav, formatUnits, formatUsd, formatUsdt, fractionOfCap, toBaseUnits } from "@/shared/lib/money";
+export { compactUnits, formatAmount as amount, formatNav, formatUnits, formatUsd, formatUsdt, fractionOfCap } from "@/shared/lib/money";
 
 /** A unix-seconds string → a coarse "3h ago" age (for queue/session rows).
  *

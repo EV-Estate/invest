@@ -12,27 +12,24 @@
 import type { Translate } from "@evinvest/i18n";
 import { useLocale, useT } from "@evinvest/i18n/react";
 
-import { Skeleton } from "@evinvest/uikit";
-
 import type { FeePolicy, FundNav } from "@/shared/contracts";
 import { formatDay } from "@/shared/lib/datetime";
 import { pct } from "@/shared/lib/rate";
 import { useTimeZone } from "@/shared/lib/time-zone";
-import { type Liquidity } from "@/views/invest/lib/catalog-card";
-import { compactUnits } from "@/views/invest/lib/format";
+import type { BookPolicy } from "@/shared/contracts/book";
+import type { Read } from "@/shared/lib/resource";
+import { ReadFigure } from "@/shared/ui/read-state";
+import { type Liquidity, liquidity } from "@/views/invest/lib/catalog-card";
+import { compactUnits, pluralCount } from "@/views/invest/lib/format";
+import { isInKind, type Product } from "@/views/invest/lib/product";
 
 /**
  * The wire's own words for the terms, or the absence of them. A policy that is not
  * `configured` is an absence, not a zero: a "0% + 0%" line would read as a fee waived.
- *
- * `undefined` is "not read yet" and draws a skeleton — distinct from `null`, which is a
- * read that answered with nothing. Collapsing the two printed "Not published yet" on every
- * card's first frame, a false statement about a fee on a money surface.
  */
-export function FeeHeadline({ policy }: { policy: FeePolicy | null | undefined }) {
+export function FeeHeadline({ policy }: { policy: FeePolicy }) {
   const t = useT();
-  if (policy === undefined) return <Skeleton className="inline-block h-3.5 w-32 align-middle" />;
-  if (!policy?.configured) return <>{t("invest.facts.feeUnset", "Not published yet")}</>;
+  if (!policy.configured) return <>{t("invest.facts.feeUnset", "Not published yet")}</>;
   const words = { management: pct(policy.management_bps), performance: pct(policy.performance_bps), hurdle: pct(policy.hurdle_bps) };
   return <>{(policy.hurdle_bps ? t("invest.facts.feeHeadlineHurdle", "{management} p.a. + {performance} of the gain above {hurdle} p.a.", words) : t("invest.facts.feeHeadline", "{management} p.a. + {performance} of the gain", words))}</>;
 }
@@ -48,15 +45,13 @@ const liquidityWords = (t: Translate): Record<Liquidity, string> => ({
  * then the price is the bootstrap 1.0 — a fact worth a word beside the figure, since a
  * "NAV" with no date behind it reads as a price the market set.
  */
-export function MarkDate({ nav }: { nav: FundNav | null }) {
+export function MarkDate({ nav }: { nav: FundNav }) {
   const t = useT();
   const locale = useLocale();
   // A NAV read on the server is in the HTML; `useTimeZone` is the zone that render and the
   // hydrating one share (the reader's, from the `ev_tz` cookie), then the device's.
   const zone = useTimeZone();
-  if (!nav) return <>—</>;
-  const stamp = String(nav.posted_at ?? "0");
-  return <>{stamp === "0" ? t("invest.notYetValued", "Not yet valued") : t("invest.facts.markedOn", "Marked {date}", { date: formatDay(stamp, locale, zone) })}</>;
+  return <>{nav.posted_at === "0" ? t("invest.notYetValued", "Not yet valued") : t("invest.facts.markedOn", "Marked {date}", { date: formatDay(nav.posted_at, locale, zone) })}</>;
 }
 
 export function FactRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -73,24 +68,33 @@ export function FactRow({ label, children }: { label: string; children: React.Re
  * supply as rows — the card carries the date under its NAV figure and draws the supply
  * as `SupplyBar`, so those two are opted into by the page alone.
  */
-export function ProductFacts({ policy, nav, liquidity, extended, className }: { policy: FeePolicy | null | undefined; nav: FundNav | null; liquidity: Liquidity | undefined; extended?: boolean; className?: string }) {
+export interface ProductTerms {
+  product: Product;
+  fee: Read<FeePolicy>;
+  nav: Read<FundNav>;
+  book: Read<BookPolicy>;
+}
+
+export function ProductFacts({ product, fee, nav, book, extended, className }: ProductTerms & { extended?: boolean; className?: string }) {
   const t = useT();
   const locale = useLocale();
   return (
     <dl className={className}>
       <FactRow label={t("invest.facts.fees", "Fees")}>
-        <FeeHeadline policy={policy} />
+        <ReadFigure read={fee} skeletonClass="h-3.5 w-32">{(policy) => <FeeHeadline policy={policy} />}</ReadFigure>
       </FactRow>
-      {/* Unread until the book policy answers: the line flips between "queued" and "or
-          trade on the book" otherwise, and a term that changes on screen reads as a lie. */}
-      <FactRow label={t("invest.facts.liquidity", "Liquidity")}>{liquidity === undefined ? <Skeleton className="inline-block h-3.5 w-28 align-middle" /> : liquidityWords(t)[liquidity]}</FactRow>
+      {/* Backing alone answers for an in-kind product; for the rest the line waits for the book
+          policy, since a term that changes on screen reads as a lie. */}
+      <FactRow label={t("invest.facts.liquidity", "Liquidity")}>
+        {isInKind(product) ? liquidityWords(t).book : <ReadFigure read={book} skeletonClass="h-3.5 w-28">{(policy) => liquidityWords(t)[liquidity(product, policy.book_open)]}</ReadFigure>}
+      </FactRow>
       {extended && (
         <>
           <FactRow label={t("invest.facts.lastValuation", "Last valuation")}>
-            <MarkDate nav={nav} />
+            <ReadFigure read={nav}>{(mark) => <MarkDate nav={mark} />}</ReadFigure>
           </FactRow>
           <FactRow label={t("invest.facts.capacity", "Capacity left")}>
-            {nav ? t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: Number(nav.remaining_capacity ?? 0), units: compactUnits(nav.remaining_capacity, locale) }) : "—"}
+            <ReadFigure read={nav}>{({ remaining_capacity: left }) => t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(left), units: compactUnits(left, locale) })}</ReadFigure>
           </FactRow>
         </>
       )}

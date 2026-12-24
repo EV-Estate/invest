@@ -23,7 +23,7 @@ import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { cn } from "@/shared/lib/cn";
 import { revalidateTag, useResource } from "@/shared/lib/resource";
-import { Settled } from "@/shared/ui/motion";
+import { ReadState } from "@/shared/ui/read-state";
 import { BookForm } from "@/views/admin/allocations/ui/book-form";
 import { UnbackedAckBadge } from "@/views/admin/allocations/ui/book-unbacked-ack";
 import { PanelHeader } from "@/views/admin/allocations/ui/panel-header";
@@ -35,7 +35,6 @@ export function BookPanel({ allocation, onClose, className }: { allocation: Allo
   const [saved, setSaved] = useState(false);
 
   const read = useResource(bookPolicyResource, allocation.service);
-  const error = actionError ?? (read.data || !read.error ? null : errorMessage(read.error, t));
 
   const save = async (body: SetBookPolicyBody) => {
     setBusy(true);
@@ -64,9 +63,9 @@ export function BookPanel({ allocation, onClose, className }: { allocation: Allo
       <CardContent className="space-y-5 py-5">
         <PanelHeader allocation={allocation} onClose={onClose} />
 
-        {error && (
+        {actionError && (
           <p className="flex items-center gap-2 text-xs text-accent-error">
-            <TriangleAlert className="size-3.5" /> {error}
+            <TriangleAlert className="size-3.5" /> {actionError}
           </p>
         )}
 
@@ -75,9 +74,11 @@ export function BookPanel({ allocation, onClose, className }: { allocation: Allo
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">{t("admin.alloc.book.title", "Order book")}</p>
             <UnbackedAckBadge acknowledged={read.data?.allow_unbacked_trading === true} />
           </div>
-          <Settled loading={!read.data && !read.error} skeleton={<Skeleton className="h-40 w-full" />}>
-            {(read.data || read.error) && <BookForm key={read.data?.updated_at ?? "none"} allocation={allocation} policy={read.data ?? null} busy={busy} saved={saved} onSubmit={save} />}
-          </Settled>
+          {/* Never a form seeded from a failed read: it would show a closed book with no fee, and
+              one click would save that. */}
+          <ReadState read={read} skeleton={<Skeleton className="h-40 w-full" />}>
+            {(policy) => <BookForm key={policy.updated_at} allocation={allocation} policy={policy} busy={busy} saved={saved} onSubmit={save} />}
+          </ReadState>
           <p className="text-xs text-ink-soft">{t("admin.alloc.book.note", "The book is the secondary market in this product's units: holders trade with each other at the book's price, not at NAV. Opening it needs no valuation.")}</p>
         </div>
       </CardContent>

@@ -20,7 +20,7 @@ export function TradesTape({ service }: { service: string }) {
   const trades = read.data?.trades ?? null;
 
   if (!trades) {
-    if (read.error) return <ResourceError error={read.error} className="p-3" />;
+    if (read.error) return <ResourceError error={read.error} onRetry={() => void read.refresh()} retrying={read.isValidating} className="m-3" />;
     return (
       <div className="space-y-2 p-3">
         <Skeleton className="h-4 w-full" />
@@ -37,9 +37,9 @@ export function TradesTape({ service }: { service: string }) {
         <span>{t("trade.book.col.size", "Size")}</span>
         <span>{t("trade.tape.col.time", "Time")}</span>
       </div>
-      {trades.map((trade, i) => (
+      {trades.map((trade) => (
         // A taker buy lifted an ask and prints in the bid colour — the buyer's side.
-        <TradesTapeRow key={trade.id ?? i} side={trade.taker_side === "sell" ? "ask" : "bid"} price={formatUsdt(trade.price, locale)} size={formatUnits(trade.size, locale)} time={formatClock(trade.executed_at, locale)} />
+        <TradesTapeRow key={trade.id} side={trade.taker_side === "sell" ? "ask" : "bid"} price={formatUsdt(trade.price, locale)} size={formatUnits(trade.size, locale)} time={formatClock(trade.executed_at, locale)} />
       ))}
     </div>
   );

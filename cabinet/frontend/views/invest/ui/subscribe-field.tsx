@@ -14,7 +14,9 @@ import { Field, FieldDescription, FieldError, FieldLabel, Input } from "@evinves
 
 import type { FundNav } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
-import { formatUnits, formatUsdt, fromBaseUnits } from "@/views/invest/lib/format";
+import { amountProblemText } from "@/shared/lib/amount-words";
+import type { Units } from "@/shared/lib/money";
+import { formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
 import type { SubscribeCheck } from "@/views/invest/lib/subscribe-check";
 
 export function SubscribeField({
@@ -26,7 +28,7 @@ export function SubscribeField({
 }: {
   amount: string;
   check: SubscribeCheck;
-  nav: FundNav | null;
+  nav: FundNav;
   /** The submit, rendered beside the input so the two stay on one row. */
   action: ReactNode;
   onChange: (amount: string) => void;
@@ -62,17 +64,35 @@ export function SubscribeField({
 
 /** One reason at a time, in the order `checkSubscribe` ranks them — the reader gets the
  *  sentence they can act on, not three at once. */
-function SubscribeHint({ id, check, nav }: { id: string; check: SubscribeCheck; nav: FundNav | null }) {
+function SubscribeHint({ id, check, nav }: { id: string; check: SubscribeCheck; nav: FundNav }) {
   const t = useT();
   const locale = useLocale();
   const { preview, headroom, issue } = check;
-  const unitArgs = (units: bigint) => ({ n: Number(fromBaseUnits(units)), units: formatUnits(fromBaseUnits(units), locale) });
+  const unitArgs = (units: Units) => ({ n: pluralCount(units), units: formatUnits(units, locale) });
+  const problem = (text: string) => (
+    <FieldError id={id} className="text-xs">
+      {text}
+    </FieldError>
+  );
 
-  if (issue === "dust") return <FieldError id={id} className="text-xs">{t("invest.dustHint", "Too small to buy a whole unit at {nav} — increase the amount.", { nav: formatUsdt(nav?.nav, locale) })}</FieldError>;
-  if (issue === "overCap") return <FieldError id={id} className="text-xs">{t("invest.overCapHint", "Only {n, plural, one {{units} unit is} other {{units} units are}} left before this fund reaches its cap — reduce the amount.", unitArgs(headroom ?? 0n))}</FieldError>;
+  switch (issue) {
+    case "dust":
+      return problem(t("invest.dustHint", "Too small to buy a whole unit at {nav} — increase the amount.", { nav: formatUsdt(nav.nav, locale) }));
+    // An amount past what the ledger can hold is past every cap too.
+    case "above_limit":
+    case "overCap":
+      return problem(t("invest.overCapHint", "Only {n, plural, one {{units} unit is} other {{units} units are}} left before this fund reaches its cap — reduce the amount.", unitArgs(headroom)));
+    case "negative":
+    case "not_a_number":
+    case "too_many_decimals":
+    case "zero":
+      return problem(amountProblemText(issue, t));
+    case null:
+      break;
+  }
   return (
     <FieldDescription id={id} className="text-xs tabular-nums">
-      {preview !== null ? t("invest.buysUnits", "Buys {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT per unit.", { ...unitArgs(preview), nav: formatUsdt(nav?.nav, locale) }) : t("invest.subscribeIdleHint", "Units are priced at the current NAV; the unit count is fixed at purchase and does not grow.")}
+      {preview !== null ? t("invest.buysUnits", "Buys {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT per unit.", { ...unitArgs(preview), nav: formatUsdt(nav.nav, locale) }) : t("invest.subscribeIdleHint", "Units are priced at the current NAV; the unit count is fixed at purchase and does not grow.")}
     </FieldDescription>
   );
 }

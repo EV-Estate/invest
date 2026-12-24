@@ -1,18 +1,8 @@
-// The invest surface's shared vocabulary: what a "product" is on screen, and the exact
-// arithmetic the two deal panels preview with.
-//
-// Everything here is pure and display-only. The hub re-derives every figure server-side;
-// these exist so a holder sees what they are about to get *before* submitting, in the
-// same rounding the ledger will actually apply.
+// The invest surface's shared vocabulary: what a "product" is on screen, and what may be done
+// with it. Pure and React-free.
 
-import type { Allocation, AllocationIcon, FundNav, Position } from "@/shared/contracts";
-
-// Relative and with the extension, like `views/admin/allocations/lib/pin-cap.ts`: the
-// node test runner resolves no `@/` alias, and `./format` only re-exports this module.
-import { toBaseUnits } from "../../../shared/lib/money.ts";
-
-/** 10^18 — the base-unit scale every money and unit amount is carried in. */
-const SCALE = 10n ** 18n;
+import { ownedUnits } from "@/entities/fund/lib/holdings";
+import type { Allocation, FundNav, Position } from "@/shared/contracts";
 
 /**
  * One row of the invest surface: a product, plus whatever the caller holds in it.
@@ -24,13 +14,9 @@ export interface Product {
   service: string;
   title: string;
   summary: string;
-  /**
-   * Carried through unresolved — `undefined` both for a catalog entry rehydrated from
-   * sessionStorage before this field existed and for a product known only by a holding.
-   * `ProductIcon` owns the fall back to `fund`, so this module stays pure data with no
-   * React in it and no glyph in its bundle.
-   */
-  icon: AllocationIcon | undefined;
+  /** `undefined` for a product known only by a holding; `ProductIcon` draws `fund` for it, and
+   *  for a word this build has no glyph for. */
+  icon: Allocation["icon"] | undefined;
   /** Absent when the product has left the open catalog but units are still held. */
   allocation: Allocation | null;
   position: Position | null;
@@ -46,11 +32,9 @@ export function buildProducts(catalog: Allocation[], positions: Position[]): Pro
   const byService = new Map<string, Product>();
   for (const a of catalog) byService.set(a.service, listed(a, null));
   for (const p of positions) {
-    const service = p.service ?? "";
-    if (!service) continue;
-    const existing = byService.get(service);
+    const existing = byService.get(p.service);
     if (existing) existing.position = p;
-    else byService.set(service, heldOnly(service, p));
+    else byService.set(p.service, heldOnly(p.service, p));
   }
   return [...byService.values()].sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -84,24 +68,31 @@ export interface ProductReads {
  * would flash the not-found state on every cold load. A 404 is the hub saying this
  * caller may not see the product, or that it was never registered; units held in it are
  * still real money, so a holder keeps a (closed) product rather than a not-found page.
- * Any other failure falls back to whatever the catalog and the positions know.
+ * Any other failure falls back to the catalog, and to `"unread"` without it: a holding alone
+ * cannot tell a closed product from an open one nobody could ask about.
  */
-export function selectProduct(service: string, reads: ProductReads): Product | null | undefined {
+export function selectProduct(service: string, reads: ProductReads): Product | "unread" | null | undefined {
   if (reads.positions.isLoading) return undefined;
   const position = reads.positions.data?.find((p) => p.service === service) ?? null;
   const fromCatalog = reads.catalog?.find((a) => a.service === service) ?? null;
   if (reads.detail.data) return listed(reads.detail.data, position);
   if (reads.detail.isLoading) return fromCatalog ? listed(fromCatalog, position) : undefined;
+  // Without the positions a 404 is not "no such product": the caller may hold units in it.
+  if (reads.positions.data === undefined) return fromCatalog ? listed(fromCatalog, null) : "unread";
   if (isNotFound(reads.detail.error)) return position ? heldOnly(service, position) : null;
-  if (fromCatalog) return listed(fromCatalog, position);
-  return position ? heldOnly(service, position) : null;
+  return fromCatalog ? listed(fromCatalog, position) : "unread";
 }
 
 // `RequestError` carries `status`; read structurally, the way `shared/lib/resource.ts`
 // reads a 403, so this module needs no transport import.
-function isNotFound(error: Error | null): boolean {
+export function isNotFound(error: Error | null): boolean {
   const status: unknown = error ? (error as { status?: unknown }).status : undefined;
   return status === 404;
+}
+
+/** The caller's holding, or `null` when they own nothing in it (or nobody could say). */
+export function heldPosition(product: Product): Position | null {
+  return product.position && ownedUnits(product.position) > 0n ? product.position : null;
 }
 
 /** Closed to new money: delisted (known only by a holding) or registered but not `open`.
@@ -122,23 +113,6 @@ export function isLocked(product: Product): boolean {
  *  hub's own default for an unset product. */
 export function isInKind(product: Product): boolean {
   return product.allocation?.backing === "in_kind";
-}
-
-/** `floor(cash / nav)` in exact base units — mirrors `Shares::from_cash` on the hub, so
- *  the preview cannot disagree with what the ledger actually mints. */
-export function unitsForCash(amount: string, nav: string | undefined): bigint | null {
-  const cash = toBaseUnits(amount);
-  const price = toBaseUnits(nav);
-  if (cash <= 0n || price <= 0n) return null;
-  return (cash * SCALE) / price;
-}
-
-/** `units × nav`, the settle-time estimate shown on redeem. */
-export function cashForUnits(units: string, nav: string | undefined): bigint | null {
-  const held = toBaseUnits(units);
-  const price = toBaseUnits(nav);
-  if (held <= 0n || price <= 0n) return null;
-  return (held * price) / SCALE;
 }
 
 /**
@@ -164,6 +138,6 @@ export function blockedReasonKey(product: Product, nav: FundNav | null): Blocked
   if (isClosed(product)) return "invest.blocked.closed";
   if (isLocked(product)) return "invest.blocked.locked";
   if (nav?.stale) return "invest.blocked.staleNav";
-  if (nav && toBaseUnits(nav.remaining_capacity) <= 0n) return "invest.blocked.capReached";
+  if (nav && nav.remaining_capacity <= 0n) return "invest.blocked.capReached";
   return null;
 }

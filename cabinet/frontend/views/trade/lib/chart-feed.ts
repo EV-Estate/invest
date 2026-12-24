@@ -29,7 +29,7 @@ export function restChartFeed(service: string): ChartFeed {
   return {
     async history(resolution, from, to) {
       const list = await fetchCandles(service, resolution, from, to);
-      return (list.candles ?? []).map(barFromCandle).filter((bar): bar is Bar => bar !== null);
+      return list.candles.map(barFromCandle);
     },
 
     subscribe(resolution, last, onBar) {

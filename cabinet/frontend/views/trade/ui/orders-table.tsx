@@ -39,7 +39,7 @@ export function OrdersTable({ orders, busyId, onCancel }: { orders: Order[]; bus
       </TableHeader>
       <TableBody>
         {orders.map((order) => {
-          const id = order.id ?? "";
+          const id = order.id;
           const stateLabel = orderStateLabel(order, t);
           return (
             <TableRow key={id}>
@@ -52,12 +52,12 @@ export function OrdersTable({ orders, busyId, onCancel }: { orders: Order[]; bus
               <TableCell className={cn(CELL, "text-right")}>{formatUsdt(order.price, locale)}</TableCell>
               <TableCell className={cn(CELL, "text-right")}>{formatUnits(order.size, locale)}</TableCell>
               <TableCell className={cn(CELL, "text-right")}>{formatUnits(order.filled, locale)}</TableCell>
-              <TableCell className={cn(CELL, "text-right")}>{order.avg_fill_price ? formatUsdt(order.avg_fill_price, locale) : "—"}</TableCell>
+              <TableCell className={cn(CELL, "text-right")}>{order.avg_fill_price !== null ? formatUsdt(order.avg_fill_price, locale) : "—"}</TableCell>
               <TableCell className={cn(CELL, "text-right")}>{formatUsdt(order.fee_paid, locale)}</TableCell>
               {/* An unmapped state falls back to the wire word — a value the hub added that
                   this build has no word for, shown rather than swallowed. */}
               <TableCell className={cn(CELL, order.state === "rejected" && "text-accent-error")} title={order.reject_reason || undefined}>
-                {stateLabel ?? (order.state ?? "—")}
+                {stateLabel ?? order.state}
               </TableCell>
               {onCancel && (
                 <TableCell className={cn(CELL, "text-right")}>

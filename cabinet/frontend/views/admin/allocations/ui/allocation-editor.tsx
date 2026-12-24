@@ -12,7 +12,7 @@ import { useT } from "@evinvest/i18n/react";
 import { Button, Input } from "@evinvest/uikit";
 
 import type { AllocationWrite } from "@/entities/admin/api/admin-client";
-import type { Allocation, AllocationIcon } from "@/shared/contracts/admin";
+import type { Allocation } from "@/shared/contracts/admin";
 import { cn } from "@/shared/lib/cn";
 import { IconSelect } from "@/views/admin/allocations/ui/pickers";
 
@@ -22,10 +22,8 @@ export function AllocationEditor({ row, busy, onSave }: { row: Allocation; busy:
   const t = useT();
   const [title, setTitle] = useState(row.title);
   const [summary, setSummary] = useState(row.summary);
-  // `?? "fund"` covers the row arriving from a cache written before the field existed,
-  // and a rename then submits the mark back unchanged.
-  const [icon, setIcon] = useState<AllocationIcon>(row.icon ?? "fund");
-
+  // A mark this build has no glyph for is sent back unchanged.
+  const [icon, setIcon] = useState(row.icon);
   return (
     <div className="flex flex-wrap items-end gap-3">
       {/* `flex flex-col`, not `block` + `space-y`: the uikit Input is `inline-flex`, so a

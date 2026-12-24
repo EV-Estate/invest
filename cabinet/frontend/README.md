@@ -108,9 +108,13 @@ rewrites are the same routing for `next dev` and a pod reached directly.
 The wire types in `shared/contracts` are hand-written against the BFF's DTOs
 (`cabinet/backend/src/dto.rs`, `routes/auth.rs::SessionInfo`). The BFF serialises its own
 serde structs and publishes no OpenAPI, so there is nothing to generate from: a DTO
-changed there is changed here in the same PR. What the BFF answers beyond banking's
+changed there is changed here in the same PR. They are zod schemas: `shared/lib/api-client.ts`
+and `shared/api/server/bff.ts` parse every answer once, a decimal string becomes a branded
+bigint there (`shared/lib/money.ts`, 18 decimals), and an answer that does not match is an
+error, reported to monitoring. Errors are told apart by `code` (`shared/contracts/error.ts`),
+never by their text. What the BFF answers beyond banking's
 shapes: a subscription carries its saga `state` (`reserving`/`reserved` pending,
-`settled`, `failed`) and `failure_reason`; a fee settlement takes an `idempotency_key`;
+`settled`, `failed`) and `failure_reason`; a subscription, a redemption and a fee settlement take an `idempotency_key`;
 a registration may name the `scope` whose compartments hold the product's cash.
 
 ## Generated files
@@ -247,6 +251,12 @@ Rules:
 - **A failed refresh never blanks a figure.** The stale value stays and the error
   is reported beside it. Only a read that has *never* succeeded should surface as
   an error state.
+- **A failed read never looks like a value.** No zero, "closed", "no fee" or empty list:
+  render the read through `ReadState` or `ReadFigure` (`shared/ui/read-state.tsx`), which show
+  the error with "Try again".
+- **One key per intent to move money.** A form sends through `shared/lib/use-submission.ts`:
+  it blocks a second submit in flight and keeps the key while the outcome is unknown, across
+  a reload too (`shared/lib/intent-storage.ts`), for a day at most.
 - **`persist: true` is for non-personal data only** — the fund catalog and NAVs.
   A balance, a position, a profile or an operation stays in memory, which dies
   with the page. Sign-out clears both halves.

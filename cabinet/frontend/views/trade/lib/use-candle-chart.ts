@@ -14,15 +14,16 @@ import type { IChartApi, ISeriesApi, UTCTimestamp } from "lightweight-charts";
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
 import type { CandleResolution } from "@/shared/contracts/book";
+import { toPlotNumber } from "@/shared/lib/money";
 import type { Bar } from "@/views/trade/lib/candles";
 import { historyWindow, type ChartFeed } from "@/views/trade/lib/chart-feed";
 import { readChartPalette, type ChartPalette } from "@/views/trade/lib/theme-colors";
 
 export type ChartState = { kind: "loading" } | { kind: "empty" } | { kind: "ready" } | { kind: "failed"; error: unknown };
 
-// Floats are fine HERE and only here: the engine draws pixels, and the exact strings
+// Floats are fine HERE and only here: the engine draws pixels, and the exact amounts
 // stay in `Bar` for the arithmetic that matters.
-const toCandle = (bar: Bar) => ({ time: bar.time as UTCTimestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) });
+const toCandle = (bar: Bar) => ({ time: bar.time as UTCTimestamp, open: toPlotNumber(bar.open), high: toPlotNumber(bar.high), low: toPlotNumber(bar.low), close: toPlotNumber(bar.close) });
 
 type Engine = typeof import("lightweight-charts");
 

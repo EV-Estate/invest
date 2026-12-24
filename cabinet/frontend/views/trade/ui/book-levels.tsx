@@ -10,6 +10,7 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle, Skeleton } from "@evinvest/uikit";
 
 import { bookSnapshotResource } from "@/entities/book/model/book-resource";
+import { type Price, toWire } from "@/shared/lib/money";
 import { useResource } from "@/shared/lib/resource";
 import { ResourceError } from "@/shared/ui/resource-error";
 import { depthRows, type DepthRow } from "@/views/trade/lib/depth";
@@ -18,14 +19,14 @@ import { OrderBook, OrderBookHead, OrderBookRow, OrderBookSpread } from "@/views
 
 const ROW_FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-export function BookLevels({ service, onPick }: { service: string; onPick: (price: string) => void }) {
+export function BookLevels({ service, onPick }: { service: string; onPick: (price: Price) => void }) {
   const t = useT();
   const locale = useLocale();
   const read = useResource(bookSnapshotResource, service);
   const book = read.data ?? null;
 
   if (!book) {
-    if (read.error) return <ResourceError error={read.error} className="p-3" />;
+    if (read.error) return <ResourceError error={read.error} onRetry={() => void read.refresh()} retrying={read.isValidating} className="m-3" />;
     return (
       <div className="space-y-2 p-3">
         <Skeleton className="h-4 w-full" />
@@ -57,7 +58,7 @@ export function BookLevels({ service, onPick }: { service: string; onPick: (pric
     };
     return (
       <OrderBookRow
-        key={`${side}:${row.price}`}
+        key={`${side}:${toWire(row.price)}`}
         side={side}
         price={formatUsdt(row.price, locale)}
         size={formatUnits(row.size, locale)}

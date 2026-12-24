@@ -11,6 +11,7 @@ import { Clock, Lock } from "lucide-react";
 import { Badge } from "@evinvest/uikit";
 
 import { cn } from "@/shared/lib/cn";
+import type { Units } from "@/shared/lib/money";
 import { TipAnchor } from "@/shared/tips";
 import { compactUnits, fractionOfCap } from "@/views/invest/lib/format";
 
@@ -39,7 +40,7 @@ export function Note({ tone, children }: { tone: "amber" | "muted" | "accent"; c
  * discovering it at the moment a subscription is refused. Amber past 90% is the only
  * signal — there is nothing to do about it, so it earns attention, not alarm.
  */
-export function SupplyBar({ issued, cap, className }: { issued: string | undefined; cap: string | undefined; className?: string }) {
+export function SupplyBar({ issued, cap, className }: { issued: Units; cap: Units; className?: string }) {
   const t = useT();
   const locale = useLocale();
   const fraction = fractionOfCap(issued, cap);

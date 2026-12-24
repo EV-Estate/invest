@@ -1,7 +1,7 @@
-// The cabinet's one money module. Amounts cross the wire as exact decimal strings (the
-// authoritative value is the string); everything here is display-only — never feed a
-// parsed number back into a money operation. The exact-math helpers at the bottom are the
-// only place a money value is ever computed, and they work on bigint base units.
+// The cabinet's one money module. An amount crosses the wire as a decimal string, becomes a
+// bigint of base units at the border (the schemas in `shared/contracts`), and stays one until a
+// formatter here writes it. No amount passes through a `number`: a float loses digits past
+// 2^53, and at 18 decimals that is less than one hundredth of a USDT.
 //
 // Precision is a policy per unit of measure, not a per-screen choice, because the same
 // amount used to render differently depending on which screen you were on:
@@ -17,26 +17,159 @@
 // sees "1.234,50" for the balance an English one sees as "1,234.50" — the same figure,
 // and reading "1,234.50" with German separators is off by three orders of magnitude. What
 // a locale is NOT allowed to touch is the unit: the "$" stays a bare "$" everywhere
-// (`currencyDisplay: "narrowSymbol"`, never "US$"/"$US"), the "%" is appended as-is, and
-// the sign column keeps its Unicode minus. Every display formatter takes the locale last
-// and defaults to English, so a server path or a test that has no reader gets exactly the
-// output this module has always produced.
+// ("narrowSymbol", never "US$"/"$US"), the "%" is appended as-is, and a minus is always the
+// Unicode one (U+2212), the plus sign's mirror: a hyphen is narrower and the sign column
+// stops lining up. A figure that rounds to zero carries no sign: "+$0.00" claims a gain
+// that did not happen.
 
 import type { Locale } from "@evinvest/i18n";
 import type { Tone } from "@evinvest/uikit";
 
-/** A wire decimal parsed for on-screen arithmetic (sums, proportions). Display only. */
-export function num(value: string | undefined): number {
-  const n = Number(value ?? "0");
-  return Number.isFinite(n) ? n : 0;
+// ── the types ─────────────────────────────────────────────────────
+
+declare const unit: unique symbol;
+
+/** Cash. 18 decimals, like every amount in the domain (`domain/src/money.rs`, CANONICAL_DECIMALS). */
+export type Usdt = bigint & { readonly [unit]: "usdt" };
+/** Shares of a fund, 18 decimals. */
+export type Units = bigint & { readonly [unit]: "units" };
+/** USDT per one unit, as the fund's operator posted it, 18 decimals. */
+export type Nav = bigint & { readonly [unit]: "nav" };
+/** USDT per one unit, as the order book trades it, 18 decimals. Not a NAV: a market moves it. */
+export type Price = bigint & { readonly [unit]: "price" };
+export type Money = Usdt | Units | Nav | Price;
+
+export const DECIMALS = 18;
+const ONE = 10n ** BigInt(DECIMALS);
+/** The domain holds every amount in a u128. */
+const U128_MAX = 2n ** 128n - 1n;
+
+// The four doors from a bare bigint into a unit. Arithmetic on a branded value gives a bare
+// bigint back, so a result has to say what it is before a formatter takes it.
+export const asUsdt = (base: bigint): Usdt => base as Usdt;
+export const asUnits = (base: bigint): Units => base as Units;
+export const asNav = (base: bigint): Nav => base as Nav;
+export const asPrice = (base: bigint): Price => base as Price;
+
+// ── the wire ──────────────────────────────────────────────────────
+
+const WIRE_DECIMAL = /^(-?)(\d+)(?:\.(\d{1,18}))?$/;
+
+/** A wire decimal in base units, or `null` for anything the domain would not have written. */
+export function fromWire(raw: string): bigint | null {
+  const match = WIRE_DECIMAL.exec(raw);
+  if (!match) return null;
+  const [, sign, whole = "", fraction = ""] = match;
+  const base = BigInt(whole) * ONE + BigInt(fraction.padEnd(DECIMALS, "0"));
+  if (base > U128_MAX) return null;
+  return sign ? -base : base;
 }
+
+/** The decimal string a request carries: no exponent, no grouping, no trailing zeros. */
+export function toWire(value: bigint): string {
+  const abs = value < 0n ? -value : value;
+  const fraction = (abs % ONE).toString().padStart(DECIMALS, "0").replace(/0+$/, "");
+  return `${value < 0n ? "-" : ""}${abs / ONE}${fraction && `.${fraction}`}`;
+}
+
+// ── what a person types ───────────────────────────────────────────
+
+export type AmountProblem = "empty" | "not_a_number" | "too_many_decimals" | "negative" | "zero" | "above_limit";
+export type ParsedAmount<T extends Money> = { ok: true; value: T } | { ok: false; reason: AmountProblem };
+
+interface AmountRules<T extends Money> {
+  /** The largest amount this field admits, itself included. */
+  limit?: T;
+  /** Fewer than the domain's 18 where the unit is coarser. */
+  maxDecimals?: number;
+}
+
+// A comma is refused, not guessed: "1,000" is a thousand to one reader and one to another.
+const TYPED_DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?$/;
+
+function parseAmount<T extends Money>(raw: string, rules: AmountRules<T>, as: (base: bigint) => T): ParsedAmount<T> {
+  const text = raw.trim();
+  if (text === "") return { ok: false, reason: "empty" };
+  const match = TYPED_DECIMAL.exec(text);
+  const [, sign = "", whole = "", fraction = ""] = match ?? [];
+  if (!match || whole + fraction === "") return { ok: false, reason: "not_a_number" };
+  if (fraction.length > (rules.maxDecimals ?? DECIMALS)) return { ok: false, reason: "too_many_decimals" };
+  const base = BigInt(whole || "0") * ONE + BigInt(fraction.padEnd(DECIMALS, "0"));
+  if (base === 0n) return { ok: false, reason: "zero" };
+  if (sign === "-") return { ok: false, reason: "negative" };
+  if (base > (rules.limit ?? U128_MAX)) return { ok: false, reason: "above_limit" };
+  return { ok: true, value: as(base) };
+}
+
+export const parseUsdt = (raw: string, rules: AmountRules<Usdt> = {}): ParsedAmount<Usdt> => parseAmount(raw, rules, asUsdt);
+export const parseUnits = (raw: string, rules: AmountRules<Units> = {}): ParsedAmount<Units> => parseAmount(raw, rules, asUnits);
+export const parsePrice = (raw: string, rules: AmountRules<Price> = {}): ParsedAmount<Price> => parseAmount(raw, rules, asPrice);
+
+// ── arithmetic between units ──────────────────────────────────────
+
+/** `units × price`, floored to a base unit the way the domain does (`Nav::value`). */
+export const cashFor = (units: Units, price: Nav | Price): Usdt => asUsdt((units * price) / ONE);
+
+/** How many units `cash` buys, floored the way the domain does (`Shares::from_cash`); `null` at a zero price. */
+export const unitsFor = (cash: Usdt, price: Nav | Price): Units | null => (price > 0n ? asUnits((cash * ONE) / price) : null);
+
+/** The NAV that `assets` spread over `units` makes; `null` with no units. */
+export const navFor = (assets: Usdt, units: Units): Nav | null => (units > 0n ? asNav((assets * ONE) / units) : null);
+
+/** `a - b`, or zero when `b` is larger. */
+export const less = (a: bigint, b: bigint): bigint => (a > b ? a - b : 0n);
+
+/** `part` as a percent of `whole`, to the basis point; `null` when there is no whole. */
+export function ratioPct(part: bigint, whole: bigint): number | null {
+  return whole > 0n ? Number((part * 10_000n) / whole) / 100 : null;
+}
+
+// What fraction of `cap` is taken by `issued`, 0–1, for a progress bar.
+//
+// The scale is 1e12 rather than basis points because these caps are large: one unit of a
+// hundred-million-unit fund is 1e-8, which basis-point division floors to a flat zero.
+// That is fine for a bar (it is invisible either way) and wrong for anything that asks
+// this function a question about a small holding.
+const CAP_FRACTION_SCALE = 1_000_000_000_000n;
+
+export function fractionOfCap(issued: Units, cap: Units): number {
+  if (cap <= 0n) return 0;
+  if (issued >= cap) return 1;
+  return Number((issued * CAP_FRACTION_SCALE) / cap) / Number(CAP_FRACTION_SCALE);
+}
+
+// One holder class's share of a supply, in the basis points `pct()` (`./rate`) renders —
+// "Company stake 12.5%" on the product card, the holders split on the admin panel. The
+// floor to a whole basis point is deliberate, since a stake under 0.01% of the fund reads
+// as 0% and should.
+export function shareBps(part: Units, whole: Units): number {
+  if (part <= 0n || whole <= 0n) return 0;
+  if (part >= whole) return 10_000;
+  return Number((part * 10_000n) / whole);
+}
+
+/** A coordinate for a plotting engine, which only takes floats. Never a figure to read. */
+export const toPlotNumber = (value: Money): number => Number(value) / Number(ONE);
+
+/** A coordinate the engine chose (an axis tick, a crosshair) as an amount to label it with.
+ *  Six decimals, the most `formatUsdt` writes; the engine's float holds no more. */
+export const fromPlotNumber = (value: number): Usdt => asUsdt(BigInt(Math.round(value * 1e6)) * 10n ** BigInt(DECIMALS - 6));
+
+/** The number ICU picks a plural form by. The text beside it carries the exact figure, so
+ *  this only has to land in the right category: whole, or not, and the last digits. */
+export function pluralCount(units: Units): number {
+  const whole = units / ONE;
+  const small = whole > 1_000_000n ? (whole % 1_000_000n) + 1_000_000n : whole;
+  return Number(small) + (units % ONE === 0n ? 0 : 0.5);
+}
+
+// ── the formatter ─────────────────────────────────────────────────
 
 /** The locale a formatter falls back to when no reader is known: tests, server paths. */
 export const DEFAULT_MONEY_LOCALE: Locale = "en";
 
-// What `en` means to `Intl` here is `en-US`: that is the tag this module pinned before it
-// learnt about locales, so English output is byte-for-byte what it was. (Dates map `en` to
-// `en-GB` in `shared/lib/intl-locale.ts` — a different convention for a different unit.)
+// What `en` means to `Intl` here is `en-US`. (Dates map `en` to `en-GB` in
+// `shared/lib/intl-locale.ts` — a different convention for a different unit.)
 function intlTag(locale: Locale): string {
   return locale === "en" ? "en-US" : locale;
 }
@@ -58,104 +191,128 @@ function numberFormat(locale: Locale, key: string, options: Intl.NumberFormatOpt
   return f;
 }
 
-/** The decimal separator the locale writes — "." for `en`, "," for the other four. */
-function decimalSeparator(locale: Locale): string {
-  return numberFormat(locale, "decimal-probe", { maximumFractionDigits: 1 }).formatToParts(1.1).find((p) => p.type === "decimal")?.value ?? ".";
+interface Affixes {
+  before: string;
+  point: string;
+  after: string;
+}
+const AFFIXES = new Map<string, Affixes>();
+
+/** Where the locale puts the "$" and which decimal separator it writes. */
+function affixes(locale: Locale, dollar: boolean): Affixes {
+  const key = `${locale}|${dollar}`;
+  let found = AFFIXES.get(key);
+  if (!found) {
+    const options: Intl.NumberFormatOptions = dollar ? { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol" } : { minimumFractionDigits: 1 };
+    const parts = numberFormat(locale, dollar ? "probe-usd" : "probe", options).formatToParts(1.5);
+    const text = (from: number, to?: number) => parts.slice(from, to).map((p) => p.value).join("");
+    found = {
+      before: text(0, parts.findIndex((p) => p.type === "integer")),
+      point: parts.find((p) => p.type === "decimal")?.value ?? ".",
+      after: text(parts.findIndex((p) => p.type === "fraction") + 1),
+    };
+    AFFIXES.set(key, found);
+  }
+  return found;
 }
 
-// Summary money is shown to the cent, always — a trailing "$1,234.5" breaks the column
-// and a rounded "$85" loses the P&L.
-const CENTS = { minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
+interface Precision {
+  min: number;
+  max: number;
+  /** A leading "+" on a gain. */
+  signed?: boolean;
+  dollar?: boolean;
+}
+
+/** Base units on screen: rounded half away from zero, grouped, signed. All in bigint. */
+function format(value: bigint, { min, max, signed = false, dollar = false }: Precision, locale: Locale): string {
+  const step = 10n ** BigInt(DECIMALS - max);
+  const abs = value < 0n ? -value : value;
+  const rounded = (abs + step / 2n) / step;
+  const scale = 10n ** BigInt(max);
+  const digits = max === 0 ? "" : (rounded % scale).toString().padStart(max, "0").replace(/0+$/, "").padEnd(min, "0");
+  const sign = rounded === 0n ? "" : value < 0n ? "−" : signed ? "+" : "";
+  const { before, point, after } = affixes(locale, dollar);
+  const whole = numberFormat(locale, "whole", { maximumFractionDigits: 0 }).format(rounded / scale);
+  return `${sign}${before}${whole}${digits && point + digits}${after}`;
+}
 
 /** Summary money: "$48,250.00", "$1,234.56". Dashboards, profile and the treasury bank line. */
-export function formatUsd(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = typeof value === "number" ? value : num(value);
-  return numberFormat(locale, "usd", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", ...CENTS }).format(n);
+export function formatUsd(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 2, dollar: true }, locale);
 }
 
 /** The same figure without the currency symbol, for columns that name the unit elsewhere. */
-export function formatAmount(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = Number(value ?? "0");
-  if (!Number.isFinite(n)) return value ?? "0";
-  return numberFormat(locale, "amount", CENTS).format(n);
+export function formatAmount(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 2 }, locale);
 }
 
-// Signed summary money: "+$84.83" / "−$540.00" / "$0.00". The Unicode minus (U+2212) is
-// the plus sign's mirror — a hyphen is narrower and the sign column stops lining up. Zero
-// carries no sign: "+$0.00" claims a gain that did not happen.
-export function formatSignedUsd(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = typeof value === "number" ? value : num(value);
-  const sign = n < 0 ? "−" : n > 0 ? "+" : "";
-  return `${sign}${formatUsd(Math.abs(n), locale)}`;
+/** Signed summary money: "+$84.83" / "−$540.00" / "$0.00". */
+export function formatSignedUsd(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 2, dollar: true, signed: true }, locale);
 }
 
 /** NAV per share: "$1.0423" (Figma `cabinet/invest`). */
-export function formatNav(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = typeof value === "number" ? value : num(value);
-  return numberFormat(locale, "nav", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(n);
+export function formatNav(value: Nav, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 4, max: 4, dollar: true }, locale);
 }
 
 /**
- * A wire decimal shown EXACTLY as it arrived, grouped for reading: "1,234.50",
- * "1,000.0000005", "0.000000000000000001".
+ * An amount with every digit it has: "1,234.50", "0.000000000000000001".
  *
- * The other formatters here parse to a `number` first, which is right for a balance — a
- * float is plenty for a figure the reader is only comparing against other figures, and
- * capping the fraction is what keeps a column aligned. It is wrong for an amount the reader
- * is *authorizing*: `formatUsdt` caps at 6 dp, so an 18-decimal value is silently rounded on
- * screen, and `Number()` itself loses digits past ~15 significant figures.
- *
- * That matters on exactly one surface and it matters absolutely. `payload_hash` is computed
- * over the exact decimal string and re-verified before the money moves, so what an owner
- * approves must be what the hash covers, character for character (docs/CONSILIUM.md,
- * policy 12). An approval screen that rounds is an approval of something else.
- *
- * No float anywhere: the integer part is grouped through `BigInt`, which has no precision
- * ceiling, and the fraction is passed through untouched apart from being padded to the two
- * decimals every money figure in this cabinet shows. The locale only chooses the separators
- * — the digits themselves never pass through anything that could round them.
+ * For a figure the reader is *authorizing* rather than comparing: the other formatters
+ * round, and an approval screen that rounds is an approval of something else.
  */
-export function formatExactUsdt(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const raw = (value ?? "").trim();
-  // Anything that is not a plain decimal is returned as-is rather than coerced: a caller
-  // showing an unrecognised value verbatim is honest, one showing "0.00" for it is not.
-  if (!/^-?\d*\.?\d*$/.test(raw) || raw === "" || raw === "." || raw === "-" || raw === "-.") return raw || "—";
-  const negative = raw.startsWith("-");
-  const [intRaw = "", fracRaw = ""] = raw.replace(/^-/, "").split(".");
-  const grouped = numberFormat(locale, "exact-int", { maximumFractionDigits: 0 }).format(BigInt(intRaw || "0"));
-  const frac = fracRaw.length < 2 ? fracRaw.padEnd(2, "0") : fracRaw;
-  return `${negative ? "\u2212" : ""}${grouped}${decimalSeparator(locale)}${frac}`;
+export function formatExactUsdt(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: DECIMALS }, locale);
 }
 
 /** Ledger USDT: "1,234.50", "0.000001". No currency symbol — the unit is spelled out. */
-export function formatUsdt(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = typeof value === "number" ? value : Number(value ?? "0");
-  if (!Number.isFinite(n)) return typeof value === "string" ? value : "0";
-  return numberFormat(locale, "usdt", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(n);
+export function formatUsdt(value: Usdt | Nav | Price, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 6 }, locale);
 }
 
-// Signed USDT (P&L): "+1,234.50" / "−5.00" / "0.00". The sign is read off the wire string
-// exactly, never off a float; the same Unicode minus as the signed USD, and like it no sign
-// on zero — "+0.00" claims a gain that did not happen.
-export function formatSignedUsdt(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const s = (value ?? "0").trim();
-  const v = valence(s);
-  const formatted = formatUsdt(s.replace(/^-/, ""), locale);
-  return `${v === "loss" ? "\u2212" : v === "gain" ? "+" : ""}${formatted}`;
+/** Signed USDT (P&L): "+1,234.50" / "−5.00" / "0.00". */
+export function formatSignedUsdt(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 6, signed: true }, locale);
 }
+
+/** Fund units: "12.50", "0.12345679". No suffix. */
+export function formatUnits(value: Units, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: 8 }, locale);
+}
+
+const COMPACT = [
+  [3, "K"],
+  [6, "M"],
+  [9, "B"],
+  [12, "T"],
+] as const;
+
+// Unit counts get large — a hundred-million-unit cap is unreadable written out, and the
+// figure it is compared against has to be readable at the same glance. Compacts to 3
+// significant figures ("21M", "940K", "1.5B") and only above a thousand, so a fund
+// sized to 500 units still reads as "500".
+export function compactUnits(value: Units, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  if (value < 1000n * ONE) return formatUnits(value, locale);
+  for (const [power, suffix] of COMPACT) {
+    const scaled = value / 10n ** BigInt(power);
+    const max = scaled >= 100n * ONE ? 0 : scaled >= 10n * ONE ? 1 : 2;
+    // 999,999 rounds to a thousand thousands: the next suffix writes that as one million.
+    const carries = scaled + ONE / 2n >= 1000n * ONE;
+    if (!carries || suffix === "T") return `${format(scaled, { min: 0, max }, locale)}${suffix}`;
+  }
+  return formatUnits(value, locale);
+}
+
+// ── gain or loss ──────────────────────────────────────────────────
 
 // A signed figure is one of three things to the eye, and every investor screen colours
 // them the same way: `positive` for a gain, `accent-error` for a loss, and the plain ink for
-// a flat figure. A zero drawn green is the bug this exists to close — it used to be "a gain"
-// on one screen and unstyled on the next. Strings are read exactly (no float); numbers and
-// bigints by sign.
+// a flat figure. A zero drawn green is the bug this exists to close.
 export type Valence = "gain" | "loss" | "flat";
 
-export function valence(value: number | bigint | string | undefined): Valence {
-  if (typeof value === "string" || value === undefined) {
-    if (isZero(value)) return "flat";
-    return isNegative(value) ? "loss" : "gain";
-  }
+export function valence(value: number | bigint): Valence {
   if (value < 0) return "loss";
   return value > 0 ? "gain" : "flat";
 }
@@ -166,24 +323,18 @@ export const VALENCE_CLASS: Readonly<Record<Valence, string>> = { gain: "text-po
 export const VALENCE_TONE: Readonly<Record<Valence, Tone>> = { gain: "positive", loss: "error", flat: "neutral" };
 
 /** The text colour for a signed figure — the one gain/loss pair, neutral at zero. */
-export function valenceClass(value: number | bigint | string | undefined): string {
+export function valenceClass(value: number | bigint): string {
   return VALENCE_CLASS[valence(value)];
 }
 
-// Fund units (shares) — same dimension as USDT for display, but no currency suffix and a
-// touch more precision so fractional shares read clearly.
-export function formatUnits(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = Number(value ?? "0");
-  if (!Number.isFinite(n)) return value ?? "0";
-  return numberFormat(locale, "units", { minimumFractionDigits: 2, maximumFractionDigits: 8 }).format(n);
-}
+// ── percentages and counts: ratios, not amounts ───────────────────
 
-/** Signed percentage: "+4.2%" / "−1.8%" / "0.0%", same Unicode minus as the signed money
- *  and, like it, no sign on zero. The "%" is appended rather than left to `Intl`'s percent
- *  style, which pads it with a locale space ("4,2 %") that the figures beside it do not use. */
+/** Signed percentage: "+4.2%" / "−1.8%" / "0.0%". The "%" is appended rather than left to
+ *  `Intl`'s percent style, which pads it with a locale space ("4,2 %") that the figures
+ *  beside it do not use. */
 export function formatPct(value: number, locale: Locale = DEFAULT_MONEY_LOCALE): string {
   const digits = numberFormat(locale, "pct", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Math.abs(value));
-  const sign = value < 0 ? "−" : value > 0 ? "+" : "";
+  const sign = !/[1-9]/.test(digits) ? "" : value < 0 ? "−" : "+";
   return `${sign}${digits}%`;
 }
 
@@ -199,108 +350,7 @@ export function formatWhole(value: number, locale: Locale = DEFAULT_MONEY_LOCALE
   return numberFormat(locale, "whole", { maximumFractionDigits: 0 }).format(value);
 }
 
-// A decimal amount as the wire carries it. No sign, no exponent, no grouping, no bare
-// point — the hub parses this with the same strictness, so admitting less here only moves
-// the refusal. Stricter than `toBaseUnits`, which tolerates `.5` for display math.
-const WIRE_DECIMAL = /^\d+(\.\d+)?$/;
-
-export function isWireDecimal(raw: string): boolean {
-  return WIRE_DECIMAL.test(raw.trim());
-}
-
-/** A wire decimal with at least one non-zero digit — what an amount field must hold. */
-export function isPositiveWireDecimal(raw: string): boolean {
-  return isWireDecimal(raw) && /[1-9]/.test(raw);
-}
-
-// Whether a signed decimal P&L string is negative (a loss) — exact, no float.
-export function isNegative(value: string | undefined): boolean {
-  return (value ?? "").trim().startsWith("-");
-}
-
-// Whether a decimal P&L string is exactly zero — neither a gain nor a loss for colour.
-export function isZero(value: string | undefined): boolean {
-  return toBaseUnits((value ?? "").trim().replace(/^-/, "")) === 0n;
-}
-
-// Exact 18-decimal USDT math on decimal strings (display-only previews). Avoids the
-// float error Number() introduces on 18-dp values — money stays exact end to end.
-export const USDT_DECIMALS = 18;
-
-export function toBaseUnits(value: string | undefined): bigint {
-  const s = (value ?? "").trim();
-  if (!s || !/^\d*\.?\d*$/.test(s)) return 0n;
-  const [int = "0", frac = ""] = s.split(".");
-  const fracPadded = (frac + "0".repeat(USDT_DECIMALS)).slice(0, USDT_DECIMALS);
-  try {
-    return BigInt(int || "0") * 10n ** BigInt(USDT_DECIMALS) + BigInt(fracPadded || "0");
-  } catch {
-    return 0n;
-  }
-}
-
-export function fromBaseUnits(units: bigint): string {
-  const scale = 10n ** BigInt(USDT_DECIMALS);
-  const abs = units < 0n ? -units : units;
-  const int = abs / scale;
-  const frac = (abs % scale).toString().padStart(USDT_DECIMALS, "0").replace(/0+$/, "");
-  return `${units < 0n ? "-" : ""}${int}${frac ? `.${frac}` : ""}`;
-}
-
-// Saturating `a - b` over decimal USDT strings, returned as a decimal string (never < 0).
-export function subUsdt(a: string | undefined, b: string | undefined): string {
-  const r = toBaseUnits(a) - toBaseUnits(b);
-  return fromBaseUnits(r < 0n ? 0n : r);
-}
-
-// Unit counts get large — a hundred-million-unit cap is unreadable written out, and the
-// figure it is compared against has to be readable at the same glance. Compacts to 3
-// significant figures ("21.0M", "940K", "1.5B") and only above a thousand, so a fund
-// sized to 500 units still reads as "500".
-export function compactUnits(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
-  const n = num(value);
-  if (!Number.isFinite(n) || n < 1000) return formatUnits(value, locale);
-  for (const [scale, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
-    if (n >= scale) {
-      const scaled = n / scale;
-      const rounded = scaled >= 100 ? Math.round(scaled) : Number(scaled.toFixed(scaled >= 10 ? 1 : 2));
-      // Up to two decimals with trailing zeros dropped — the `Number(toFixed)` above already
-      // did the rounding; the formatter only writes the locale's separator.
-      return `${numberFormat(locale, "compact", { maximumFractionDigits: 2 }).format(rounded)}${suffix}`;
-    }
-  }
-  return formatUnits(value, locale);
-}
-
-// What fraction of `cap` is taken by `issued`, 0–1, for a progress bar. Exact bigint
-// division — a 1e26 cap overflows a float's integer precision, so
-// `Number(issued) / Number(cap)` would quietly lie at the sizes this feature is for.
-//
-// The scale is 1e12 rather than basis points because these caps are large: one unit of a
-// hundred-million-unit fund is 1e-8, which basis-point division floors to a flat zero.
-// That is fine for a bar (it is invisible either way) and wrong for anything that asks
-// this function a question about a small holding.
-const CAP_FRACTION_SCALE = 1_000_000_000_000n;
-
-export function fractionOfCap(issued: string | undefined, cap: string | undefined): number {
-  const a = toBaseUnits(issued);
-  const b = toBaseUnits(cap);
-  if (b <= 0n) return 0;
-  if (a >= b) return 1;
-  return Number((a * CAP_FRACTION_SCALE) / b) / Number(CAP_FRACTION_SCALE);
-}
-
-// One holder class's share of a supply, in the basis points `pct()` (`./rate`) renders —
-// "Company stake 12.5%" on the product card, the holders split on the admin panel. Exact
-// bigint division for the same reason `fractionOfCap` is; the floor to a whole basis
-// point is deliberate, since a stake under 0.01% of the fund reads as 0% and should.
-export function shareBps(part: string | undefined, whole: string | undefined): number {
-  const a = toBaseUnits(part);
-  const b = toBaseUnits(whole);
-  if (a <= 0n || b <= 0n) return 0;
-  if (a >= b) return 10_000;
-  return Number((a * 10_000n) / b);
-}
+// ── addresses ─────────────────────────────────────────────────────
 
 // How much of an address survives truncation. The wallet (the default) keeps enough of a
 // deposit address to check it against a wallet app; the dashboard's activity lines have

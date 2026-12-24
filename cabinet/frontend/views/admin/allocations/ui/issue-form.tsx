@@ -10,7 +10,8 @@ import { useT } from "@evinvest/i18n/react";
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input, Spinner } from "@evinvest/uikit";
 
 import type { IssueUnitsBody } from "@/entities/admin/api/admin-client";
-import { EMPTY_ISSUE_DRAFT, afterIssued, issueDraftProblem, issueUnitsBody, submissionKeyFor, type IssueDraft, type SubmissionKey } from "@/views/admin/allocations/lib/issuance";
+import type { SubmissionKey } from "@/shared/lib/idempotency";
+import { EMPTY_ISSUE_DRAFT, afterIssued, issueDraftProblem, issueUnitsBody, submissionKeyFor, type IssueDraft } from "@/views/admin/allocations/lib/issuance";
 import { UserPicker, type PickedUser } from "@/features/user-picker/ui/user-picker";
 
 export function IssueForm({ service, busy, onSubmit }: { service: string; busy: boolean; onSubmit: (body: IssueUnitsBody, holderLabel: string) => Promise<boolean> }) {

@@ -33,7 +33,7 @@
 // scroll-triggered variants, because a signed-in surface must not make someone
 // scroll to make their balance appear.
 export { Settled, type SettledProps } from "./settled";
-export { AnimatedNumber, type AnimatedNumberProps } from "./number";
+export { AnimatedNumber, type AnimatedNumberProps, type Figure } from "./number";
 export {
   Reveal,
   Stagger,

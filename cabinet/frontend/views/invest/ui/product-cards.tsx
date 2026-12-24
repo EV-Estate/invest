@@ -7,13 +7,16 @@
 
 import { useLocale, useT } from "@evinvest/i18n/react";
 
-import { Card, CardContent, Spinner } from "@evinvest/uikit";
+import { Card, CardContent, Skeleton } from "@evinvest/uikit";
 
 import type { AccruedFees, FeePolicy, FundNav } from "@/shared/contracts";
 import { basisLabel, crystallizationLabel } from "@/shared/lib/fee-terms";
 import { pct } from "@/shared/lib/rate";
+import type { Read } from "@/shared/lib/resource";
 import { SectionLabel } from "@/shared/ui/page-frame";
-import { compactUnits, formatUsdt, isZero } from "@/views/invest/lib/format";
+import { ReadState } from "@/shared/ui/read-state";
+import { ResourceError } from "@/shared/ui/resource-error";
+import { compactUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
 import { SupplyBar } from "@/views/invest/ui/atoms";
 import { FeePendingNote } from "@/views/invest/ui/fee-pending-note";
 
@@ -24,34 +27,36 @@ import { FeePendingNote } from "@/views/invest/ui/fee-pending-note";
  * authorised units are issued it stops minting. Saying so here means "subscription
  * refused" is never the first time a holder hears about it.
  */
-export function SupplyCard({ nav }: { nav: FundNav | null }) {
+export function SupplyCard({ nav }: { nav: Read<FundNav> }) {
   const t = useT();
-  const locale = useLocale();
-  if (!nav) {
-    return (
-      <Card>
-        <CardContent className="py-6">
-          <Spinner className="text-ink-soft" aria-hidden />
-        </CardContent>
-      </Card>
-    );
-  }
   return (
     <Card className="h-fit">
       <CardContent className="space-y-4 py-6">
         <p className="text-sm font-semibold">{t("admin.valuation.unitSupply", "Unit supply")}</p>
-        <SupplyBar issued={nav.units_outstanding} cap={nav.unit_cap} />
-        <dl className="space-y-2.5 border-t border-border pt-4 text-sm">
-          <Row
-            label={t("invest.remainingCapacity", "Remaining capacity")}
-            value={t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: Number(nav.remaining_capacity ?? 0), units: compactUnits(nav.remaining_capacity, locale) })}
-          />
-          <Row label={t("invest.navPerUnit", "NAV / unit")} value={`${formatUsdt(nav.nav, locale)} USDT`} />
-          <Row label={t("invest.fundAum", "Fund AUM")} value={nav.aum ? `${formatUsdt(nav.aum, locale)} USDT` : t("invest.notYetValued", "Not yet valued")} />
-        </dl>
-        <p className="text-xs text-ink-soft">{t("invest.supplyNote", "Subscriptions mint units at the current NAV. Once the cap is reached the fund stops accepting new money; redemptions are unaffected.")}</p>
+        <ReadState read={nav} skeleton={<Skeleton className="h-32 w-full" />} className="space-y-4">
+          {(mark) => <Supply nav={mark} />}
+        </ReadState>
       </CardContent>
     </Card>
+  );
+}
+
+function Supply({ nav }: { nav: FundNav }) {
+  const t = useT();
+  const locale = useLocale();
+  return (
+    <>
+      <SupplyBar issued={nav.units_outstanding} cap={nav.unit_cap} />
+      <dl className="space-y-2.5 border-t border-border pt-4 text-sm">
+        <Row
+          label={t("invest.remainingCapacity", "Remaining capacity")}
+          value={t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(nav.remaining_capacity), units: compactUnits(nav.remaining_capacity, locale) })}
+        />
+        <Row label={t("invest.navPerUnit", "NAV / unit")} value={`${formatUsdt(nav.nav, locale)} USDT`} />
+        <Row label={t("invest.fundAum", "Fund AUM")} value={nav.aum === null ? t("invest.notYetValued", "Not yet valued") : `${formatUsdt(nav.aum, locale)} USDT`} />
+      </dl>
+      <p className="text-xs text-ink-soft">{t("invest.supplyNote", "Subscriptions mint units at the current NAV. Once the cap is reached the fund stops accepting new money; redemptions are unaffected.")}</p>
+    </>
   );
 }
 
@@ -71,11 +76,21 @@ export function SupplyCard({ nav }: { nav: FundNav | null }) {
  * number the `Value` stat opposite has NOT been reduced by — so the card says so plainly
  * instead of leaving the two to be reconciled by the reader.
  */
-export function FeeCard({ policy, accrued }: { policy: FeePolicy | null; accrued: AccruedFees | null }) {
+export function FeeCard({ policy: read, accrued }: { policy: Read<FeePolicy>; accrued: Read<AccruedFees> | null }) {
   const t = useT();
-  const locale = useLocale();
-  if (!policy?.configured) return null;
-  const owed = accrued?.configured ? accrued : null;
+  const policy = read.data;
+  if (!policy) {
+    if (read.error === null) return null;
+    return (
+      <Card className="h-fit">
+        <CardContent className="space-y-4 py-6">
+          <p className="text-sm font-semibold">{t("nav.fees", "Fees")}</p>
+          <ResourceError error={read.error} onRetry={() => void read.refresh()} retrying={read.isValidating} />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (!policy.configured) return null;
   return (
     <Card className="h-fit">
       <CardContent className="space-y-4 py-6">
@@ -94,25 +109,35 @@ export function FeeCard({ policy, accrued }: { policy: FeePolicy | null; accrued
             prospect both read them here — before the notice mail, not instead of it. */}
         <FeePendingNote pending={policy.pending} />
 
-        {owed && (
-          <div className="space-y-2.5 border-t border-border pt-4">
-            {/* Its own heading, so the rows can be labelled `Management` and `Performance`
-                without colliding with the identically-named terms above. Long enough labels
-                to disambiguate inline would wrap onto two lines in this column. */}
-            <SectionLabel>{t("invest.accruedOnHolding", "Accrued on your holding")}</SectionLabel>
-            <dl className="space-y-2.5 text-sm">
-              <Row label={t("admin.fees.field.management", "Management")} value={`${formatUsdt(owed.management, locale)} USDT`} />
-              <Row label={t("admin.fees.field.performance", "Performance")} value={`${formatUsdt(owed.performance, locale)} USDT`} />
-              {isZero(owed.debt) ? null : <Row label={t("invest.carriedOver", "Carried over")} value={`${formatUsdt(owed.debt, locale)} USDT`} />}
-              <Row label={t("ui.total", "Total")} value={`${formatUsdt(owed.total, locale)} USDT`} />
-              <Row label={t("invest.yourMark", "Your mark")} value={`${formatUsdt(owed.high_water_mark, locale)} USDT`} />
-            </dl>
-          </div>
+        {accrued && (
+          <ReadState read={accrued} skeleton={<Skeleton className="h-28 w-full" />}>
+            {(owed) => (owed.configured ? <Accrued owed={owed} /> : null)}
+          </ReadState>
         )}
 
-        <p className="text-xs text-ink-soft">{(owed ? t("invest.feeNoteHolder", "Fees are taken in units, never in cash — your wallet balance is untouched, and the value shown opposite is before them. The performance fee applies only to gains above your own high-water mark, so a recovery back to it costs nothing.") : t("invest.feeNoteProspect", "Fees are taken in units, never in cash. The performance fee applies only to gains above the price you enter at, measured per investor rather than per fund."))}</p>
+        <p className="text-xs text-ink-soft">{(accrued ? t("invest.feeNoteHolder", "Fees are taken in units, never in cash — your wallet balance is untouched, and the value shown opposite is before them. The performance fee applies only to gains above your own high-water mark, so a recovery back to it costs nothing.") : t("invest.feeNoteProspect", "Fees are taken in units, never in cash. The performance fee applies only to gains above the price you enter at, measured per investor rather than per fund."))}</p>
       </CardContent>
     </Card>
+  );
+}
+
+function Accrued({ owed }: { owed: AccruedFees }) {
+  const t = useT();
+  const locale = useLocale();
+  return (
+    <div className="space-y-2.5 border-t border-border pt-4">
+      {/* Its own heading, so the rows can be labelled `Management` and `Performance`
+          without colliding with the identically-named terms above. Long enough labels
+          to disambiguate inline would wrap onto two lines in this column. */}
+      <SectionLabel>{t("invest.accruedOnHolding", "Accrued on your holding")}</SectionLabel>
+      <dl className="space-y-2.5 text-sm">
+        <Row label={t("admin.fees.field.management", "Management")} value={`${formatUsdt(owed.management, locale)} USDT`} />
+        <Row label={t("admin.fees.field.performance", "Performance")} value={`${formatUsdt(owed.performance, locale)} USDT`} />
+        {owed.debt === 0n ? null : <Row label={t("invest.carriedOver", "Carried over")} value={`${formatUsdt(owed.debt, locale)} USDT`} />}
+        <Row label={t("ui.total", "Total")} value={`${formatUsdt(owed.total, locale)} USDT`} />
+        <Row label={t("invest.yourMark", "Your mark")} value={`${formatUsdt(owed.high_water_mark, locale)} USDT`} />
+      </dl>
+    </div>
   );
 }
 

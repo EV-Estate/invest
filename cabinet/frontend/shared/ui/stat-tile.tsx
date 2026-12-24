@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/shared/lib/cn";
 import { type Valence, VALENCE_CLASS } from "@/shared/lib/money";
 import { TipAnchor, type TipKey } from "@/shared/tips";
-import { AnimatedNumber } from "@/shared/ui/motion";
+import { AnimatedNumber, type Figure } from "@/shared/ui/motion";
 
 // One figure with its label and a one-line hint — the cabinet's stat tile. Lifted out of
 // the dashboard once the profile page grew a strip of its own, and then took in the invest
@@ -34,17 +34,17 @@ const VARIANT = {
   box: "gap-1 rounded-lg bg-secondary px-3 py-3 shadow-none",
 } as const;
 
-// The figure is either a number with its formatter — AnimatedNumber counts it in, and a
+// The figure is either an amount or a count with its formatter — AnimatedNumber counts it in, and a
 // string could only be swapped — or a string already formatted for a unit the count cannot
 // carry (units and a NAV beside a "USDT" suffix). `format` has to be a stable reference (all
 // of these are module functions from shared/lib/money) or the count restarts on every
 // parent render.
-type Counted = { value: number | null; format: (n: number) => string };
-type Figure = Counted | { value: string; format?: never };
+type Counted<T extends Figure> = { value: T | null; format: (n: T) => string };
+type TileValue<T extends Figure> = Counted<T> | { value: string; format?: never };
 
 // A predicate rather than `typeof props.value` inline: the arms differ in a non-literal
 // property, which control flow does not narrow on.
-const isCounted = (f: Figure): f is Counted => typeof f.value !== "string";
+const isCounted = <T extends Figure>(f: TileValue<T>): f is Counted<T> => typeof f.value !== "string";
 
 interface StatTileProps {
   label: string;
@@ -64,10 +64,11 @@ interface StatTileProps {
 
 // `value: null` is "not here yet" and draws a skeleton; `unavailable` is "the read failed"
 // and draws a dash.
-export function StatTile(props: StatTileProps & Figure) {
+export function StatTile<T extends Figure>(props: StatTileProps & TileValue<T>) {
   const { label, tone, hint, tip, icon, emphasis, unavailable, variant = "strip" } = props;
   const loading = isCounted(props) && props.value === null;
   const figure = isCounted(props) ? props.value !== null && <AnimatedNumber value={props.value} format={props.format} /> : props.value;
+  const shownHint = unavailable ? undefined : hint;
   const valueClass = VALENCE_CLASS[tone ?? "flat"];
   const hintClass = tone === "gain" ? "text-positive/80" : tone === "loss" ? "text-accent-error/80" : "text-ink-soft";
   // The strip's figures are all the same size; the box marks the one that matters.
@@ -92,7 +93,7 @@ export function StatTile(props: StatTileProps & Figure) {
           {figure}
         </p>
       )}
-      {hint && <p className={cn("truncate text-xs font-medium", hintClass)}>{hint}</p>}
+      {shownHint && <p className={cn("truncate text-xs font-medium", hintClass)}>{shownHint}</p>}
     </Card>
   );
 }

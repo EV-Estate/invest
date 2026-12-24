@@ -1,21 +1,11 @@
-// Display helpers for fund-shares amounts. NAV/value/cash are decimal USDT strings and
-// units (shares) are a separate dimension; both are formatted — and the exact math done —
-// by the cabinet's one money module (`@/shared/lib/money`).
-
+// Display helpers for fund-shares amounts, from the cabinet's one money module.
 export {
   compactUnits,
   formatExactUsdt,
-  formatNav,
   formatSignedUsdt,
   formatUnits,
   formatUsdt,
   fractionOfCap,
-  fromBaseUnits,
-  isNegative,
-  isZero,
-  shareBps,
-  subUsdt,
-  toBaseUnits,
+  pluralCount,
   valence,
-  valenceClass,
 } from "@/shared/lib/money";

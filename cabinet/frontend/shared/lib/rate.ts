@@ -12,8 +12,8 @@
 // mixing it into the amount formatters is how a rate ends up rendered to the cent.
 
 /** Basis points as a human reads them: 200 → "2%", 250 → "2.5%", 0 → "0%". */
-export function pct(bps: number | undefined): string {
-  const value = (bps ?? 0) / 100;
+export function pct(bps: number): string {
+  const value = bps / 100;
   return `${Number.isInteger(value) ? value : Number(value.toFixed(2))}%`;
 }
 

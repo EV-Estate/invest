@@ -9,8 +9,24 @@
 // a five-minute window and a sessionStorage mirror, so a reload paints the rail's product
 // list before the network answers.
 
-import { cancelRedemption as cancelRedemptionRequest, fetchAccruedFees, fetchAllocation, fetchAllocations, fetchFeePolicy, fetchFundNav, fetchPositions, fetchRedemptions, submitRedeem as submitRedeemRequest, submitSubscribe as submitSubscribeRequest } from "@/entities/fund/api/fund-client";
+import {
+  cancelRedemption as cancelRedemptionRequest,
+  fetchAccruedFees,
+  fetchAllocation,
+  fetchAllocations,
+  fetchFeePolicy,
+  fetchFeeStatement,
+  fetchFundNav,
+  fetchPositions,
+  fetchRedemptions,
+  fetchSubscriptions,
+  submitRedeem as submitRedeemRequest,
+  submitSubscribe as submitSubscribeRequest,
+  type RedeemBody,
+  type SubscribeBody,
+} from "@/entities/fund/api/fund-client";
 import type { Redemption, Subscription } from "@/shared/contracts";
+import { RequestError } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { defineResource, revalidateTag } from "@/shared/lib/resource";
 
@@ -47,6 +63,18 @@ export const redemptionsResource = defineResource({
   name: "fund.redemptions",
   fetch: fetchRedemptions,
   tags: [TAG.redemptions],
+});
+
+export const subscriptionsResource = defineResource({
+  name: "fund.subscriptions",
+  fetch: fetchSubscriptions,
+  tags: [TAG.subscriptions],
+});
+
+export const feeStatementResource = defineResource({
+  name: "fund.feeStatement",
+  fetch: fetchFeeStatement,
+  tags: [TAG.fees],
 });
 
 // NAV moves only when an operator posts a valuation, so a five-minute window costs nothing
@@ -87,16 +115,27 @@ export const accruedFeesResource = defineResource({
   enabled: (service) => service.trim().length > 0,
 });
 
+/** A price refused as old or changed is not the one on the screen: read it again, so that the
+ *  reader confirms the current one. */
+async function rereadingRefusedPrice<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof RequestError && error.apiCode === "stale_nav") revalidateTag(TAG.nav);
+    throw error;
+  }
+}
+
 /** Buy into a fund: banking holds the cash, and the relay mints the units once it captures it. */
-export async function submitSubscribe(body: { service: string; amount: string }): Promise<Subscription> {
-  const subscription = await submitSubscribeRequest(body);
-  revalidateTag(TAG.positions, TAG.fees);
+export async function submitSubscribe(body: SubscribeBody): Promise<Subscription> {
+  const subscription = await rereadingRefusedPrice(submitSubscribeRequest(body));
+  revalidateTag(TAG.positions, TAG.subscriptions, TAG.fees);
   return subscription;
 }
 
 /** Sell units back. Nothing settles until an operator prices it, so no cash moves yet. */
-export async function submitRedeem(body: { service: string; units: string }): Promise<Redemption> {
-  const redemption = await submitRedeemRequest(body);
+export async function submitRedeem(body: RedeemBody): Promise<Redemption> {
+  const redemption = await rereadingRefusedPrice(submitRedeemRequest(body));
   revalidateTag(TAG.positions, TAG.redemptions, TAG.fees);
   return redemption;
 }

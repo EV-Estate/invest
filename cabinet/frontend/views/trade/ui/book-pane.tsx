@@ -8,13 +8,14 @@ import { useState } from "react";
 import { useT } from "@evinvest/i18n/react";
 import { Tabs, TabsList, TabsTrigger } from "@evinvest/uikit";
 
+import type { Price } from "@/shared/lib/money";
 import { BookLevels } from "@/views/trade/ui/book-levels";
 import { TerminalPane, TerminalPaneBody, TerminalPaneHeader } from "@/views/trade/ui/terminal";
 import { TradesTape } from "@/views/trade/ui/trades-tape";
 
 type BookTab = "book" | "trades";
 
-export function BookPane({ service, onPick }: { service: string; onPick: (price: string) => void }) {
+export function BookPane({ service, onPick }: { service: string; onPick: (price: Price) => void }) {
   const t = useT();
   const [tab, setTab] = useState<BookTab>("book");
   return (

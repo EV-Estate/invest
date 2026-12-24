@@ -8,15 +8,18 @@ import { useHydrated } from "@/shared/lib/use-hydrated";
 import { driveNumber, type NumberDriverDeps } from "./number-driver";
 import { DUR, EASE } from "./tokens";
 
-export interface AnimatedNumberProps {
+/** A count, or an amount in base units: the count-up of money is exact at every frame too. */
+export type Figure = number | bigint;
+
+export interface AnimatedNumberProps<T extends Figure> {
   /** The figure to display. Animates from whatever is on screen to this. */
-  value: number;
+  value: T;
   /**
    * How to render the running figure. Must be referentially stable — a module
    * function, or something memoised — because a new identity restarts the
    * animation. Every money formatter in `shared/lib/money` qualifies.
    */
-  format: (n: number) => string;
+  format: (n: T) => string;
   className?: string;
 }
 
@@ -32,9 +35,9 @@ export interface AnimatedNumberProps {
 // the curve and the frames and drops the wrapper. Its units are the engine's,
 // milliseconds, where `animate` takes seconds.
 const DOM_DEPS: NumberDriverDeps = {
-  animate: (from, to, { onUpdate, onComplete }) =>
+  animate: ({ onUpdate, onComplete }) =>
     animateValue({
-      keyframes: [from, to],
+      keyframes: [0, 1],
       duration: DUR.slow * 1000,
       ease: EASE.out,
       onUpdate,
@@ -55,6 +58,19 @@ const DOM_DEPS: NumberDriverDeps = {
   fallbackMs: DUR.slow * 1000 + 250,
 };
 
+const PROGRESS_STEPS = 1_000_000;
+
+// The casts say what the branches check: a bigint in is the same bigint kind out, whatever
+// unit brands it, and TypeScript cannot narrow a type parameter by its value.
+const zeroOf = <T extends Figure>(value: T): T => (typeof value === "bigint" ? 0n : 0) as T;
+
+function between<T extends Figure>(from: T, to: T, progress: number): T {
+  if (typeof from === "bigint" && typeof to === "bigint") {
+    return (from + ((to - from) * BigInt(Math.round(progress * PROGRESS_STEPS))) / BigInt(PROGRESS_STEPS)) as T;
+  }
+  return (Number(from) + (Number(to) - Number(from)) * progress) as T;
+}
+
 /**
  * A figure that travels to its new value instead of being replaced by it.
  *
@@ -65,7 +81,7 @@ const DOM_DEPS: NumberDriverDeps = {
  * Three deliberate implementation choices:
  *
  * - **The DOM is written directly, not through React.** `animateValue()` drives a
- *   plain number and `onUpdate` writes the text. A 60fps count that went
+ *   progress and `onUpdate` writes the text. A 60fps count that went
  *   through `setState` would re-render this component ~40 times per second and,
  *   through it, everything the parent re-renders with it. Nothing here needs to
  *   be in the React tree, so it isn't. The write sets `nodeValue` on the text
@@ -90,11 +106,11 @@ const DOM_DEPS: NumberDriverDeps = {
  * they cycle, and a figure that jitters sideways while it counts is worse than
  * one that simply appears.
  */
-export function AnimatedNumber({
+export function AnimatedNumber<T extends Figure>({
   value,
   format,
   className,
-}: AnimatedNumberProps) {
+}: AnimatedNumberProps<T>) {
   const reduce = useReducedMotion();
   const ref = useRef<HTMLSpanElement>(null);
   // What is currently on screen. Starts at 0 so the first appearance counts up
@@ -104,7 +120,7 @@ export function AnimatedNumber({
   // HTML arrived, and counting it up from 0 would take a number the reader
   // already saw away from them for the length of the count.
   const hydrated = useHydrated();
-  const shown = useRef(hydrated ? 0 : value);
+  const shown = useRef<T>(hydrated ? zeroOf(value) : value);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -114,11 +130,11 @@ export function AnimatedNumber({
       if (node?.nodeType === Node.TEXT_NODE) node.nodeValue = text;
       else el.textContent = text;
     };
-    const onShown = (n: number) => {
+    const onShown = (n: T) => {
       shown.current = n;
     };
     return driveNumber(
-      { from: reduce ? value : shown.current, to: value, format, write, onShown },
+      { from: reduce ? value : shown.current, to: value, between, format, write, onShown },
       DOM_DEPS,
     );
   }, [value, format, reduce]);

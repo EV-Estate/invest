@@ -3,9 +3,10 @@
 // replayed snapshot never overwrites a newer one, and that the caller's orders are
 // re-read exactly when `orders_revision` moves, not on every frame.
 //
-// Only type imports, so `node --test` can load it without resolving the `@/` alias.
+import * as z from "zod/mini";
 
-import type { BookSnapshot, BookSocketFrame, Trade } from "@/shared/contracts/book";
+import { bookSocketFrameSchema, type BookSnapshot, type BookSocketFrame, type Trade } from "@/shared/contracts/book";
+import { reportMismatch } from "@/shared/lib/report-mismatch";
 
 export interface StreamState {
   /** The highest book revision applied. */
@@ -30,16 +31,6 @@ export interface FrameEffects {
 
 const NO_EFFECTS: FrameEffects = { snapshot: null, trades: null, refetchOrders: false };
 
-/** An int64 as the wire spells it — `number | string` — as a bigint; anything else is 0. */
-export function revisionOf(value: number | string | undefined): bigint {
-  if (value === undefined) return 0n;
-  try {
-    return BigInt(value);
-  } catch {
-    return 0n;
-  }
-}
-
 /**
  * `event.data` → a frame, or `null` for anything that is not our shape. A frame we cannot
  * read is not a reason to tear down a working socket, and never a reason to render.
@@ -52,9 +43,9 @@ export function parseFrame(raw: unknown): BookSocketFrame | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null) return null;
-  const type = (value as { type?: unknown }).type;
-  if (type === "book" || type === "heartbeat") return value as BookSocketFrame;
+  const frame = z.safeParse(bookSocketFrameSchema, value);
+  if (frame.success) return frame.data;
+  reportMismatch("WS /api/book/ws", frame.error.issues);
   return null;
 }
 
@@ -66,18 +57,18 @@ export function applyFrame(state: StreamState, frame: BookSocketFrame): { state:
   const effects: FrameEffects = { ...NO_EFFECTS };
 
   if (frame.snapshot) {
-    const revision = revisionOf(frame.snapshot.revision);
+    const revision = BigInt(frame.snapshot.revision);
     // Only forward movement paints. A replayed or re-ordered frame carries a book we have
     // already shown, and painting it would flicker the levels backwards. Revision 0 is
     // "the hub has not numbered this book yet" and is always taken.
     if (revision === 0n || revision >= state.bookRevision) {
       next.bookRevision = revision;
       effects.snapshot = frame.snapshot;
-      effects.trades = frame.trades ?? null;
+      effects.trades = frame.trades;
     }
   }
 
-  const ordersRevision = revisionOf(frame.orders_revision);
+  const ordersRevision = BigInt(frame.orders_revision);
   if (ordersRevision !== state.ordersRevision) {
     next.ordersRevision = ordersRevision;
     // The first frame is the baseline: the screen read its orders on mount, and this is

@@ -791,6 +791,10 @@
     "en": "Your account has not reached invest's list of users yet, so the owners cannot be asked in your name. Try again in a few minutes.",
     "t": "Votre compte n'est pas encore dans la liste des utilisateurs d'invest : les propriétaires ne peuvent donc pas être sollicités en votre nom. Réessayez dans quelques minutes."
   },
+  "admin.fees.err.notEnoughOwners": {
+    "en": "This change was not put to the owners: without you, too few active owners are left to decide it. The fund keeps its current terms.",
+    "t": "Ce changement n’a pas été soumis aux propriétaires : sans vous, il reste trop peu de propriétaires actifs pour en décider. Le fonds conserve ses conditions actuelles."
+  },
   "admin.fees.err.notPercent": {
     "en": "{field} must be a percentage — 2, or 2.5 / 2,5 for a half.",
     "t": "{field} doit être un pourcentage — 2, ou 2.5 / 2,5 pour un demi-point."
@@ -818,10 +822,6 @@
   "admin.fees.err.tooFarAhead": {
     "en": "The moment can be at most {days} days ahead.",
     "t": "Le moment ne peut pas être à plus de {days} jours."
-  },
-  "admin.fees.err.tooFewOwners": {
-    "en": "This change cannot be put to the owners. With only two owners, the person who asks cannot be kept off the vote, so the change cannot be proposed.",
-    "t": "Ce changement ne peut pas être soumis aux propriétaires. Avec seulement deux propriétaires, la personne qui le demande ne peut pas être tenue à l'écart du vote : il ne peut donc pas être proposé."
   },
   "admin.fees.field.hurdle": {
     "en": "Hurdle",
@@ -1424,8 +1424,8 @@
     "t": "Cash est."
   },
   "admin.valuation.derivedFormula": {
-    "en": "= AUM / {n, plural, one {# unit} other {# units}}",
-    "t": "= AUM / {n, plural, one {# part} many {# parts} other {# parts}}"
+    "en": "= AUM / {n, plural, one {{units} unit} other {{units} units}}",
+    "t": "= AUM / {n, plural, one {{units} part} many {{units} parts} other {{units} parts}}"
   },
   "admin.valuation.derivedNav": {
     "en": "Derived NAV / share",
@@ -1442,10 +1442,6 @@
   "admin.valuation.issuedOfCap": {
     "en": "{issued} / {cap} units",
     "t": "{issued} / {cap} parts"
-  },
-  "admin.valuation.loadingSupply": {
-    "en": "Loading supply… — a subscription that would mint past the cap is refused.",
-    "t": "Chargement de l’encours… — une souscription qui émettrait au-delà du plafond est refusée."
   },
   "admin.valuation.navFormula": {
     "en": "AUM / units",
@@ -1518,6 +1514,22 @@
   "admin.valuation.unitsIssuedIn": {
     "en": "Units issued in {service}",
     "t": "Parts émises dans {service}"
+  },
+  "amount.aboveZero": {
+    "en": "Enter an amount above zero.",
+    "t": "Saisissez un montant supérieur à zéro."
+  },
+  "amount.notANumber": {
+    "en": "Enter a number. Use a point for decimals and no other separators.",
+    "t": "Saisissez un nombre. Utilisez un point pour les décimales et aucun autre séparateur."
+  },
+  "amount.tooLarge": {
+    "en": "This amount is too large.",
+    "t": "Ce montant est trop élevé."
+  },
+  "amount.tooManyDecimals": {
+    "en": "This amount has too many decimal places.",
+    "t": "Ce montant comporte trop de décimales."
   },
   "approval.expiry.days": {
     "en": "{n, plural, one {# day left} other {# days left}}",
@@ -1627,10 +1639,6 @@
     "en": "Browse strategies",
     "t": "Parcourir les stratégies"
   },
-  "dash.fundFallback": {
-    "en": "Fund",
-    "t": "Fonds"
-  },
   "dash.fundPerformance": {
     "en": "Fund performance",
     "t": "Performance du fonds"
@@ -1723,9 +1731,25 @@
     "en": "Your participation",
     "t": "Votre participation"
   },
-  "err.authNotConfigured": {
-    "en": "Sign-in is unavailable right now. Please try again shortly.",
-    "t": "La connexion est indisponible pour le moment. Veuillez réessayer sous peu."
+  "err.accessRequired": {
+    "en": "You can view this product, but you can't invest in it.",
+    "t": "Vous pouvez consulter ce produit, mais pas y investir."
+  },
+  "err.accountPending": {
+    "en": "Your account hasn't reached invest yet. Try again in a few minutes.",
+    "t": "Votre compte n’est pas encore arrivé dans invest. Réessayez dans quelques minutes."
+  },
+  "err.accountSuspended": {
+    "en": "Your account is suspended. Please contact support.",
+    "t": "Votre compte est suspendu. Veuillez contacter le support."
+  },
+  "err.belowMinimum": {
+    "en": "This amount is too small. Enter a larger one.",
+    "t": "Ce montant est trop faible. Saisissez-en un plus élevé."
+  },
+  "err.capacityExceeded": {
+    "en": "This product doesn't have enough units left for that amount.",
+    "t": "Ce produit n’a plus assez de parts pour ce montant."
   },
   "err.chunkLoad": {
     "en": "This part of the page didn't load.",
@@ -1755,21 +1779,41 @@
     "en": "Select a fund to continue.",
     "t": "Sélectionnez un fonds pour continuer."
   },
-  "err.kycSelf": {
-    "en": "You can't set your own verification tier — another holder of KycManage has to.",
-    "t": "Vous ne pouvez pas définir votre propre niveau de vérification — un autre détenteur de KycManage doit le faire."
+  "err.idempotencyConflict": {
+    "en": "This request was already sent with a different amount. Check your holdings before you try again.",
+    "t": "Cette demande a déjà été envoyée avec un autre montant. Vérifiez vos positions avant de réessayer."
   },
-  "err.kycStartFailed": {
-    "en": "We couldn't start verification. Please try again.",
-    "t": "Impossible de démarrer la vérification. Veuillez réessayer."
+  "err.insufficientFundCash": {
+    "en": "The fund can't cover this redemption right now.",
+    "t": "Le fonds ne peut pas couvrir ce rachat pour le moment."
   },
-  "err.kycThrottled": {
-    "en": "You've started verification too many times today. Try again tomorrow.",
-    "t": "Vous avez lancé la vérification trop de fois aujourd'hui. Réessayez demain."
+  "err.insufficientFunds": {
+    "en": "There isn't enough money in your wallet for this.",
+    "t": "Il n’y a pas assez d’argent dans votre wallet pour cela."
   },
-  "err.kycUnavailable": {
-    "en": "Verification is unavailable right now. Please contact support.",
-    "t": "La vérification est indisponible pour le moment. Veuillez contacter le support."
+  "err.insufficientUnits": {
+    "en": "You don't have that many free units. Units in sell orders and pending redemptions aren't free.",
+    "t": "Vous n’avez pas autant de parts libres. Les parts engagées dans des ordres de vente et des rachats en cours ne sont pas libres."
+  },
+  "err.invalidCursor": {
+    "en": "This list has changed. Load it again from the start.",
+    "t": "Cette liste a changé. Rechargez-la depuis le début."
+  },
+  "err.invalidIdempotencyKey": {
+    "en": "We couldn't identify this request, so we didn't act on it. Reload the page and try again.",
+    "t": "Nous n’avons pas pu identifier cette demande et ne l’avons pas exécutée. Rechargez la page et réessayez."
+  },
+  "err.mandateRequired": {
+    "en": "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again.",
+    "t": "Invest n’est pas autorisé à utiliser ce montant depuis votre wallet. Augmentez la limite dans votre wallet, puis réessayez."
+  },
+  "err.moneyRefused": {
+    "en": "Your wallet refused this payment.",
+    "t": "Votre wallet a refusé ce paiement."
+  },
+  "err.moneyUnavailable": {
+    "en": "Your wallet didn't answer, so we closed this request. If the amount is on hold in your wallet, it is released within an hour. You can try again.",
+    "t": "Votre wallet n’a pas répondu : nous avons donc clos cette demande. Si le montant est bloqué dans votre wallet, il sera libéré dans l’heure. Vous pouvez réessayer."
   },
   "err.network": {
     "en": "Can't reach the server. Check your connection and try again.",
@@ -1779,17 +1823,29 @@
     "en": "Not found.",
     "t": "Introuvable."
   },
-  "err.positionsLoad": {
-    "en": "Couldn't load your positions",
-    "t": "Impossible de charger vos positions"
+  "err.notRedeemable": {
+    "en": "These units can't be redeemed for cash. You can sell them on the order book.",
+    "t": "Ces parts ne peuvent pas être rachetées contre des liquidités. Vous pouvez les vendre dans le carnet d’ordres."
+  },
+  "err.productClosed": {
+    "en": "This product isn't open for this right now.",
+    "t": "Ce produit n’est pas ouvert à cette opération pour le moment."
   },
   "err.rateLimited": {
     "en": "Too many requests — give it a moment and try again.",
     "t": "Trop de requêtes — patientez un instant et réessayez."
   },
+  "err.reauthRequired": {
+    "en": "Confirm it's you by signing in again, then repeat this.",
+    "t": "Confirmez votre identité en vous reconnectant, puis recommencez."
+  },
   "err.requestFailed": {
     "en": "Something went wrong on our side. Please try again.",
     "t": "Un problème est survenu de notre côté. Veuillez réessayer."
+  },
+  "err.scopeFrozen": {
+    "en": "Payments to invest are paused right now. Please try again later.",
+    "t": "Les paiements vers invest sont suspendus pour le moment. Veuillez réessayer plus tard."
   },
   "err.serverUnavailable": {
     "en": "The service is temporarily unavailable. Please try again.",
@@ -1803,17 +1859,25 @@
     "en": "Your session has ended. Sign in again to continue.",
     "t": "Votre session a pris fin. Reconnectez-vous pour continuer."
   },
+  "err.staleNav": {
+    "en": "The price changed or is more than 24 hours old, so we closed this request. Check the current price and confirm again.",
+    "t": "Le prix a changé ou date de plus de 24 heures : nous avons donc clos cette demande. Vérifiez le prix actuel et confirmez de nouveau."
+  },
   "err.unauthenticated": {
     "en": "We couldn't confirm your session. Reload the page or sign in again.",
     "t": "Nous n’avons pas pu confirmer votre session. Rechargez la page ou reconnectez-vous."
   },
-  "err.unparkDeclined": {
-    "en": "The hub declined the unpark.",
-    "t": "Le hub a refusé la réinjection."
+  "err.unreadable": {
+    "en": "We couldn't read the server's answer, so we don't show it. Please try again.",
+    "t": "Nous n’avons pas pu lire la réponse du serveur : nous ne l’affichons donc pas. Veuillez réessayer."
   },
-  "err.verificationRequired": {
-    "en": "Verify your identity to continue.",
-    "t": "Vérifiez votre identité pour continuer."
+  "err.userFrozen": {
+    "en": "Your wallet is frozen. Please contact support.",
+    "t": "Votre wallet est gelé. Veuillez contacter le support."
+  },
+  "err.valuationCooldown": {
+    "en": "You posted a valuation in the last 7 days, so you can't redeem yet.",
+    "t": "Vous avez publié une valorisation au cours des 7 derniers jours : vous ne pouvez pas encore racheter vos parts."
   },
   "fund.feeDiff.nothingCharged": {
     "en": "Nothing charged",
@@ -1854,6 +1918,14 @@
   "invest.amountUsdt": {
     "en": "Amount (USDT)",
     "t": "Montant (USDT)"
+  },
+  "invest.askedToInvest": {
+    "en": "You asked to invest {amount} USDT.",
+    "t": "Vous avez demandé à investir {amount} USDT."
+  },
+  "invest.askedToRedeem": {
+    "en": "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.",
+    "t": "Vous avez demandé le rachat de {n, plural, one {{units} part} many {{units} parts} other {{units} parts}}."
   },
   "invest.awaitingSettlement": {
     "en": "Awaiting settlement",
@@ -1911,6 +1983,10 @@
     "en": "Carried over",
     "t": "Reporté"
   },
+  "invest.checkAndRetry": {
+    "en": "Check and try again",
+    "t": "Vérifier et réessayer"
+  },
   "invest.costBasis": {
     "en": "Cost basis",
     "t": "Prix de revient"
@@ -1934,6 +2010,10 @@
   "invest.dustHint": {
     "en": "Too small to buy a whole unit at {nav} — increase the amount.",
     "t": "Trop faible pour acheter une part entière à {nav} — augmentez le montant."
+  },
+  "invest.earlierRequest": {
+    "en": "Your earlier request may have gone through",
+    "t": "Votre demande précédente a peut-être abouti"
   },
   "invest.facts.backing": {
     "en": "Backing",
@@ -2083,6 +2163,14 @@
     "en": "{pct} of the gain",
     "t": "{pct} du gain"
   },
+  "invest.openWallet": {
+    "en": "Open your wallet",
+    "t": "Ouvrir votre wallet"
+  },
+  "invest.outcomeUnknown": {
+    "en": "We don't know yet if this went through",
+    "t": "Nous ne savons pas encore si l’opération a abouti"
+  },
   "invest.overCapHint": {
     "en": "Only {n, plural, one {{units} unit is} other {{units} units are}} left before this fund reaches its cap — reduce the amount.",
     "t": "Il ne reste que {n, plural, one {{units} part} many {{units} parts} other {{units} parts}} avant que ce fonds n’atteigne son plafond — réduisez le montant."
@@ -2102,6 +2190,14 @@
   "invest.redeem": {
     "en": "Redeem",
     "t": "Racheter"
+  },
+  "invest.redeemClosed": {
+    "en": "Redemption not completed",
+    "t": "Rachat non effectué"
+  },
+  "invest.redeemClosedBody": {
+    "en": "{n, plural, one {{units} unit is} other {{units} units are}} back in your holding.",
+    "t": "{n, plural, one {{units} part est revenue} many {{units} parts sont revenues} other {{units} parts sont revenues}} dans vos avoirs."
   },
   "invest.redeemCompleted": {
     "en": "Redemption completed",
@@ -2142,6 +2238,10 @@
   "invest.reservedPricedAtSettle": {
     "en": "reserved, priced at settle",
     "t": "réservé, valorisé au règlement"
+  },
+  "invest.retryIsSafe": {
+    "en": "Trying again sends the same request. It can't be counted twice.",
+    "t": "Un nouvel essai envoie la même demande. Elle ne peut pas être comptée deux fois."
   },
   "invest.subscribe": {
     "en": "Subscribe",
@@ -2195,9 +2295,13 @@
     "en": "Units",
     "t": "Parts"
   },
-  "invest.unitsHeld": {
-    "en": "{n, plural, one {{units} unit} other {{units} units}} held.",
-    "t": "{n, plural, one {{units} part détenue} many {{units} parts détenues} other {{units} parts détenues}}."
+  "invest.unitsFree": {
+    "en": "{n, plural, one {{units} unit is} other {{units} units are}} free to redeem.",
+    "t": "{n, plural, one {{units} part peut être rachetée} many {{units} parts peuvent être rachetées} other {{units} parts peuvent être rachetées}}."
+  },
+  "invest.unitsInOrders": {
+    "en": "{units} held by open orders and redemptions",
+    "t": "{units} engagées dans des ordres et des rachats en cours"
   },
   "invest.unitsIssued": {
     "en": "Units issued",
@@ -2214,10 +2318,6 @@
   "invest.value": {
     "en": "Value",
     "t": "Valeur"
-  },
-  "invest.youHoldUnits": {
-    "en": "You hold {n, plural, one {{units} unit} other {{units} units}}.",
-    "t": "Vous détenez {n, plural, one {{units} part} many {{units} parts} other {{units} parts}}."
   },
   "invest.yourMark": {
     "en": "Your mark",
@@ -2470,6 +2570,10 @@
   "status.notFound.subtext": {
     "en": "The page you're looking for has drifted off our coastline — moved, renamed, or never charted. Let's get you back to shore.",
     "t": "La page que vous cherchez a dérivé loin de nos côtes — déplacée, renommée, ou jamais cartographiée. Ramenons-vous à bon port."
+  },
+  "status.notLoaded": {
+    "en": "Couldn't load this",
+    "t": "Chargement impossible"
   },
   "status.requestAccess": {
     "en": "Request access",

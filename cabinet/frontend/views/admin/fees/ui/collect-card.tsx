@@ -17,9 +17,9 @@ import { feeSharesResource } from "@/entities/admin/model/admin-resource";
 import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { revalidateTag, useResource } from "@/shared/lib/resource";
-import { ResourceError } from "@/shared/ui/resource-error";
+import { ReadState } from "@/shared/ui/read-state";
 import { Row } from "@/views/admin/fees/ui/fields";
-import { formatUnits, formatUsdt } from "@/views/admin/lib/format";
+import { formatNav, formatUnits, formatUsdt } from "@/views/admin/lib/format";
 
 export function CollectCard({ service }: { service: string }) {
   const t = useT();
@@ -34,10 +34,9 @@ export function CollectCard({ service }: { service: string }) {
   const attempt = useRef<string | null>(null);
 
   const data = shares.data ?? null;
-  const failed = !data && Boolean(shares.error);
   // Decided only from figures that arrived: "nothing to settle" on a read that failed
   // would tell the operator the fund has earned nothing when the truth is unknown.
-  const nothing = data !== null && Number(data.units) <= 0;
+  const nothing = data !== null && data.units === 0n;
 
   async function settle() {
     setBusy(true);
@@ -54,7 +53,7 @@ export function CollectCard({ service }: { service: string }) {
       revalidateTag(TAG.adminFees, TAG.adminRevenue);
       // Fee cash is USDT, and `formatUsdt` carries no symbol: the unit rides in the value so
       // the sentence still names it, the way the "worth" row below does.
-      setDone(t("admin.fees.settledAtNav", "{cash} settled at NAV {nav}.", { cash: `${formatUsdt(settlement.cash, locale)} USDT`, nav: settlement.nav }));
+      setDone(t("admin.fees.settledAtNav", "{cash} settled at NAV {nav}.", { cash: `${formatUsdt(settlement.cash, locale)} USDT`, nav: formatNav(settlement.nav, locale) }));
     } catch (e) {
       setProblem(e instanceof Error ? errorMessage(e, t) : t("err.feeSettle", "Could not settle these units."));
     } finally {
@@ -70,16 +69,14 @@ export function CollectCard({ service }: { service: string }) {
           <p className="text-xs text-ink-soft">{t("admin.fees.collectedSub", "Units the sweeper has clawed back from holders. No cash has moved yet.")}</p>
         </div>
 
-        {shares.isLoading ? (
-          <Skeleton className="h-16 w-full" />
-        ) : failed ? (
-          <ResourceError error={shares.error} onRetry={() => void shares.refresh()} retrying={shares.isValidating} />
-        ) : (
-          <dl className="space-y-2.5 text-sm">
-            <Row label={t("admin.fees.unitsHeld", "Fee units held")} value={formatUnits(data?.units, locale)} />
-            <Row label={t("admin.fees.worthAtNav", "Worth at current NAV")} value={`${formatUsdt(data?.value, locale)} USDT`} />
-          </dl>
-        )}
+        <ReadState read={shares} skeleton={<Skeleton className="h-16 w-full" />}>
+          {({ units, value }) => (
+            <dl className="space-y-2.5 text-sm">
+              <Row label={t("admin.fees.unitsHeld", "Fee units held")} value={formatUnits(units, locale)} />
+              <Row label={t("admin.fees.worthAtNav", "Worth at current NAV")} value={`${formatUsdt(value, locale)} USDT`} />
+            </dl>
+          )}
+        </ReadState>
 
         <p className="text-xs text-ink-soft">{t("admin.fees.settleNote", "Settling burns these units and moves their value from the fund's claim into fee revenue. It is refused — never queued — when the fund's claim cannot cover it on top of its queued redemptions: investors waiting to exit are paid before the manager is.")}</p>
 

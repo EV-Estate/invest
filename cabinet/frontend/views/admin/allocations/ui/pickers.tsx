@@ -12,7 +12,7 @@ import { useT } from "@evinvest/i18n/react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@evinvest/uikit";
 
-import type { AllocationAccessLevel, AllocationIcon } from "@/shared/contracts/admin";
+import type { Allocation, AllocationAccessLevel, AllocationIcon } from "@/shared/contracts/admin";
 import { cn } from "@/shared/lib/cn";
 import { wordFor } from "@/shared/lib/wire-words";
 import { ALLOCATION_ICONS, ProductIcon } from "@/shared/ui/icons/products";
@@ -31,7 +31,7 @@ const iconWords = (t: Translate): Record<AllocationIcon, string> => ({
   arbitrage: t("admin.alloc.icon.arbitrage", "Arbitrage"),
 });
 
-export function IconSelect({ value, onChange, className }: { value: AllocationIcon; onChange: (icon: AllocationIcon) => void; className?: string }) {
+export function IconSelect({ value, onChange, className }: { value: Allocation["icon"]; onChange: (icon: AllocationIcon) => void; className?: string }) {
   const t = useT();
   const words = iconWords(t);
   return (

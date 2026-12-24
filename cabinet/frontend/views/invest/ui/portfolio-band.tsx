@@ -12,20 +12,22 @@ import { Wallet } from "lucide-react";
 
 import { Button, Card, CardContent } from "@evinvest/uikit";
 
+import type { HoldingsSummary } from "@/entities/fund/lib/holdings";
+import type { RedemptionList } from "@/shared/contracts";
 import { cn } from "@/shared/lib/cn";
+import { formatPct } from "@/shared/lib/money";
+import type { Read } from "@/shared/lib/resource";
 import { Link } from "@/shared/ui/cabinet-link";
 import { StaggerItem } from "@/shared/ui/motion";
+import { ReadFigure } from "@/shared/ui/read-state";
 import { SectionLabel } from "@/shared/ui/page-frame";
-import { formatSignedUsdt, formatUsdt, fromBaseUnits, valence } from "@/views/invest/lib/format";
+import { formatSignedUsdt, formatUsdt, valence } from "@/views/invest/lib/format";
 
-export function PortfolioBand({ invested, cost, funds, queued }: { invested: bigint; cost: bigint; funds: number; queued: number }) {
+export function PortfolioBand({ holdings, funds, queued }: { holdings: HoldingsSummary; funds: number; queued: Read<RedemptionList> }) {
   const t = useT();
   const locale = useLocale();
-  const pnl = invested - cost;
+  const { value, pnl, netContributed, allTimePct } = holdings;
   const trend = valence(pnl);
-  // A percentage off a zero cost basis is not "0%", it is undefined — so it is omitted.
-  const pct = cost > 0n ? Number((pnl * 10_000n) / cost) / 100 : null;
-
   return (
     <StaggerItem as={Card}>
       {/* The stacking lives on `max-md:`, not on a `md:` override of a base utility.
@@ -38,12 +40,12 @@ export function PortfolioBand({ invested, cost, funds, queued }: { invested: big
         <div className="space-y-1.5 md:flex-1">
           <SectionLabel tone="accent">{t("invest.investedValue", "Invested value")}</SectionLabel>
           <div className="flex flex-wrap items-baseline gap-2.5">
-            <span className="text-3xl font-semibold leading-none tabular-nums">{formatUsdt(fromBaseUnits(invested), locale)}</span>
+            <span className="text-3xl font-semibold leading-none tabular-nums">{formatUsdt(value, locale)}</span>
             <span className="text-sm text-ink-soft">USDT</span>
             {trend !== "flat" && (
               <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums", trend === "loss" ? "bg-accent-error/15 text-accent-error" : "bg-positive/15 text-positive")}>
-                {formatSignedUsdt(fromBaseUnits(pnl), locale)}
-                {pct !== null && ` · ${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`}
+                {formatSignedUsdt(pnl, locale)}
+                {allTimePct !== null && ` · ${formatPct(allTimePct, locale)}`}
               </span>
             )}
           </div>
@@ -51,13 +53,9 @@ export function PortfolioBand({ invested, cost, funds, queued }: { invested: big
         </div>
 
         <div className="flex flex-wrap gap-8 md:border-l md:border-border md:px-7">
-          <BandStat label={t("invest.costBasis", "Cost basis")} value={`${formatUsdt(fromBaseUnits(cost), locale)} USDT`} />
+          <BandStat label={t("invest.costBasis", "Cost basis")} value={`${formatUsdt(netContributed, locale)} USDT`} />
           <BandStat label={t("invest.fundsHeld", "Funds held")} value={String(funds)} />
-          <BandStat
-            label={t("invest.awaitingSettlement", "Awaiting settlement")}
-            value={queued === 0 ? t("ui.none", "None") : t("admin.valuation.queuedCount", "{n, plural, one {# queued} other {# queued}}", { n: queued })}
-            tone={queued > 0 ? "text-accent-warn" : undefined}
-          />
+          <BandStat label={t("invest.awaitingSettlement", "Awaiting settlement")} value={<ReadFigure read={queued}>{(list) => <Queued count={list.redemptions.filter((r) => r.state === "queued").length} />}</ReadFigure>} />
         </div>
 
         {/* No balance figure: cash is banking's and is shown by its wallet element, the
@@ -74,11 +72,17 @@ export function PortfolioBand({ invested, cost, funds, queued }: { invested: big
   );
 }
 
-function BandStat({ label, value, tone }: { label: string; value: string; tone?: string }) {
+function Queued({ count }: { count: number }) {
+  const t = useT();
+  if (count === 0) return <>{t("ui.none", "None")}</>;
+  return <span className="text-accent-warn">{t("admin.valuation.queuedCount", "{n, plural, one {# queued} other {# queued}}", { n: count })}</span>;
+}
+
+function BandStat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <p className="text-xs text-ink-soft">{label}</p>
-      <p className={cn("text-sm font-semibold tabular-nums", tone)}>{value}</p>
+      <p className="text-sm font-semibold tabular-nums">{value}</p>
     </div>
   );
 }

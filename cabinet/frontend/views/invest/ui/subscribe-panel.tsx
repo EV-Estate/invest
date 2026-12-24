@@ -9,8 +9,8 @@
 //
 // A subscription is a saga across banking's cash and invest's units: the answer is usually
 // `reserved` — banking holds the cash, the units are minted when the relay captures it — so
-// the receipt says pending, not minted. Banking's refusals (balance, verification) arrive as
-// a `failed` subscription with banking's reason, which the receipt quotes.
+// the receipt says pending, not minted. A refusal of banking's arrives as an error with its
+// code; a retry of an earlier intent can also answer with a subscription that has failed since.
 
 import { useAnalytics } from "@evinvest/analytics/react";
 import { useLocale, useT } from "@evinvest/i18n/react";
@@ -23,45 +23,43 @@ import { hasHoldings } from "@/entities/fund/lib/holdings";
 import { positionsResource, submitSubscribe } from "@/entities/fund/model/fund-resource";
 import type { FundNav, Subscription } from "@/shared/contracts";
 import { subscriptionPhase } from "@/shared/contracts";
-import { errorMessage } from "@/shared/lib/api-client";
+import { refusalText } from "@/shared/lib/api-client";
+import type { Intent } from "@/shared/lib/idempotency";
+import { asUsdt, fromWire, toWire } from "@/shared/lib/money";
+import { useSubmission } from "@/shared/lib/use-submission";
 import { Link } from "@/shared/ui/cabinet-link";
 import { Panel, PanelPresence } from "@/shared/ui/motion-panel";
 import { recordFirstSubscription } from "@/views/invest/lib/first-subscription";
-import { formatExactUsdt, formatUnits, formatUsdt } from "@/views/invest/lib/format";
-import { canSubmit, checkSubscribe } from "@/views/invest/lib/subscribe-check";
+import { formatExactUsdt, formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
+import { checkSubscribe, submittable } from "@/views/invest/lib/subscribe-check";
+import { hasNotice, SubmissionNotice } from "@/views/invest/ui/submission-notice";
 import { SubscribeField } from "@/views/invest/ui/subscribe-field";
 
-export function SubscribePanel({ service, nav }: { service: string; nav: FundNav | null }) {
+const send = ({ service, amount, key }: Intent) => submitSubscribe({ service, amount, idempotency_key: key });
+
+export function SubscribePanel({ service, nav }: { service: string; nav: FundNav }) {
   const t = useT();
   const locale = useLocale();
   const [amount, setAmount] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<Subscription | null>(null);
   const capture = useAnalytics();
 
+  const submission = useSubmission("subscribe", service, send);
+  const asked = submission.pending && fromWire(submission.pending.amount);
   const check = checkSubscribe({ amount, nav });
+  const cash = submittable(check);
 
-  const submit = async () => {
-    if (submitting || !canSubmit(check)) return;
-    setSubmitting(true);
-    setError(null);
+  const settle = async (attempt: () => Promise<Subscription | null>) => {
     setDone(null);
     // Read BEFORE the submit: the mutation refreshes the positions, and afterwards the
     // holding this subscription just opened would be the "previous" one.
     const held = hasHoldings(positionsResource.peek());
-    try {
-      const receipt = await submitSubscribe({ service, amount });
-      setDone(receipt);
-      if (subscriptionPhase(receipt.state) !== "failed") {
-        setAmount("");
-        recordFirstSubscription(capture, service, held);
-      }
-    } catch (e) {
-      // The error itself: `errorMessage` resolves its `code` in the reader's locale.
-      setError(e);
-    } finally {
-      setSubmitting(false);
+    const receipt = await attempt();
+    if (receipt === null) return;
+    setDone(receipt);
+    if (subscriptionPhase(receipt.state) !== "failed") {
+      setAmount("");
+      recordFirstSubscription(capture, service, held);
     }
   };
 
@@ -76,13 +74,18 @@ export function SubscribePanel({ service, nav }: { service: string; nav: FundNav
             <SubscriptionReceipt subscription={done} />
           </Panel>
         )}
-        {!!error && (
+        {hasNotice(submission) && (
           <Panel key="error" from="bottom">
-            <Alert tone="error">
-              <TriangleAlert className="size-4" />
-              <AlertTitle>{t("invest.subscribeFailed", "Subscription failed")}</AlertTitle>
-              <AlertDescription>{errorMessage(error, t)}</AlertDescription>
-            </Alert>
+            <SubmissionNotice
+              title={t("invest.subscribeFailed", "Subscription failed")}
+              asked={asked === null ? null : t("invest.askedToInvest", "You asked to invest {amount} USDT.", { amount: formatExactUsdt(asUsdt(asked), locale) })}
+              submission={submission}
+              onRetry={() => {
+                // Should the retry be refused, the reader confirms this amount again.
+                if (submission.pending) setAmount(submission.pending.amount);
+                void settle(submission.retry);
+              }}
+            />
           </Panel>
         )}
       </PanelPresence>
@@ -93,12 +96,12 @@ export function SubscribePanel({ service, nav }: { service: string; nav: FundNav
         nav={nav}
         onChange={setAmount}
         action={
-          <Button type="button" className="tabular-nums" disabled={submitting || !canSubmit(check)} onClick={submit}>
-            {submitting ? <Spinner aria-hidden /> : <Sparkles className="size-4" />}
-            {/* Names the outcome once there is one to name, and names it EXACTLY: the check
-                runs at 18 dp, so a rounding formatter could read "0.00" over an amount
-                that still buys a fraction of a unit and submits. */}
-            {check.preview !== null ? t("invest.investAmount", "Invest {amount} USDT", { amount: formatExactUsdt(amount, locale) }) : t("invest.subscribe", "Subscribe")}
+          <Button type="button" className="tabular-nums" disabled={submission.submitting || cash === null} onClick={() => cash !== null && void settle(() => submission.submit(toWire(cash)))}>
+            {submission.submitting ? <Spinner aria-hidden /> : <Sparkles className="size-4" />}
+            {/* Names the amount once there is one to name, and names it EXACTLY: a rounding
+                formatter could read "0.00" over an amount that still buys a fraction of a
+                unit and submits. */}
+            {check.cash !== null ? t("invest.investAmount", "Invest {amount} USDT", { amount: formatExactUsdt(check.cash, locale) }) : t("invest.subscribe", "Subscribe")}
           </Button>
         }
       />
@@ -110,7 +113,7 @@ export function SubscribePanel({ service, nav }: { service: string; nav: FundNav
 function SubscriptionReceipt({ subscription }: { subscription: Subscription }) {
   const t = useT();
   const locale = useLocale();
-  const args = { n: Number(subscription.units || 0), units: formatUnits(subscription.units, locale), nav: formatUsdt(subscription.nav, locale) };
+  const args = { n: pluralCount(subscription.units), units: formatUnits(subscription.units, locale), nav: formatUsdt(subscription.nav, locale) };
   const link = "rounded-sm font-medium text-primary-ink underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   switch (subscriptionPhase(subscription.state)) {
@@ -136,8 +139,7 @@ function SubscriptionReceipt({ subscription }: { subscription: Subscription }) {
           <TriangleAlert className="size-4" />
           <AlertTitle>{t("invest.subscribeFailed", "Subscription failed")}</AlertTitle>
           <AlertDescription className="space-y-1">
-            {/* banking's own words, untranslated: the one account of why it refused. */}
-            <p>{subscription.failure_reason || t("invest.subscribeRefused", "The cash for this subscription was not taken, and nothing moved.")}</p>
+            <p>{refusalText(subscription.failure_reason, t) ?? t("invest.subscribeRefused", "The cash for this subscription was not taken, and nothing moved.")}</p>
             <p className="flex flex-wrap gap-x-3">
               <Link href="/wallet" className={link}>
                 {t("invest.topUp", "Top up")}

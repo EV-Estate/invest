@@ -33,11 +33,13 @@
 // have lapsed, and a blip must not sign anyone out.
 
 import type { Translate } from "@evinvest/i18n";
+import * as z from "zod/mini";
 
 import { apiPath } from "@/shared/config/base-path";
 import { parseApiError, type ApiErrorCode } from "@/shared/contracts";
 import { csrfHeader, expectedUserHeader } from "@/shared/lib/csrf-client";
 import { replaying } from "@/shared/lib/replay";
+import { reportMismatch } from "@/shared/lib/report-mismatch";
 import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionCookieMoved, sessionGeneration, verifySession } from "@/shared/lib/session";
 import { wordFor } from "@/shared/lib/wire-words";
 
@@ -70,21 +72,16 @@ export class SessionChangedError extends Error {
  * `message` stays populated with the English text so a `console.error`, a Sentry
  * breadcrumb, or a caller that never learned about `code` still reads sensibly.
  *
- * A `code` of `null` means the BFF sent free-form prose of its own. That text is
- * already client-safe (see backend/src/error.rs) but it is not ours to key, so it
- * passes through in whatever language the backend chose.
+ * A `code` of `null` means the BFF's own code covers many refusals (`bad_request`,
+ * `conflict`, …) and only its prose tells them apart. That text is already client-safe (see
+ * backend/src/error.rs), so it passes through in the language the backend chose.
  */
 export class RequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly code: ErrorCode | null = null,
-    /**
-     * The parsed error body, as it arrived. `message` and `code` are derived from `error`
-     * alone, so a plane that deliberately sends a machine-readable code ALONGSIDE data the
-     * screen needs — `/kyc/start`'s `{ error, contact }` — used to have that data dropped
-     * here and could not be rendered at all. `{}` when the body was absent or not JSON.
-     */
+    /** The parsed error body, as it arrived. `{}` when it was absent or not JSON. */
     readonly body: unknown = {},
     /** The BFF's own word for the failure, for a caller that has to act on it. */
     readonly apiCode: ApiErrorCode | null = null,
@@ -116,44 +113,74 @@ export function errorMessage(error: unknown, t: Translate): string {
  * raw key on screen.
  */
 export type ErrorCode =
-  | "err.authNotConfigured"
+  | "err.accessRequired"
+  | "err.accountPending"
+  | "err.accountSuspended"
+  | "err.belowMinimum"
+  | "err.capacityExceeded"
   | "err.csrf"
   | "err.forbidden"
   | "err.fundServiceRequired"
-  | "err.kycSelf"
-  | "err.kycStartFailed"
-  | "err.kycThrottled"
-  | "err.kycUnavailable"
+  | "err.idempotencyConflict"
+  | "err.insufficientFundCash"
+  | "err.insufficientFunds"
+  | "err.insufficientUnits"
+  | "err.invalidCursor"
+  | "err.invalidIdempotencyKey"
+  | "err.mandateRequired"
+  | "err.moneyRefused"
+  | "err.moneyUnavailable"
   | "err.network"
   | "err.notFound"
+  | "err.notRedeemable"
+  | "err.productClosed"
   | "err.rateLimited"
+  | "err.reauthRequired"
   | "err.requestFailed"
+  | "err.scopeFrozen"
   | "err.serverUnavailable"
   | "err.sessionChanged"
   | "err.sessionExpired"
+  | "err.staleNav"
   | "err.unauthenticated"
-  | "err.unparkDeclined"
-  | "err.verificationRequired";
+  | "err.unreadable"
+  | "err.userFrozen"
+  | "err.valuationCooldown";
 
 const errorWords = (t: Translate): Record<ErrorCode, string> => ({
-  "err.authNotConfigured": t("err.authNotConfigured", "Sign-in is unavailable right now. Please try again shortly."),
+  "err.accessRequired": t("err.accessRequired", "You can view this product, but you can't invest in it."),
+  "err.accountPending": t("err.accountPending", "Your account hasn't reached invest yet. Try again in a few minutes."),
+  "err.accountSuspended": t("err.accountSuspended", "Your account is suspended. Please contact support."),
+  "err.belowMinimum": t("err.belowMinimum", "This amount is too small. Enter a larger one."),
+  "err.capacityExceeded": t("err.capacityExceeded", "This product doesn't have enough units left for that amount."),
   "err.csrf": t("err.csrf", "This page went stale. Reload it and try again."),
   "err.forbidden": t("err.forbidden", "You don't have access to this."),
   "err.fundServiceRequired": t("err.fundServiceRequired", "Select a fund to continue."),
-  "err.kycSelf": t("err.kycSelf", "You can't set your own verification tier — another holder of KycManage has to."),
-  "err.kycStartFailed": t("err.kycStartFailed", "We couldn't start verification. Please try again."),
-  "err.kycThrottled": t("err.kycThrottled", "You've started verification too many times today. Try again tomorrow."),
-  "err.kycUnavailable": t("err.kycUnavailable", "Verification is unavailable right now. Please contact support."),
+  "err.idempotencyConflict": t("err.idempotencyConflict", "This request was already sent with a different amount. Check your holdings before you try again."),
+  "err.insufficientFundCash": t("err.insufficientFundCash", "The fund can't cover this redemption right now."),
+  "err.insufficientFunds": t("err.insufficientFunds", "There isn't enough money in your wallet for this."),
+  "err.insufficientUnits": t("err.insufficientUnits", "You don't have that many free units. Units in sell orders and pending redemptions aren't free."),
+  "err.invalidCursor": t("err.invalidCursor", "This list has changed. Load it again from the start."),
+  "err.invalidIdempotencyKey": t("err.invalidIdempotencyKey", "We couldn't identify this request, so we didn't act on it. Reload the page and try again."),
+  "err.mandateRequired": t("err.mandateRequired", "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again."),
+  "err.moneyRefused": t("err.moneyRefused", "Your wallet refused this payment."),
+  "err.moneyUnavailable": t("err.moneyUnavailable", "Your wallet didn't answer, so we closed this request. If the amount is on hold in your wallet, it is released within an hour. You can try again."),
   "err.network": t("err.network", "Can't reach the server. Check your connection and try again."),
   "err.notFound": t("err.notFound", "Not found."),
+  "err.notRedeemable": t("err.notRedeemable", "These units can't be redeemed for cash. You can sell them on the order book."),
+  "err.productClosed": t("err.productClosed", "This product isn't open for this right now."),
   "err.rateLimited": t("err.rateLimited", "Too many requests — give it a moment and try again."),
+  "err.reauthRequired": t("err.reauthRequired", "Confirm it's you by signing in again, then repeat this."),
   "err.requestFailed": t("err.requestFailed", "Something went wrong on our side. Please try again."),
+  "err.scopeFrozen": t("err.scopeFrozen", "Payments to invest are paused right now. Please try again later."),
   "err.serverUnavailable": t("err.serverUnavailable", "The service is temporarily unavailable. Please try again."),
   "err.sessionChanged": t("err.sessionChanged", "Another account is signed in now. Check which account you are in, then try again."),
   "err.sessionExpired": t("err.sessionExpired", "Your session has ended. Sign in again to continue."),
+  "err.staleNav": t("err.staleNav", "The price changed or is more than 24 hours old, so we closed this request. Check the current price and confirm again."),
   "err.unauthenticated": t("err.unauthenticated", "We couldn't confirm your session. Reload the page or sign in again."),
-  "err.unparkDeclined": t("err.unparkDeclined", "The hub declined the unpark."),
-  "err.verificationRequired": t("err.verificationRequired", "Verify your identity to continue."),
+  "err.unreadable": t("err.unreadable", "We couldn't read the server's answer, so we don't show it. Please try again."),
+  "err.userFrozen": t("err.userFrozen", "Your wallet is frozen. Please contact support."),
+  "err.valuationCooldown": t("err.valuationCooldown", "You posted a valuation in the last 7 days, so you can't redeem yet."),
 });
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
@@ -163,101 +190,47 @@ interface JsonRequest {
   body?: unknown;
 }
 
-// The BFF's fixed error strings, mapped to catalogue keys and their English text.
-// Everything else the BFF sends is already client-safe prose (see backend/src/error.rs)
-// and passes through untouched — with a null key, since we did not author it.
 /**
- * The English source for `err.csrf`. Module-local on purpose: a caller that meets a stale
- * token outside this table — the identity plane answers `csrf check failed` in plain text,
- * which no lookup below can match — renders the KEY, not this string, so the reader gets
- * the sentence in their own language rather than the one that was fixed at fetch time.
+ * The BFF's word for a failure → what the reader is told. A code that is not here covers many
+ * different refusals, and the BFF's own sentence says which one it is.
  */
-const STALE_PAGE_MESSAGE = "This page went stale. Reload it and try again.";
-
-/**
- * The English source for `err.serverUnavailable`. Shared by the status fallback below and by
- * the identity plane's `internal` code in the table — they are the same sentence, and a
- * caller that copied it out to re-key a code was the third copy of it in the repo.
- */
-const SERVER_UNAVAILABLE_MESSAGE = "The service is temporarily unavailable. Please try again.";
-
-/** See {@link isVerificationRequired}. Named so the table and the predicate cannot drift. */
-const VERIFICATION_REQUIRED = "err.verificationRequired" satisfies ErrorCode;
-
-const FRIENDLY: Record<string, { code: ErrorCode; en: string }> = {
-  unauthenticated: {
-    code: "err.unauthenticated",
-    en: "We couldn't confirm your session. Reload the page or sign in again.",
-  },
-  csrf: { code: "err.csrf", en: STALE_PAGE_MESSAGE },
-  "auth not configured": {
-    code: "err.authNotConfigured",
-    en: "Sign-in is unavailable right now. Please try again shortly.",
-  },
-  "request failed": {
-    code: "err.requestFailed",
-    en: "Something went wrong on our side. Please try again.",
-  },
-  // The one refusal the BFF names rather than flattening into a read failure (see
-  // backend/src/routes/money.rs): below KYC tier 1 the hub hands out no deposit address.
-  // Keyed here so a screen that only renders the sentence still shows it in the reader's
-  // language — the screens that can act on it offer verification instead.
-  verification_required: {
-    code: VERIFICATION_REQUIRED,
-    en: "Verify your identity to continue.",
-  },
-  // The identity plane's closed dictionary (concierge's KYC routes). It is a
-  // SECOND backend answering this transport, and its codes were unknown to this table, so
-  // every one of them reached the reader as the literal word `internal` / `throttled` /
-  // `kyc_unavailable` in all five locales. Keyed here rather than in the slice: one policy
-  // per code is what this table is, and a screen that re-words a code is a second place the
-  // wording can drift from (`unauthenticated` and `csrf` above already serve both planes).
-  internal: { code: "err.serverUnavailable", en: SERVER_UNAVAILABLE_MESSAGE },
-  throttled: {
-    code: "err.kycThrottled",
-    en: "You've started verification too many times today. Try again tomorrow.",
-  },
-  kyc_unavailable: {
-    code: "err.kycUnavailable",
-    en: "Verification is unavailable right now. Please contact support.",
-  },
-  // The BFF's own refusal, not a plane's: an operator may not set their own KYC tier
-  // (`cabinet/backend/src/routes/admin.rs::set_kyc`). It is keyed rather than sent as
-  // prose — which is what the neighbouring role gates do — because this one is read by
-  // an operator who is mid-task and needs to know WHO can do it instead, and a sentence
-  // fixed in English at the BFF would say that in English to all five locales.
-  kyc_self: {
-    code: "err.kycSelf",
-    en: "You can't set your own verification tier — another holder of KycManage has to.",
-  },
+const KEYED: Partial<Record<ApiErrorCode, ErrorCode>> = {
+  access_required: "err.accessRequired",
+  account_pending: "err.accountPending",
+  account_suspended: "err.accountSuspended",
+  below_minimum: "err.belowMinimum",
+  capacity_exceeded: "err.capacityExceeded",
+  csrf: "err.csrf",
+  idempotency_conflict: "err.idempotencyConflict",
+  insufficient_fund_cash: "err.insufficientFundCash",
+  insufficient_funds: "err.insufficientFunds",
+  insufficient_units: "err.insufficientUnits",
+  internal: "err.serverUnavailable",
+  invalid_cursor: "err.invalidCursor",
+  invalid_idempotency_key: "err.invalidIdempotencyKey",
+  mandate_required: "err.mandateRequired",
+  method_not_allowed: "err.requestFailed",
+  money_refused: "err.moneyRefused",
+  money_unavailable: "err.moneyUnavailable",
+  not_found: "err.notFound",
+  not_redeemable: "err.notRedeemable",
+  payload_too_large: "err.requestFailed",
+  product_closed: "err.productClosed",
+  rate_limited: "err.rateLimited",
+  reauth_required: "err.reauthRequired",
+  scope_frozen: "err.scopeFrozen",
+  session_unavailable: "err.serverUnavailable",
+  stale_nav: "err.staleNav",
+  timeout: "err.serverUnavailable",
+  too_many_feeds: "err.rateLimited",
+  unauthenticated: "err.unauthenticated",
+  unavailable: "err.serverUnavailable",
+  upstream_failed: "err.serverUnavailable",
+  user_frozen: "err.userFrozen",
+  valuation_cooldown: "err.valuationCooldown",
 };
 
-/**
- * The verification gate specifically, as opposed to every other 403.
- *
- * A screen branches on this to offer the way out; `err.forbidden` — "you don't have access
- * to this" — is the settled refusal it must NOT be confused with.
- */
-export function isVerificationRequired(error: unknown): boolean {
-  return error instanceof RequestError && error.code === VERIFICATION_REQUIRED;
-}
-
-/**
- * What the BFF writes for an answer its router gave without a body (`error.rs::coded`): the
- * status's own name, which tells a reader nothing.
- */
-const ROUTER_TEXTS: ReadonlySet<string> = new Set([
-  "bad request",
-  "unsupported media type",
-  "unprocessable entity",
-  "payload too large",
-  "not found",
-  "method not allowed",
-  "internal server error",
-  "bad gateway",
-  "service unavailable",
-  "gateway timeout",
-]);
+const SERVER_UNAVAILABLE_MESSAGE = "The service is temporarily unavailable. Please try again.";
 
 // Fallbacks when the response carries no `{ error }` body at all.
 function statusMessage(status: number): { code: ErrorCode; en: string } {
@@ -269,7 +242,18 @@ function statusMessage(status: number): { code: ErrorCode; en: string } {
   return { code: "err.requestFailed", en: `Request failed (${status}).` };
 }
 
-export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}): Promise<T> {
+/** The text for a `failure_reason`, which borrows the codes' words but knows more of them: `null`
+ *  for one without a text here, and the caller says that it failed in general terms. */
+export function refusalText(reason: string, t: Translate): string | null {
+  const code = parseApiError({ code: reason }).code;
+  const keyed = code === null ? undefined : KEYED[code];
+  return keyed ? errorWords(t)[keyed] : null;
+}
+
+/** What an answer has to look like, and the type it is from here on. */
+export type Answer<T> = z.ZodMiniType<T>;
+
+export async function requestJson<T>(path: `/${string}`, answer: Answer<T>, req: JsonRequest = {}): Promise<T> {
   const { method = "GET", body } = req;
   const url = apiPath(path);
   const request = (): RequestInit => ({
@@ -322,26 +306,17 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
   else assertStill(sender);
 
   if (failure) {
-    // A BFF string we recognise becomes a key; one we don't stays the backend's own
-    // prose, unkeyed. No `{ error }` body at all falls back to the status.
-    //
-    // `Object.hasOwn`, not a bare index: `FRIENDLY` is an object literal, so
-    // `FRIENDLY["toString"]` resolves up the prototype chain to a function. That is
-    // truthy, so `??` would not fire, `detail.en` would be `undefined`, and the
-    // banner would render empty — a silent blank alert for any BFF error string that
-    // happens to name an Object.prototype member.
     const { error, code } = failure;
-    const known =
-      error === undefined || ROUTER_TEXTS.has(error) || code === "session_unavailable" || (code === "unavailable" && method !== "GET")
-        ? statusMessage(res.status)
-        : Object.hasOwn(FRIENDLY, error)
-          ? FRIENDLY[error]
-          : undefined;
-    const detail = known ?? { code: null, en: error ?? "" };
-    throw new RequestError(detail.en, res.status, detail.code, data, code);
+    const keyed = code === null ? undefined : KEYED[code];
+    if (keyed) throw new RequestError(error ?? keyed, res.status, keyed, data, code);
+    if (error) throw new RequestError(error, res.status, null, data, code);
+    const byStatus = statusMessage(res.status);
+    throw new RequestError(byStatus.en, res.status, byStatus.code, data, code);
   }
-  // The BFF's DTOs are mirrored by hand in `shared/contracts`; no check runs here.
-  return data as T;
+  const parsed = z.safeParse(answer, data);
+  if (parsed.success) return parsed.data;
+  reportMismatch(`${method} ${path}`, parsed.error.issues);
+  throw new RequestError(`unreadable answer: ${path}`, res.status, "err.unreadable");
 }
 
 /**
@@ -376,6 +351,6 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-export const getJson = <T>(path: `/${string}`): Promise<T> => requestJson<T>(path);
+export const getJson = <T>(path: `/${string}`, answer: Answer<T>): Promise<T> => requestJson(path, answer);
 
-export const postJson = <T>(path: `/${string}`, body: unknown): Promise<T> => requestJson<T>(path, { method: "POST", body });
+export const postJson = <T>(path: `/${string}`, body: unknown, answer: Answer<T>): Promise<T> => requestJson(path, answer, { method: "POST", body });

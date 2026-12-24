@@ -14,9 +14,11 @@ import { useT } from "@evinvest/i18n/react";
 import { Tabs, TabsList, TabsTrigger } from "@evinvest/uikit";
 
 import { bookSnapshotResource, placeOrder } from "@/entities/book/model/book-resource";
-import type { Position } from "@/shared/contracts";
+import type { PositionList } from "@/shared/contracts";
 import type { BookPolicy, BookSnapshot, Order, OrderSide } from "@/shared/contracts/book";
-import { useResource } from "@/shared/lib/resource";
+import { asUnits, type Price, toWire } from "@/shared/lib/money";
+import { type Read, useResource } from "@/shared/lib/resource";
+import { ResourceError } from "@/shared/ui/resource-error";
 import { TipAnchor } from "@/shared/tips";
 import { EMPTY_ORDER_DRAFT, orderSubmissionFor, placeOrderBody, type OrderContext, type OrderDraft, type OrderSubmission } from "@/views/trade/lib/order-form";
 import { OrderFormFields } from "@/views/trade/ui/order-form-fields";
@@ -26,30 +28,27 @@ import { TerminalPane, TerminalPaneBody, TerminalPaneHeader } from "@/views/trad
 /** A price handed over by a click on a book level. `at` makes two clicks on the same
  *  level two picks — the trader may have edited the price in between. */
 export interface PricePick {
-  price: string;
+  price: Price;
   at: number;
 }
 
 /** What a market order would trade around: the best level on the other side, else the
  *  last print. `null` on an empty book, which is exactly when a market order is refused. */
-function referencePrice(book: BookSnapshot | null, side: OrderSide): string | null {
-  const opposite = side === "buy" ? book?.asks?.[0]?.price : book?.bids?.[0]?.price;
-  return opposite || book?.last_price || null;
+function referencePrice(book: BookSnapshot | null, side: OrderSide): Price | null {
+  const opposite = side === "buy" ? book?.asks[0]?.price : book?.bids[0]?.price;
+  return opposite ?? book?.last_price ?? null;
 }
 
 export function OrderFormPane({
   service,
-  policy,
-  policyKnown,
-  position,
+  policyRead,
+  positions,
   locked,
   pick,
 }: {
   service: string;
-  policy: BookPolicy | null;
-  /** The policy read has settled — a form must not say "closed" while it is still loading. */
-  policyKnown: boolean;
-  position: Position | null;
+  policyRead: Read<BookPolicy>;
+  positions: Read<PositionList>;
   locked: boolean;
   pick: PricePick | null;
 }) {
@@ -67,19 +66,22 @@ export function OrderFormPane({
   const [seenPick, setSeenPick] = useState(pick);
   if (pick !== seenPick) {
     setSeenPick(pick);
-    if (pick) setDraft((d) => ({ ...d, kind: "limit", price: pick.price }));
+    if (pick) setDraft((d) => ({ ...d, kind: "limit", price: toWire(pick.price) }));
   }
 
+  const policy = policyRead.data ?? null;
+  const list = positions.data?.positions;
   const context: OrderContext = {
     policy,
     // Cash is banking's and the cabinet does not read it (the wallet element does): a buy
     // is checked against it by banking's hold when the order is placed.
     availableCash: null,
-    availableUnits: position?.units ?? (position === null ? "0" : null),
+    availableUnits: list ? (list.find((p) => p.service === service)?.units_free ?? asUnits(0n)) : null,
     referencePrice: referencePrice(book.data ?? null, draft.side),
   };
-  const closed = policyKnown && !policy?.book_open;
-  const disabled = busy || closed || locked || !policyKnown;
+  // Only a policy that was read can say "closed"; without one the form is off and says why.
+  const closed = policy?.book_open === false;
+  const disabled = busy || closed || locked || policy === null;
 
   const submit = async () => {
     const key = orderSubmissionFor(submission.current, service, draft);
@@ -116,8 +118,9 @@ export function OrderFormPane({
         </Tabs>
       </TerminalPaneHeader>
       <TerminalPaneBody>
+        {policy === null && policyRead.error !== null && <ResourceError error={policyRead.error} onRetry={() => void policyRead.refresh()} retrying={policyRead.isValidating} className="mx-3 mt-3" />}
         <OrderGate closed={closed} locked={locked} unbacked={policy?.allow_unbacked_trading === true} />
-        <OrderFormFields draft={draft} context={context} position={position} disabled={disabled} busy={busy} onChange={setDraft} onSubmit={submit} />
+        <OrderFormFields draft={draft} context={context} positions={positions} disabled={disabled} busy={busy} onChange={setDraft} onSubmit={submit} />
         {outcome && <OrderOutcome outcome={outcome} />}
         {/* Collapsed (see the catalog) and last in flow: the book vs. NAV subscription is the
             one thing a newcomer to this screen has not been told, and the form is where they

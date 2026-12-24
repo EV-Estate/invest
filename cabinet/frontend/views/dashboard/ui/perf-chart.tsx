@@ -14,7 +14,8 @@ import { useMemo, useRef } from "react";
 import { type NavSeries, toNavSeries } from "@/entities/fund/lib/nav-series";
 import { fundNavHistoryResource } from "@/entities/fund/model/fund-history-resource";
 import { cn } from "@/shared/lib/cn";
-import { useResource } from "@/shared/lib/resource";
+import { fromPlotNumber } from "@/shared/lib/money";
+import { type Read, useResource } from "@/shared/lib/resource";
 import { Settled } from "@/shared/ui/motion";
 import { ReloadNotice } from "@/shared/ui/reload-notice";
 import { ResourceError } from "@/shared/ui/resource-error";
@@ -28,31 +29,35 @@ import { type PerfFormat, usePerfChart, usePerfEngine } from "@/views/dashboard/
 const PLOT_BOX = "h-56 w-full lg:h-64 xl:h-full xl:min-h-56";
 
 export interface PerfChartProps {
-  /** The allocation whose log is drawn; `null` while the dashboard is still resolving which. */
-  allocation: string | null;
+  /** The allocation whose log is drawn, `""` when there is no product at all. */
+  allocation: Read<string>;
   /** The window's lower bound in unix seconds (`rangeFrom`), or `undefined` for all-time. */
   from: number | undefined;
   className?: string;
 }
 
-export function PerfChart({ allocation, from, className }: PerfChartProps) {
+export function PerfChart({ allocation: charted, from, className }: PerfChartProps) {
   const t = useT();
   const locale = useLocale();
+  const allocation = charted.data ?? null;
   const history = useResource(fundNavHistoryResource, allocation ?? "", from);
   const series = useMemo(() => toNavSeries(history.data), [history.data]);
   // Bound once per locale: the engine re-reads its formatters on identity. The participation
   // line is the caller's stake in USDT — the ledger unit, not the dashboard's summary "$".
-  const format = useMemo<PerfFormat>(() => ({ performance: (pct) => formatPct(pct, locale), participation: (usdt) => formatUsdt(usdt, locale) }), [locale]);
+  const format = useMemo<PerfFormat>(() => ({ performance: (pct) => formatPct(pct, locale), participation: (usdt) => formatUsdt(fromPlotNumber(usdt), locale) }), [locale]);
   // Read (and so started) here, on mount, so the engine downloads alongside the history
   // request rather than after it. Only a plot with something to draw waits for it.
   const engine = usePerfEngine();
   const drawable = series.performance.length > 0;
   const view = perfView({ allocation, historyLoading: history.isLoading, historyFailed: history.data === undefined && history.error !== null, drawable, engine });
-  const loading = view.kind === "skeleton";
+  const unresolved = allocation === null ? charted.error : null;
+  const loading = view.kind === "skeleton" && unresolved === null;
 
   return (
     <Settled loading={loading} skeleton={<Skeleton className={PLOT_BOX} />} className={cn("flex flex-col gap-2", className)}>
-      {loading ? null : view.kind === "history-error" ? (
+      {loading ? null : unresolved !== null ? (
+        <ResourceError error={unresolved} onRetry={() => void charted.refresh()} retrying={charted.isValidating} />
+      ) : view.kind === "history-error" ? (
         <ResourceError error={history.error} onRetry={history.refresh} retrying={history.isValidating} />
       ) : view.kind === "empty" ? (
         // No marks yet: the plot says so rather than drawing a line that traces back to

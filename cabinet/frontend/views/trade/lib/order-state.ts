@@ -13,8 +13,7 @@ import type { Translate } from "@evinvest/i18n";
 
 import type { Order } from "@/shared/contracts/book";
 
-import { isOrderCancelReason } from "../../../entities/book/lib/vocabulary.ts";
-import { toBaseUnits } from "../../../shared/lib/money.ts";
+import { isOrderCancelReason } from "@/entities/book/lib/vocabulary";
 
 export type OrderStateKey =
   | "trade.state.open"
@@ -38,10 +37,9 @@ type StateFields = Pick<Order, "state" | "filled" | "cancel_reason">;
 /** The catalogue key for the order's state, or `null` for a state this build has no word for. */
 export function orderStateKey(order: StateFields): OrderStateKey | null {
   if (order.state === "cancelled" && isOrderCancelReason(order.cancel_reason) && order.cancel_reason !== "user") {
-    return toBaseUnits(order.filled) > 0n ? "trade.state.partialCancelled" : "trade.state.unfilledCancelled";
+    return order.filled > 0n ? "trade.state.partialCancelled" : "trade.state.unfilledCancelled";
   }
-  const state = order.state ?? "";
-  return Object.hasOwn(STATE_KEYS, state) ? STATE_KEYS[state] : null;
+  return Object.hasOwn(STATE_KEYS, order.state) ? STATE_KEYS[order.state] : null;
 }
 
 const stateWords = (t: Translate): Record<OrderStateKey, string> => ({

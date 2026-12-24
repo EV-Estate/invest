@@ -4,11 +4,9 @@
 // a retry re-sends the same key — are tested here rather than discovered against the
 // BFF's 400s.
 
-// Relative and with the extension: the node test runner resolves no `@/` alias.
-import type { AllocationState, RetireUnitsBody } from "../../../../shared/contracts/admin.ts";
-
-import { isDecimal, isPositive, keyForFingerprint, type IssueHolder, type SubmissionKey } from "./issuance.ts";
-
+import type { AllocationState, RetireUnitsBody } from "@/shared/contracts/admin";
+import { keyForFingerprint, type SubmissionKey } from "@/shared/lib/idempotency";
+import { costBasisWire, type IssueHolder, unitsWire } from "@/views/admin/allocations/lib/issuance";
 export interface RetireDraft {
   /** The same shape the mint form picks — the burn is its mirror, and always a person:
    *  the `fee` allocation's holding of a product is the fee accrual's, never burnt here. */
@@ -44,8 +42,8 @@ export type RetireDraftProblem = "holder" | "units" | "costBasis";
 
 export function retireDraftProblem(draft: RetireDraft): RetireDraftProblem | null {
   if (draft.holder === null) return "holder";
-  if (!isPositive(draft.units)) return "units";
-  if (draft.costBasis.trim() !== "" && !isDecimal(draft.costBasis)) return "costBasis";
+  if (unitsWire(draft.units) === null) return "units";
+  if (draft.costBasis.trim() !== "" && costBasisWire(draft.costBasis) === null) return "costBasis";
   return null;
 }
 
@@ -54,14 +52,15 @@ export function retireDraftProblem(draft: RetireDraft): RetireDraftProblem | nul
  *  `force` is sent only when the product needs it: a closed product never carries the
  *  override, even if the operator had ticked it before closing. */
 export function retireUnitsBody(service: string, state: AllocationState, draft: RetireDraft, idempotencyKey: string): RetireUnitsBody | null {
-  if (retireDraftProblem(draft) !== null || draft.holder === null || !retireAllowed(state, draft.force)) return null;
-  const costBasis = draft.costBasis.trim();
+  const units = unitsWire(draft.units);
+  if (retireDraftProblem(draft) !== null || draft.holder === null || units === null || !retireAllowed(state, draft.force)) return null;
+  const costBasis = costBasisWire(draft.costBasis);
   return {
     service,
     user_id: draft.holder.userId,
-    units: draft.units.trim(),
+    units,
     idempotency_key: idempotencyKey,
-    ...(costBasis === "" ? {} : { cost_basis: costBasis }),
+    ...(costBasis === null ? {} : { cost_basis: costBasis }),
     ...(state === "closed" ? {} : { force: true as const }),
   };
 }

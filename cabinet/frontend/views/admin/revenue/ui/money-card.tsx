@@ -3,11 +3,12 @@
 import { useLocale } from "@evinvest/i18n/react";
 import { Card, CardContent, Skeleton } from "@evinvest/uikit";
 
+import type { Usdt } from "@/shared/lib/money";
 import { formatUsdt } from "@/views/admin/lib/format";
 
 /** `unavailable` is the read-failed state: a muted dash, never a formatted `0.00` — a
  *  zero the plane never reported would be read as a real balance. */
-export function MoneyCard({ label, value, hint, loading, unavailable, emphasis }: { label: string; value: string | undefined; hint: string; loading: boolean; unavailable?: boolean; emphasis?: boolean }) {
+export function MoneyCard({ label, value, hint, loading, unavailable, emphasis }: { label: string; value: Usdt | undefined; hint: string; loading: boolean; unavailable?: boolean; emphasis?: boolean }) {
   const locale = useLocale();
   return (
     <Card>
@@ -15,7 +16,7 @@ export function MoneyCard({ label, value, hint, loading, unavailable, emphasis }
         <p className="text-xs text-ink-soft">{label}</p>
         {loading ? (
           <Skeleton className="mt-1 h-8 w-28" />
-        ) : unavailable ? (
+        ) : unavailable || value === undefined ? (
           <p className="text-3xl font-semibold tabular-nums text-ink-soft">—</p>
         ) : (
           // One step for every figure; the payable one carries the difference in colour,

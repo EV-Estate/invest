@@ -1,9 +1,10 @@
 // Browser → BFF client for one allocation's valuation log. Same rules as `./fund-client`:
 // transport, CSRF and session live in `@/shared/lib/api-client`, the shape is the
-// proto-derived type, and a request the BFF would 400 is refused here with a keyed
+// schema in `@/shared/contracts`, and a request the BFF would 400 is refused here with a keyed
 // `RequestError` so the screen can say why in the reader's language.
 
 import type { FundNavHistory } from "@/shared/contracts";
+import { fundNavHistorySchema } from "@/shared/contracts/funds";
 import { getJson, RequestError } from "@/shared/lib/api-client";
 
 /// The posted marks of one allocation over `[from, to]` (unix seconds; either bound
@@ -14,5 +15,5 @@ export function fetchFundNavHistory(allocation: string, from?: number, to?: numb
   const query = new URLSearchParams({ allocation });
   if (from !== undefined) query.set("from", String(from));
   if (to !== undefined) query.set("to", String(to));
-  return getJson<FundNavHistory>(`/api/funds/nav/history?${query}`);
+  return getJson(`/api/funds/nav/history?${query}`, fundNavHistorySchema);
 }

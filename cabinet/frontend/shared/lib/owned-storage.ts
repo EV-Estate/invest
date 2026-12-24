@@ -6,8 +6,10 @@
 
 export const RESOURCE_PREFIX = "ev.cabinet.resource:";
 
+const INTENT_PREFIX = "ev.cabinet.intent:";
+
 // `invest.fees.`: the fee form's draft across a re-authentication (views/admin/fees/model/reauth-draft.ts).
-const OWNED_PREFIXES: readonly string[] = [RESOURCE_PREFIX, "invest.fees."];
+const OWNED_PREFIXES: readonly string[] = [RESOURCE_PREFIX, INTENT_PREFIX, "invest.fees."];
 
 /** Holds the user id alone: not a credential, and gone with the tab. */
 const OWNER_KEY = "ev.cabinet.owner";
@@ -15,7 +17,10 @@ const OWNER_KEY = "ev.cabinet.owner";
 /** The key a cached read is mirrored under: the same read by two users is two entries. */
 export const ownedResourceKey = (userId: string, key: string): string => `${RESOURCE_PREFIX}${userId}:${key}`;
 
-function storage(): Storage | null {
+/** Where a user's money request without a verdict waits, one per operation (`./intent-storage.ts`). */
+export const ownedIntentKey = (userId: string, operation: string): string => `${INTENT_PREFIX}${userId}:${operation}`;
+
+export function ownedStorage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.sessionStorage;
   } catch {
@@ -26,7 +31,7 @@ function storage(): Storage | null {
 
 /** Remove everything a user left in this tab. */
 export function sweepOwnedStorage(): void {
-  const store = storage();
+  const store = ownedStorage();
   if (!store) return;
   for (const key of Array.from({ length: store.length }, (_, index) => store.key(index))) {
     if (key !== null && (key === OWNER_KEY || OWNED_PREFIXES.some((prefix) => key.startsWith(prefix)))) store.removeItem(key);
@@ -35,7 +40,7 @@ export function sweepOwnedStorage(): void {
 
 /** Claim this tab's storage for `userId`, sweeping what another user left behind. */
 export function claimOwnedStorage(userId: string): void {
-  const store = storage();
+  const store = ownedStorage();
   if (!store) return;
   const owner = store.getItem(OWNER_KEY);
   if (owner === userId) return;

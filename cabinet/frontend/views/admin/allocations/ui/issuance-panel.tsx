@@ -20,7 +20,7 @@ import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { cn } from "@/shared/lib/cn";
 import { revalidateTag, useResource } from "@/shared/lib/resource";
-import { Settled } from "@/shared/ui/motion";
+import { ReadState } from "@/shared/ui/read-state";
 import { BackingAction } from "@/views/admin/allocations/ui/backing-action";
 import { HoldersTable } from "@/views/admin/ui/holders-table";
 import { IssuanceResult, type IssuanceOutcome } from "@/views/admin/allocations/ui/issuance-result";
@@ -36,7 +36,6 @@ export function IssuancePanel({ allocation, onClose, className }: { allocation: 
   const [last, setLast] = useState<IssuanceOutcome | null>(null);
 
   const read = useResource(unitHoldersResource, allocation.service);
-  const error = actionError ?? (read.data || !read.error ? null : errorMessage(read.error, t));
 
   const issue = async (body: IssueUnitsBody, holderLabel: string) => {
     setBusy(true);
@@ -65,10 +64,10 @@ export function IssuancePanel({ allocation, onClose, className }: { allocation: 
       <CardContent className="space-y-5 py-5">
         <PanelHeader allocation={allocation} onClose={onClose} />
 
-        {error && (
+        {actionError && (
           <Alert tone="error">
             <TriangleAlert className="size-4" />
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{actionError}</AlertDescription>
           </Alert>
         )}
 
@@ -84,15 +83,15 @@ export function IssuancePanel({ allocation, onClose, className }: { allocation: 
 
         <div className="space-y-3">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">{t("admin.alloc.holders.title", "Holders")}</p>
-          <Settled loading={!read.data} skeleton={<Skeleton className="h-24 w-full" />}>
-            {read.data && (
+          <ReadState read={read} skeleton={<Skeleton className="h-24 w-full" />}>
+            {(holders) => (
               <>
-                <HoldersTable holders={read.data.holders} outstanding={read.data.units_outstanding} queued={read.data.queued_units} />
-                <PinCapAction allocation={allocation} holders={read.data} />
+                <HoldersTable holders={holders.holders} outstanding={holders.units_outstanding} queued={holders.queued_units} />
+                <PinCapAction allocation={allocation} holders={holders} />
                 <RetireAction allocation={allocation} />
               </>
             )}
-          </Settled>
+          </ReadState>
         </div>
       </CardContent>
     </Card>
