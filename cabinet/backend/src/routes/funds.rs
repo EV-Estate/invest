@@ -14,7 +14,7 @@ use crate::{
 	cookies::Cookies,
 	dto,
 	error::ApiError,
-	routes::{authorize_mutation, parse_body, require_token, required},
+	routes::{authorize_cancel, authorize_mutation, parse_body, require_token, required},
 	state::AppState,
 };
 
@@ -146,9 +146,10 @@ pub async fn redeem(State(st): State<AppState>, jar: Cookies, headers: HeaderMap
 	Ok(Json(st.grpc.redeem(&token, req).await?.into()))
 }
 
-/// `POST /api/funds/redemptions/cancel` — a gated mutation: cancel a still-queued redemption.
+/// `POST /api/funds/redemptions/cancel` — cancel a still-queued redemption: the units come back.
+/// Behind [`authorize_cancel`], as invest-core admits a suspended caller here too.
 pub async fn cancel_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
-	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
+	let token = authorize_cancel(&st, &jar, &headers).await?.access_token;
 	let Some(redemption_id) = required(&parse_body(&body), "redemption_id") else {
 		return Err(ApiError::BadRequest("redemption_id is required".into()));
 	};

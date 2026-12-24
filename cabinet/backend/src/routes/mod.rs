@@ -92,9 +92,9 @@ pub async fn require_permission(state: &AppState, jar: &Cookies, permission: Per
 	holds(&me, permission)?;
 	Ok(session.access_token)
 }
-/// The gate of every mutating route but the logout. In this order: the request is the
-/// cabinet's own ([`verify_csrf`], so a forged one costs no session read), the session stands,
-/// it is the user the page acts for ([`expected_user`]), and concierge vouches for that user
+/// The gate of every mutating route but the logout and the ones behind [`authorize_cancel`].
+/// In this order: the request is the cabinet's own ([`verify_csrf`], so a forged one costs no
+/// session read), the session stands, it is the user the page acts for ([`expected_user`]), and concierge vouches for that user
 /// now. `GetMe` is asked afresh, never read from the cache: a grant or a session revoked a
 /// second ago must not move money on a minute-old answer. When concierge cannot say, the
 /// mutation is refused (503) and nothing is sent.
@@ -107,6 +107,17 @@ pub async fn authorize_console_mutation(state: &AppState, jar: &Cookies, headers
 	let (session, me) = vouched(state, jar, headers).await?;
 	holds(&me, permission)?;
 	Ok(session)
+}
+/// The gate of a mutation that only takes back what the caller asked for: a resting order, a
+/// queued redemption. [`authorize_mutation`] without `GetMe`: it moves no money out, and a
+/// person must be able to withdraw it while concierge is down or their account is on hold.
+/// Only for an act invest-core admits a suspended caller to (`caller_id`, not
+/// `active_caller`); it still refuses a revoked token itself.
+pub async fn authorize_cancel(state: &AppState, jar: &Cookies, headers: &HeaderMap) -> Result<Session, ApiError> {
+	if !verify_csrf(state, jar, headers) {
+		return Err(ApiError::Csrf);
+	}
+	in_time(own_session(state, jar, headers)).await
 }
 /// Refuse a request whose page acts for another user than the session's: another tab signed
 /// somebody else in, and this browser's cookies are theirs now. A request that names nobody
@@ -246,12 +257,22 @@ async fn vouched(state: &AppState, jar: &Cookies, headers: &HeaderMap) -> Result
 	if !verify_csrf(state, jar, headers) {
 		return Err(ApiError::Csrf);
 	}
-	let gate = async {
-		let session = require_session(state, jar).await?;
-		expected_user(headers, session.user_id)?;
+	in_time(async {
+		let session = own_session(state, jar, headers).await?;
 		let me = state.sessions.me(&session, true).await?;
 		Ok((session, me))
-	};
+	})
+	.await
+}
+
+/// The session of a mutation, when it is the one the page acts for.
+async fn own_session(state: &AppState, jar: &Cookies, headers: &HeaderMap) -> Result<Session, ApiError> {
+	let session = require_session(state, jar).await?;
+	expected_user(headers, session.user_id)?;
+	Ok(session)
+}
+
+async fn in_time<T>(gate: impl Future<Output = Result<T, ApiError>>) -> Result<T, ApiError> {
 	tokio::time::timeout(MUTATION_GATE, gate).await.unwrap_or_else(|_| {
 		tracing::warn!("a mutation was refused: its session was not confirmed in time");
 		Err(ApiError::SessionUnavailable)

@@ -25,7 +25,7 @@ use crate::{
 	cookies::Cookies,
 	dto,
 	error::ApiError,
-	routes::{authorize_mutation, editable, parse_body, require_token, required},
+	routes::{authorize_cancel, authorize_mutation, editable, parse_body, require_token, required},
 	state::AppState,
 };
 
@@ -156,10 +156,11 @@ pub async fn place_order(State(st): State<AppState>, jar: Cookies, headers: Head
 	};
 	Ok(Json(st.grpc.place_order(&token, req).await?.into()))
 }
-/// `POST /api/book/orders/cancel` — a gated mutation: take the caller's resting order off the
-/// book; its unspent escrow is released. Never refused for a frozen caller.
+/// `POST /api/book/orders/cancel` — take the caller's resting order off the book; its unspent
+/// escrow is released. Refused neither for a frozen caller nor while concierge is down, as
+/// long as the session's access token lasts ([`authorize_cancel`]).
 pub async fn cancel_order(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Order>, ApiError> {
-	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
+	let token = authorize_cancel(&st, &jar, &headers).await?.access_token;
 	let Some(order_id) = required(&parse_body(&body), "order_id") else {
 		return Err(ApiError::BadRequest("order_id is required".into()));
 	};
@@ -666,8 +667,8 @@ mod book_route_tests {
 		);
 	}
 
-	/// Orders move money, so both mutations ask concierge who is calling each time, and act for
-	/// nobody but the user the page names.
+	/// A new order moves money, so concierge is asked who is calling each time. Neither
+	/// mutation acts for anybody but the user the page names.
 	#[tokio::test]
 	async fn an_order_is_not_sent_for_a_caller_concierge_no_longer_vouches_for() {
 		const CANCEL: &str = r#"{"order_id":"x"}"#;
@@ -687,11 +688,31 @@ mod book_route_tests {
 			assert_eq!((status, answer["code"].as_str()), (StatusCode::CONFLICT, Some("user_mismatch")), "{uri}");
 		}
 		f.h.concierge.refuse_me();
-		for (uri, body) in [("/cabinet/api/book/orders", PLACE), ("/cabinet/api/book/orders/cancel", CANCEL)] {
-			assert_eq!(send(&f, signed(&f, "POST", uri, Some(body), true)).await.0, StatusCode::UNAUTHORIZED, "{uri}");
-		}
+		assert_eq!(send(&f, signed(&f, "POST", "/cabinet/api/book/orders", Some(PLACE), true)).await.0, StatusCode::UNAUTHORIZED);
 		let seen = seen.lock().unwrap();
 		assert!(seen.place.is_none() && seen.cancel.is_none(), "nothing reached invest-core");
+	}
+
+	/// Taking an order back needs nobody at concierge: not one that is silent, nor one that
+	/// refuses an account on hold — which would also have closed the session.
+	#[tokio::test]
+	async fn an_order_is_cancelled_without_asking_concierge() {
+		let hub = Hub::new();
+		let seen = hub.seen.clone();
+		let Some(f) = fixture(hub, INVESTOR).await else { return };
+		let body = format!(r#"{{"order_id":"{ORDER_ID}"}}"#);
+		let cancel = |csrf| signed(&f, "POST", "/cabinet/api/book/orders/cancel", Some(&body), csrf);
+
+		f.h.concierge.refuse_me();
+		assert_eq!(send(&f, cancel(true)).await.0, StatusCode::OK);
+		f.h.concierge.stall_me();
+		assert_eq!(send(&f, cancel(true)).await.0, StatusCode::OK);
+		assert_eq!(f.h.concierge.me_calls(), 0);
+		assert_eq!(f.h.session_rows(&f.signed.session).await, 1);
+
+		seen.lock().unwrap().cancel = None;
+		assert_eq!(send(&f, cancel(false)).await.0, StatusCode::FORBIDDEN, "still the cabinet's own request");
+		assert!(seen.lock().unwrap().cancel.is_none());
 	}
 
 	/// The socket's half of CSRF: a handshake from any origin but the cabinet's is refused,

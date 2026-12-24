@@ -1,12 +1,13 @@
 //! The rules a session and a sign-in live by, through the real router: what a rotation
 //! survives, how long a session lasts, and where every failed sign-in ends.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
 	body::Body,
 	http::{HeaderMap, Request, StatusCode, header},
 };
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 use crate::{
@@ -15,9 +16,9 @@ use crate::{
 	now_secs,
 	routes::{
 		EXPECTED_USER,
-		test_support::{Harness, INVESTOR, Refresh, Signed, USER, request, set_cookies, sign_in_cookie, sign_in_state, spent_sign_in},
+		test_support::{Harness, INVESTOR, ORIGIN, Refresh, Signed, USER, database_url, request, set_cookies, sign_in_cookie, sign_in_state, spent_sign_in},
 	},
-	session::{SESSION_IDLE_SECS, SESSION_MAX_SECS, SessionKey},
+	session::{SESSION_IDLE_SECS, SESSION_MAX_SECS, SessionKey, Sessions},
 };
 
 const DAY: i64 = 86_400;
@@ -43,8 +44,11 @@ fn near(actual: i64, expected: i64) -> bool {
 }
 
 async fn expires_at(h: &Harness, signed: &Signed) -> i64 {
-	let key = SessionKey::of_cookie(&signed.session).unwrap();
-	h.state.sessions.standing(&key, now_secs()).await.unwrap().expect("the session stands").expires_at
+	sqlx::query_scalar("SELECT expires_at FROM cabinet.sessions WHERE id_hash = $1")
+		.bind(SessionKey::of_cookie(&signed.session).unwrap().as_bytes())
+		.fetch_one(h.state.sessions.pool())
+		.await
+		.unwrap()
 }
 
 /// Move a session's sign-in `secs` into the past.
@@ -130,42 +134,118 @@ async fn a_shutdown_waits_for_a_rotation_nobody_waits_for() {
 	assert!(access_expires_at > now_secs() + 60, "the rotated pair is in the row when the process may exit");
 }
 
+/// A fault of the store after concierge has answered: the pair is the only one that works by
+/// then, so it is written once the store is back. The fault is a row another transaction
+/// holds longer than the store's connections wait.
+#[tokio::test]
+async fn a_rotated_pair_outlives_a_short_fault_of_the_store() {
+	let Some(h) = Harness::new(None).await else { return };
+	let Some(url) = database_url().await else { return };
+	let signed = h.sign_in_with(INVESTOR, now_secs() + 5).await;
+	let impatient = url.parse::<PgConnectOptions>().unwrap().options([("lock_timeout", "50ms")]);
+	let pool = PgPoolOptions::new().max_connections(2).connect_with(impatient).await.unwrap();
+	let sessions = Arc::new(Sessions::new(pool, h.concierge.clone()));
+	let gate = h.concierge.hold_refreshes();
+
+	let fault = async {
+		while h.concierge.refreshes() == 0 {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+		let mut held = h.state.sessions.pool().begin().await.unwrap();
+		sqlx::query("SELECT 1 FROM cabinet.sessions WHERE id_hash = $1 FOR UPDATE")
+			.bind(SessionKey::of_cookie(&signed.session).unwrap().as_bytes())
+			.execute(&mut *held)
+			.await
+			.unwrap();
+		gate.add_permits(1);
+		tokio::time::sleep(Duration::from_millis(600)).await;
+		held.rollback().await.unwrap();
+	};
+	let (session, ()) = tokio::join!(sessions.resolve(&signed.session, now_secs()), fault);
+
+	assert!(session.unwrap().access_token.ends_with("-rotated-1"));
+	let next = h.state.sessions.resolve(&signed.session, now_secs()).await.unwrap();
+	assert!(next.access_token.ends_with("-rotated-1"), "the row holds the new pair");
+	assert_eq!(h.concierge.refreshes(), 1, "the spent token is not presented again");
+}
+
 // ── how long a session lasts ────────────────────────────────────────────────
 
-/// Use moves the deadline, and the browser's cookies move with it: a cookie that kept the
-/// first deadline would sign the person out of a session that still stands.
+/// Use moves the deadline in the row, and only there: an answer that carried cookies could
+/// arrive after another tab's sign-in and put the old ones back.
 #[tokio::test]
-async fn use_slides_the_session_and_its_cookies() {
+async fn use_slides_the_session_and_leaves_its_cookies_alone() {
 	let Some(h) = Harness::new(None).await else { return };
 	let signed = h.sign_in_with(INVESTOR, now_secs() + 5).await;
 	assert!(near(expires_at(&h, &signed).await, now_secs() + DAY));
 	h.concierge.refresh_ttl(SESSION_IDLE_SECS);
 
-	let (status, _, headers) = h.send(request("GET", SESSION, Some(&signed), None, false)).await;
+	let (_, body, headers) = h.send(request("GET", SESSION, Some(&signed), None, false)).await;
 
-	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body["authenticated"], true);
 	assert!(near(expires_at(&h, &signed).await, now_secs() + SESSION_IDLE_SECS));
-	let cookies = set_cookies(&headers);
-	assert_eq!(cookies.get("invest_session"), Some(&signed.session), "the same session");
-	assert_eq!(cookies.get("invest_csrf").map(String::as_str), Some(crate::routes::test_support::CSRF), "the same token");
+	assert!(set_cookies(&headers).is_empty());
+}
+
+/// The cookies last as long as a session can, so that none ends before its row does.
+#[tokio::test]
+async fn a_sign_in_hands_out_cookies_for_the_longest_session() {
+	let Some(h) = Harness::new(None).await else { return };
+	let (_, headers) = login(&h, "", None).await;
+	let state = sign_in_state(&headers);
+	let (_, headers) = callback(&h, &format!("?code=the-code&state={state}"), &sign_in_cookie(&state)).await;
 	for name in ["invest_session", "invest_csrf"] {
-		assert!(near(max_age(&headers, name).unwrap(), SESSION_IDLE_SECS), "{name}");
+		assert_eq!(max_age(&headers, name), Some(SESSION_MAX_SECS), "{name}");
 	}
 }
 
-/// A rotation may happen on a read whose answer never reaches the browser's cookies (the
-/// cabinet's server render), so the session endpoint hands them out on every read.
+/// Another tab signs in while this one's read is under way: the old session is closed, and
+/// its late answer must not clear the cookies the browser holds by then.
 #[tokio::test]
-async fn the_cookies_catch_up_with_a_rotation_that_happened_elsewhere() {
+async fn an_answer_for_a_session_closed_meanwhile_leaves_the_cookies_alone() {
 	let Some(h) = Harness::new(None).await else { return };
-	let signed = h.sign_in_with(INVESTOR, now_secs() + 5).await;
-	h.concierge.refresh_ttl(SESSION_IDLE_SECS);
-	h.state.sessions.resolve(&signed.session, now_secs()).await.unwrap();
+	let signed = h.sign_in(INVESTOR).await;
+	let gate = h.concierge.hold_me();
+	let replaced = async {
+		while h.concierge.me_calls() == 0 {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+		h.state.sessions.close(&SessionKey::of_cookie(&signed.session).unwrap()).await.unwrap();
+		gate.add_permits(1);
+	};
+	let ((_, body, headers), ()) = tokio::join!(h.send(request("GET", SESSION, Some(&signed), None, false)), replaced);
+	assert_eq!(body["authenticated"], false, "closed while concierge was asked");
+	assert!(set_cookies(&headers).is_empty());
 
-	let (_, _, headers) = h.send(request("GET", SESSION, Some(&signed), None, false)).await;
+	let (_, body, headers) = h.send(request("GET", SESSION, Some(&signed), None, false)).await;
+	assert_eq!(body["authenticated"], false, "closed before the read");
+	assert!(set_cookies(&headers).is_empty());
+}
 
-	assert_eq!(h.concierge.refreshes(), 1);
-	assert!(near(max_age(&headers, "invest_session").unwrap(), SESSION_IDLE_SECS));
+/// Without the pair no mutation passes, the logout included.
+#[tokio::test]
+async fn a_session_without_a_usable_csrf_cookie_is_given_one() {
+	let Some(h) = Harness::new(None).await else { return };
+	let signed = h.sign_in(INVESTOR).await;
+	let session = format!("invest_session={}", signed.session);
+	let send = |method: &str, uri: &str, cookie: &str, csrf: &str| {
+		let builder = Request::builder().method(method).uri(uri).header(header::ORIGIN, ORIGIN);
+		h.send(builder.header(header::COOKIE, cookie).header("x-ev-csrf", csrf).body(Body::empty()).unwrap())
+	};
+	let mut minted = String::new();
+	for broken in ["", "; invest_csrf=", "; invest_csrf=a%zz", &format!("; invest_csrf={}", "a".repeat(129))] {
+		let (_, _, headers) = send("GET", SESSION, &format!("{session}{broken}"), "").await;
+		let cookies = set_cookies(&headers);
+		assert_eq!(cookies.len(), 1, "{broken}: the session cookie is not touched");
+		assert_eq!(max_age(&headers, "invest_csrf"), Some(SESSION_MAX_SECS), "{broken}");
+		assert_ne!(cookies["invest_csrf"], minted, "{broken}: a fresh one");
+		minted.clone_from(&cookies["invest_csrf"]);
+	}
+	let (status, _, _) = send("POST", "/cabinet/api/auth/logout", &format!("{session}; invest_csrf={minted}"), &minted).await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+
+	let (_, _, headers) = send("GET", SESSION, &session, "").await;
+	assert!(set_cookies(&headers).is_empty(), "a guest is given none");
 }
 
 #[tokio::test]
@@ -194,7 +274,6 @@ async fn an_idle_session_and_one_past_its_last_day_are_over() {
 	};
 	let now = now_secs();
 	let opened = h.state.sessions.open(&tokens(now), now).await.unwrap();
-	assert_eq!(opened.expires_at, now + SESSION_IDLE_SECS, "the cookie's own deadline");
 	assert!(h.state.sessions.resolve(&opened.cookie, now).await.is_ok());
 	let idle = h.state.sessions.resolve(&opened.cookie, now + SESSION_IDLE_SECS).await;
 	assert!(matches!(idle, Err(crate::session::SessionError::Missing)), "{idle:?}");
@@ -294,6 +373,18 @@ async fn every_callback_error_goes_to_the_page_with_its_code() {
 	}
 }
 
+/// The router's own deadline would answer in JSON and leave the cookie; a person in the middle
+/// of a sign-in gets a page.
+#[tokio::test]
+async fn a_callback_too_slow_ends_on_its_page_too() {
+	let Some(h) = Harness::new(None).await else { return };
+	let (_, headers) = login(&h, "?return_to=/cabinet/ru/invest", None).await;
+	let state = sign_in_state(&headers);
+	let (status, headers) = callback(&h, &format!("?code=stalled&state={state}"), &sign_in_cookie(&state)).await;
+	assert_eq!((status, location(&headers)), (StatusCode::SEE_OTHER, "/cabinet/ru/invest?auth_error=unavailable"));
+	assert!(spent_sign_in(&headers));
+}
+
 // ── the login's parameters ──────────────────────────────────────────────────
 
 #[tokio::test]
@@ -360,6 +451,21 @@ async fn a_sign_out_from_a_page_of_another_user_is_refused() {
 }
 
 // ── every error has a code ──────────────────────────────────────────────────
+
+/// Taking a queued redemption back is for invest-core alone to allow: it is asked (and is a
+/// black hole here), though concierge would refuse the caller.
+#[tokio::test]
+async fn a_redemption_is_cancelled_without_asking_concierge() {
+	let Some(h) = Harness::new(None).await else { return };
+	let signed = h.sign_in(INVESTOR).await;
+	h.concierge.refuse_me();
+	let cancel = |csrf| request("POST", "/cabinet/api/funds/redemptions/cancel", Some(&signed), Some(r#"{"redemption_id":"x"}"#), csrf);
+	let (_, body, _) = h.send(cancel(true)).await;
+	assert_eq!(body["code"], "unavailable", "invest-core was asked");
+	assert_eq!(h.concierge.me_calls(), 0);
+	assert_eq!(h.session_rows(&signed.session).await, 1);
+	assert_eq!(h.send(cancel(false)).await.1["code"], "csrf");
+}
 
 /// concierge too slow to vouch for the caller: refused before anything is sent, and well
 /// inside the router's deadline.

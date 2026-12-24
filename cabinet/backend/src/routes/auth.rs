@@ -1,6 +1,8 @@
 //! Signing in as concierge's relying party `invest`, and the session endpoints the cabinet
 //! reads. The flow is in [`crate::session`]; this module is its HTTP face.
 
+use std::time::Duration;
+
 use axum::{
 	Json,
 	extract::{Query, State, rejection::QueryRejection},
@@ -17,7 +19,7 @@ use crate::{
 	error::ApiError,
 	now_secs,
 	routes::{ct_str_eq, expected_user, verify_csrf},
-	session::{Pending, ProofError, Purpose, SIGN_IN_TTL_SECS, SessionError, SessionKey, SignInTarget},
+	session::{Pending, ProofError, Purpose, SESSION_MAX_SECS, SIGN_IN_TTL_SECS, SessionError, SessionKey, SignInTarget, random_token},
 	state::AppState,
 };
 
@@ -31,6 +33,10 @@ const MAX_RETURN_TO: usize = 2048;
 
 /// The query parameter that tells a cabinet page why the sign-in that led to it failed.
 const AUTH_ERROR: &str = "auth_error";
+
+/// How long a callback may take. Under the router's deadline, whose bare 504 would leave the
+/// browser on an error in JSON with the sign-in's cookie still set.
+const CALLBACK_DEADLINE: Duration = Duration::from_secs(13);
 
 #[derive(Deserialize)]
 pub struct LoginQuery {
@@ -112,7 +118,12 @@ pub async fn callback(State(st): State<AppState>, jar: Cookies, query: Result<Qu
 	};
 	let cookie = st.cookies.sign_in(state);
 	let mut res = if jar.get(&cookie).is_some_and(|held| ct_str_eq(held, state)) {
-		finish(&st, &jar, state, &q).await
+		let mut return_to = HOME.to_owned();
+		let finished = tokio::time::timeout(CALLBACK_DEADLINE, finish(&st, &jar, state, &q, &mut return_to)).await;
+		finished.unwrap_or_else(|_| {
+			tracing::warn!("a sign-in callback was not finished in time");
+			give_up(&return_to, AuthError::Unavailable)
+		})
 	} else {
 		tracing::info!("sign-in callback without this browser's state; the code is not presented");
 		give_up(HOME, AuthError::Invalid)
@@ -130,8 +141,8 @@ pub async fn logout(State(st): State<AppState>, jar: Cookies, headers: HeaderMap
 		return Err(ApiError::Csrf);
 	}
 	if let Some(key) = jar.get(&st.cookies.session).and_then(SessionKey::of_cookie) {
-		if let Some(standing) = st.sessions.standing(&key, now_secs()).await.map_err(ApiError::Internal)? {
-			expected_user(&headers, standing.user_id)?;
+		if let Some(user_id) = st.sessions.standing(&key, now_secs()).await.map_err(ApiError::Internal)? {
+			expected_user(&headers, user_id)?;
 		}
 		if let Some(user_id) = st.sessions.close(&key).await.map_err(ApiError::Internal)? {
 			tracing::info!(%user_id, "signed out");
@@ -191,17 +202,17 @@ impl SessionInfo {
 /// `GET /cabinet/api/auth/session` — the principal, or a guest. Rotates the tokens behind
 /// the session when they are about to lapse, so the cabinet's session keeper reading this
 /// every few minutes keeps the session alive. `GetMe` goes through the one-minute cache the
-/// console gates use: a keeper or a page full of components reading this costs concierge
+/// console's reads use: a keeper or a page full of components reading this costs concierge
 /// at most one call a minute per session, and a revoked grant shows within that minute.
 ///
-/// It is also where the browser's cookies follow the session's deadline, which every rotation
-/// moves: they are handed out again, the same values with the time that is left. Read last,
-/// after `GetMe`, so that an answer this slow cannot put back the cookie of a session that
-/// was closed meanwhile.
+/// It touches neither the session cookie nor a CSRF token that serves: this answer may come
+/// seconds after its request, and the browser may hold the cookies of a new sign-in by then.
+/// The one cookie it sets is a CSRF token for a live session that has none, which could
+/// otherwise not even be signed out.
 ///
 /// A guest is 200, not 401: the frontend reads a non-2xx as "unknown" (offline, BFF down)
-/// and must be able to tell it from "signed out". A session that is gone has its cookies
-/// cleared, so the frontend's proxy stops treating the browser as signed in.
+/// and must be able to tell it from "signed out". The cookie of a session that is gone stays,
+/// for the same reason: it opens nothing, and the next sign-in replaces it.
 pub async fn session(State(st): State<AppState>, jar: Cookies) -> Result<Response, ApiError> {
 	let Some(cookie) = jar.get(&st.cookies.session) else {
 		return Ok(no_store(Json(SessionInfo::guest()).into_response()));
@@ -213,16 +224,18 @@ pub async fn session(State(st): State<AppState>, jar: Cookies) -> Result<Respons
 	};
 	match read {
 		Ok((key, me)) => {
-			let now = now_secs();
-			let Some(standing) = st.sessions.standing(&key, now).await.map_err(ApiError::Internal)? else {
-				return Ok(signed_out(&st, Json(SessionInfo::guest()).into_response()));
-			};
+			// Closed while `GetMe` was asked, by a sign-out or a new sign-in in another tab.
+			if !st.sessions.is_live(&key, now_secs()).await.map_err(ApiError::Internal)? {
+				return Ok(no_store(Json(SessionInfo::guest()).into_response()));
+			}
 			let mut res = no_store(Json(SessionInfo::of(me)).into_response());
-			let csrf = jar.get(&st.cookies.csrf).filter(|value| is_csrf_token(value));
-			hand_out(&st, &mut res, cookie, csrf, standing.expires_at - now);
+			if !jar.get(&st.cookies.csrf).is_some_and(is_csrf_token) {
+				let token = random_token().map_err(ApiError::Internal)?;
+				res.headers_mut().append(header::SET_COOKIE, st.cookies.set(&st.cookies.csrf, &token, SESSION_MAX_SECS, false));
+			}
 			Ok(res)
 		}
-		Err(SessionError::Missing | SessionError::Rejected) => Ok(signed_out(&st, Json(SessionInfo::guest()).into_response())),
+		Err(SessionError::Missing | SessionError::Rejected) => Ok(no_store(Json(SessionInfo::guest()).into_response())),
 		Err(err) => Err(err.into()),
 	}
 }
@@ -380,8 +393,9 @@ async fn start(st: &AppState, jar: &Cookies, return_to: &str, purpose: Purpose<'
 	res
 }
 
-/// [`callback`] for a state this browser holds.
-async fn finish(st: &AppState, jar: &Cookies, state: &str, q: &CallbackQuery) -> Response {
+/// [`callback`] for a state this browser holds. `return_to` is set to the sign-in's page as
+/// soon as it is known, for a caller that stops waiting.
+async fn finish(st: &AppState, jar: &Cookies, state: &str, q: &CallbackQuery, return_to: &mut String) -> Response {
 	let now = now_secs();
 	let pending = match st.sessions.redeem(state, now).await {
 		Ok(Some(pending)) => pending,
@@ -394,6 +408,7 @@ async fn finish(st: &AppState, jar: &Cookies, state: &str, q: &CallbackQuery) ->
 			return give_up(HOME, AuthError::Internal);
 		}
 	};
+	return_to.clone_from(&pending.return_to);
 	let fail = |why| give_up(&pending.return_to, why);
 	if let Some(error) = q.error.as_deref() {
 		return fail(match error {
@@ -456,17 +471,12 @@ async fn finish(st: &AppState, jar: &Cookies, state: &str, q: &CallbackQuery) ->
 	};
 	tracing::info!(user_id = %tokens.user_id, "signed in");
 	let mut res = go_to(&pending.return_to);
-	hand_out(st, &mut res, &opened.cookie, Some(&opened.csrf), opened.expires_at - now);
-	res
-}
-
-/// Give the browser its session's cookies, good until the session's deadline.
-fn hand_out(st: &AppState, res: &mut Response, session: &str, csrf: Option<&str>, max_age: i64) {
+	// As long as a session can last at all: when this one ends is its row's to say, and a
+	// cookie that outlives the row opens nothing.
 	let h = res.headers_mut();
-	h.append(header::SET_COOKIE, st.cookies.set(&st.cookies.session, session, max_age, true));
-	if let Some(csrf) = csrf {
-		h.append(header::SET_COOKIE, st.cookies.set(&st.cookies.csrf, csrf, max_age, false));
-	}
+	h.append(header::SET_COOKIE, st.cookies.set(&st.cookies.session, &opened.cookie, SESSION_MAX_SECS, true));
+	h.append(header::SET_COOKIE, st.cookies.set(&st.cookies.csrf, &opened.csrf, SESSION_MAX_SECS, false));
+	res
 }
 
 /// The end of a confirmation: the token concierge issued becomes the session's proof, and the
@@ -527,10 +537,9 @@ struct SessionUser {
 	role_is_break_glass: bool,
 }
 
-/// Whether a CSRF cookie may be handed back: it was read off the request, so nothing but a
-/// token's own alphabet goes into a `Set-Cookie`.
+/// Whether a CSRF cookie is one the page can echo and [`verify_csrf`] will take.
 fn is_csrf_token(value: &str) -> bool {
-	value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+	(1..=128).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 fn no_store(mut res: Response) -> Response {
@@ -889,7 +898,8 @@ mod flow_tests {
 	}
 
 	/// concierge refusing the refresh (signed out on evinvest.ltd, suspended) ends the session
-	/// here too: a guest answer, cookies cleared, the row gone.
+	/// here too: a guest answer, the row gone. The cookies are left alone — by now they may be
+	/// a new sign-in's.
 	#[tokio::test]
 	async fn a_refused_refresh_signs_the_browser_out() {
 		let Some(h) = Harness::new(None).await else { return };
@@ -898,7 +908,7 @@ mod flow_tests {
 		let (status, body, headers) = h.send(request("GET", "/cabinet/api/auth/session", Some(&signed), None, false)).await;
 		assert_eq!(status, StatusCode::OK);
 		assert_eq!(body["authenticated"], false);
-		assert_eq!(set_cookies(&headers).get("invest_session").map(String::as_str), Some(""));
+		assert!(set_cookies(&headers).is_empty());
 		assert_eq!(h.session_rows(&signed.session).await, 0);
 	}
 

@@ -76,12 +76,16 @@ banking's on purpose.
 - **The browser holds no token.** The cabinet BFF keeps concierge's tokens sealed (key
   derived from the cookie) in `cabinet.sessions`, keyed by the hash of the session cookie. Every mutating route goes
   through `authorize_mutation` or `authorize_console_mutation` (`routes/mod.rs`: double-submit +
-  `Origin`, the expected user, a `GetMe` never read from the cache); only the logout calls
-  `verify_csrf` alone. The redirect URI is concierge's registered `/cabinet/auth/callback`,
+  `Origin`, the expected user, a `GetMe` never read from the cache). Two exceptions: cancelling an order or a queued
+  redemption goes through `authorize_cancel` (no `GetMe`, because taking a request back must
+  work while concierge is down or the account is on hold; only where invest-core uses
+  `caller_id`, not `active_caller`), and the logout calls `verify_csrf` and `expected_user`.
+  When a session ends is its row's to say, not its cookie's: `auth/session` never clears or
+  re-sends the session cookie. The redirect URI is concierge's registered `/cabinet/auth/callback`,
   byte for byte.
 - **A concierge refresh token is presented once.** So a rotation runs as the session store's own
-  task (`Sessions::resolve`), never inside the request that needed it, and `main` waits for it
-  at shutdown.
+  task (`Sessions::resolve`), never inside the request that needed it, `main` waits for it
+  at shutdown, and a pair the store failed to take is written again.
 
 ## Database
 

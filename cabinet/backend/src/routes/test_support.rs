@@ -102,6 +102,13 @@ impl FakeConcierge {
 		gate
 	}
 
+	/// `GetMe` waits from now on for a permit of the gate answered.
+	pub fn hold_me(&self) -> Arc<Semaphore> {
+		let gate = Arc::new(Semaphore::new(0));
+		self.with(|f| f.me_gate = Some(gate.clone()));
+		gate
+	}
+
 	pub fn refresh_ttl(&self, secs: i64) {
 		self.with(|f| f.refresh_ttl = Some(secs));
 	}
@@ -342,6 +349,8 @@ struct Fake {
 	refresh_gate: Option<Arc<Semaphore>>,
 	/// How long the refresh tokens a refresh issues live; a day when unset.
 	refresh_ttl: Option<i64>,
+	/// The same for `GetMe`.
+	me_gate: Option<Arc<Semaphore>>,
 	/// `GetMe` answers nothing at all: concierge being slower than anyone waits.
 	me_stalled: bool,
 	exchanges: usize,
@@ -375,6 +384,7 @@ impl IdentityPlane for FakeConcierge {
 		match code {
 			"spent" => return Err(ConciergeError::Refused { code: Code::Unauthenticated }),
 			"no-access" => return Err(ConciergeError::Refused { code: Code::PermissionDenied }),
+			"stalled" => std::future::pending().await,
 			"down" => return Err(ConciergeError::Unavailable("tcp connect error: 10.0.0.5:55670".into())),
 			"broken" => return Err(ConciergeError::InvalidResponse("a user id that is not a UUID".into())),
 			_ => {}
@@ -410,8 +420,14 @@ impl IdentityPlane for FakeConcierge {
 		if self.with(|f| f.me_stalled) {
 			std::future::pending::<()>().await;
 		}
-		self.with(|f| {
+		let gate = self.with(|f| {
 			f.me_calls += 1;
+			f.me_gate.clone()
+		});
+		if let Some(gate) = gate {
+			gate.acquire().await.expect("the gate is never closed").forget();
+		}
+		self.with(|f| {
 			if f.me_refused {
 				return Err(ConciergeError::Refused { code: Code::Unauthenticated });
 			}

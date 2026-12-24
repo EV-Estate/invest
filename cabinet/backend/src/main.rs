@@ -15,9 +15,9 @@ use invest_cabinet_backend::{
 };
 
 /// How long a shutdown waits for session rotations nobody is waiting for: a call to concierge
-/// (5 s) and the write after it. On top of the router's 15 s it stays under the kubelet's
-/// default 30 s grace period.
-const ROTATION_DRAIN: Duration = Duration::from_secs(10);
+/// and the write after it, which is tried again for 12 s from the rotation's start. On top of
+/// the router's 15 s it stays under the kubelet's default 30 s grace period.
+const ROTATION_DRAIN: Duration = Duration::from_secs(12);
 
 // Sentry must be initialised before the async runtime starts — no `#[tokio::main]`.
 fn main() -> color_eyre::Result<()> {

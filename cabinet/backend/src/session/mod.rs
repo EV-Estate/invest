@@ -58,7 +58,7 @@ pub const SESSION_MAX_SECS: i64 = 30 * 24 * 60 * 60;
 /// never be handed one that lapses in flight.
 pub const REFRESH_AHEAD_SECS: i64 = 30;
 
-/// How long `GetMe` is trusted for the console gates: a grant revoked at concierge closes
+/// How long `GetMe` is trusted for the console's reads: a grant revoked at concierge closes
 /// the console at most this much later. invest-core re-checks every act against its own
 /// projection, so this bounds a screen, not an action.
 pub const ME_TTL: Duration = Duration::from_secs(60);
@@ -68,6 +68,11 @@ pub const MAX_SOCKETS_PER_SESSION: usize = 4;
 /// A replica's lease on a rotation. Longer than a call to concierge (5 s), so it lapses
 /// only when its holder is gone.
 const ROTATION_LEASE_SECS: i64 = 15;
+
+/// How long a rotated pair is tried again when the store fails to take it. Inside the lease:
+/// past that another replica may present the refresh token concierge has already spent.
+const ROTATION_STORE_FOR: Duration = Duration::from_secs(12);
+const ROTATION_STORE_RETRY: Duration = Duration::from_millis(250);
 
 /// How long a request waits for another replica's rotation before answering 503.
 const ROTATION_WAIT: Duration = Duration::from_secs(6);
@@ -123,11 +128,10 @@ pub struct Session {
 	pub access_token: String,
 	pub access_expires_at: i64,
 }
-/// A new session: the cookie values, shown to the browser once, and when the session ends.
+/// A new session: the cookie values, shown to the browser once.
 pub struct Opened {
 	pub cookie: String,
 	pub csrf: String,
-	pub expires_at: i64,
 }
 /// What the login hands the browser: the state for its cookie, and where to go.
 pub struct Begun {
@@ -218,13 +222,10 @@ impl Sessions {
 		Ok(self.standing(key, now).await?.is_some())
 	}
 
-	/// Whose session it is and when it ends, or `None` when it does not stand. Rotates nothing.
-	pub async fn standing(&self, key: &SessionKey, now: i64) -> Result<Option<Standing>, Report> {
+	/// Whose session it is, or `None` when it does not stand. Rotates nothing.
+	pub async fn standing(&self, key: &SessionKey, now: i64) -> Result<Option<Uuid>, Report> {
 		let row = store::get_session(&self.pool, key.as_bytes()).await?.filter(|row| row.expires_at > now);
-		Ok(row.map(|row| Standing {
-			user_id: row.user_id,
-			expires_at: row.expires_at,
-		}))
+		Ok(row.map(|row| row.user_id))
 	}
 
 	/// Wait for the rotations still under way, for a shutdown: one cut between concierge's
@@ -359,11 +360,7 @@ impl Sessions {
 		let (access, refresh) = seal_pair(&TokenKey::of_cookie(&cookie)?, &key, tokens)?;
 		let expires_at = deadline(now, now, tokens.refresh_expires_at);
 		store::insert_session(&self.pool, key.as_bytes(), tokens.user_id, &new_tokens(&access, &refresh, tokens, expires_at), now).await?;
-		Ok(Opened {
-			cookie,
-			csrf: random_token()?,
-			expires_at,
-		})
+		Ok(Opened { cookie, csrf: random_token()? })
 	}
 
 	/// The session a cookie names, its access token rotated first when it is about to lapse.
@@ -459,6 +456,7 @@ impl Sessions {
 			}
 			tokio::time::sleep(ROTATION_POLL).await;
 		};
+		let claimed = Instant::now();
 		let seen = row.access_expires_at;
 		let refresh_token = match tokens.open(Which::Refresh, key.as_bytes(), &row.refresh_sealed) {
 			Ok(token) => token,
@@ -474,7 +472,7 @@ impl Sessions {
 				// The cached answer describes the token being replaced.
 				self.forget_me(&key);
 				let expires_at = deadline(row.created_at, crate::now_secs(), rotated.refresh_expires_at);
-				if !store::set_tokens(&self.pool, key.as_bytes(), seen, &new_tokens(&access, &refresh, &rotated, expires_at)).await? {
+				if !self.store_rotated(&key, seen, &new_tokens(&access, &refresh, &rotated, expires_at), claimed).await? {
 					// The lease was taken over while concierge answered: that holder's pair,
 					// from the same refresh token, is the one concierge keeps.
 					tracing::warn!(user_id = %row.user_id, "a session was rotated twice; keeping the row's pair");
@@ -501,6 +499,23 @@ impl Sessions {
 				} else {
 					Err(SessionError::Internal(Report::new(err).wrap_err("rotating a session")))
 				}
+			}
+		}
+	}
+
+	/// Write the pair of a rotation `claimed` then. The old refresh token is spent by now, so a
+	/// pair lost to a short fault of the store would have the next rotation present it again,
+	/// and concierge revoke the family as stolen. The write is conditional on the pair it
+	/// replaces, so one that did land is not repeated.
+	async fn store_rotated(&self, key: &SessionKey, seen: i64, pair: &store::NewTokens<'_>, claimed: Instant) -> Result<bool, Report> {
+		//LOOP: ends with the first answer of the store, or ROTATION_STORE_FOR after the claim.
+		loop {
+			match store::set_tokens(&self.pool, key.as_bytes(), seen, pair).await {
+				Err(err) if claimed.elapsed() < ROTATION_STORE_FOR => {
+					tracing::warn!(error = ?err, "a rotated session was not stored; trying again");
+					tokio::time::sleep(ROTATION_STORE_RETRY).await;
+				}
+				answer => return answer,
 			}
 		}
 	}
@@ -574,11 +589,6 @@ impl Sessions {
 	}
 }
 
-/// A session as its row states it.
-pub struct Standing {
-	pub user_id: Uuid,
-	pub expires_at: i64,
-}
 /// What a round trip to concierge is for.
 #[derive(Clone, Copy)]
 pub enum Purpose<'a> {
