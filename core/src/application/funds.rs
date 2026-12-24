@@ -63,8 +63,8 @@ pub const NAV_MOVE_WINDOW_SECS: i64 = 7 * 24 * 60 * 60;
 pub const VALUATION_REDEEM_COOLDOWN_SECS: i64 = 7 * 24 * 60 * 60;
 /// How long banking holds a subscriber's cash before releasing it by itself. The relay
 /// captures within seconds; the TTL is the safety net under a hold whose subscription
-/// never reached the relay (banking answered, invest did not hear it) — the cash goes
-/// back to the user instead of staying held for good.
+/// never reached the relay (banking answered, invest did not hear it, and nobody asked
+/// again) — the cash goes back to the user instead of staying held for good.
 pub const SUBSCRIPTION_HOLD_TTL_SECS: u32 = 60 * 60;
 /// A mark older than this (seconds) is stale; deals and issuances refuse to price on it
 /// rather than price off a drifted NAV (the backward-pricing arbitrage guard). 24h for v1.
@@ -307,13 +307,14 @@ pub async fn allocation_for_holder(
 /// **The cash gate is banking's.** invest cannot read a compartment, so it asks for the
 /// hold and takes banking's answer: a refusal (`mandate_required`, `insufficient_funds`,
 /// `user_frozen`, …) fails the subscription and comes back as its [`RefusalCode`] with
-/// banking's reason. banking unreachable fails it too — nothing has moved that the hold's
-/// TTL does not give back ([`SUBSCRIPTION_HOLD_TTL_SECS`]).
+/// banking's reason. banking unreachable fails it too — if it held the cash all the same, the
+/// hold reaper (`infrastructure/hold_reaper.rs`) gives it back, and the hold's TTL
+/// ([`SUBSCRIPTION_HOLD_TTL_SECS`]) does where the reaper cannot.
 ///
 /// **A repeat of a request is not a second one.** The key is looked up before any gate: a
-/// retry must learn what its first try did even after the product closed or the mark went
-/// stale. It answers the record as it stands now, or the same refusal
-/// ([`subscription_answer`]); a record the first try left without banking's answer is
+/// retry must learn what its first try did even after the product closed, the mark went
+/// stale or the account was suspended. It answers the record as it stands now, or the same
+/// refusal ([`subscription_answer`]); a record the first try left without banking's answer is
 /// carried on ([`resume_subscription`]).
 pub async fn subscribe(
 	ports: &FundPorts<'_>,
@@ -328,6 +329,7 @@ pub async fn subscribe(
 	{
 		return replay_subscription(ports, subscriptions, users, existing, &request, now_unix).await;
 	}
+	require_active(users, user).await?;
 	let SubscribeRequest { service, cash, key } = request.clone();
 	if service.is_reserved() {
 		return Err(DomainError::Forbidden(format!(
@@ -388,6 +390,7 @@ pub async fn request_redemption(
 	{
 		return replay_redemption(existing, &service, units);
 	}
+	require_active(users, user).await?;
 	allocations_app::require_redeemable(ports.allocations, &service).await?;
 	refuse_recent_poster(ports.nav, ports.ledger, &service, user, now_unix).await?;
 	// The payout lands on the holder's compartment; one banking cannot name is refused
@@ -831,7 +834,9 @@ fn key_conflict(what: &str) -> DomainError {
 ///
 /// The gates run again, and the price must still be the one the units were counted at.
 /// Otherwise a caller could cut a request off, watch the price, and take the old one later.
-/// A refusal closes the record; a gate that could not be asked leaves it to the next retry.
+/// A refusal closes the record. A gate that could not be asked leaves it to the next retry,
+/// and so does an account that may not deal now: invest's copy of it can be behind concierge,
+/// and the same request is good again once it catches up.
 async fn resume_subscription(
 	ports: &FundPorts<'_>,
 	subscriptions: &dyn SubscriptionRepository,
@@ -840,17 +845,34 @@ async fn resume_subscription(
 	now_unix: i64,
 ) -> Result<SubscriptionRecord, DomainError> {
 	let SubscriptionRecord { mut subscription, scope, .. } = record;
+	require_active(users, subscription.user()).await?;
 	let admitted = admit(ports, users, subscription.user(), subscription.service(), subscription.cash(), now_unix).await;
 	let refusal = match admitted {
 		Ok(Admission { auth_subject, price }) if price == subscription.nav() => return reserve_cash(ports, subscriptions, subscription, scope, auth_subject).await,
 		Ok(_) => RefusalCode::StaleNav,
-		Err(DomainError::Repository(detail)) => return Err(DomainError::Repository(detail)),
+		Err(
+			err @ (DomainError::Repository(_)
+			| DomainError::Refused {
+				code: RefusalCode::AccountPending, ..
+			}),
+		) => return Err(err),
 		Err(DomainError::Refused { code, .. }) => code,
 		// The product is gone from the caller's catalog.
 		Err(_) => RefusalCode::ProductClosed,
 	};
 	subscriptions.refused(&mut subscription, refusal.as_str()).await?;
 	subscription_answer(reread(subscriptions, subscription.id()).await?)
+}
+
+/// `user` may deal now: known to the projection and not suspended. Asked before a new request
+/// writes anything — the relay would refuse a suspended holder's mint anyway, but only after
+/// banking had held their cash for it.
+pub(crate) async fn require_active(users: &dyn UserDirectory, user: UserId) -> Result<(), DomainError> {
+	match users.standing(user).await? {
+		Some(standing) if standing.active => Ok(()),
+		Some(_) => Err(DomainError::refused(RefusalCode::AccountSuspended, "account is suspended")),
+		None => Err(DomainError::refused(RefusalCode::AccountPending, "your account is not known to invest yet — try again shortly")),
+	}
 }
 
 /// The subject banking names `user`'s compartments by. Without it no money of theirs can

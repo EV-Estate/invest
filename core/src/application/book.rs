@@ -324,12 +324,13 @@ pub async fn promote_due_rises(store: &dyn BookStore, now_unix: i64, failures: &
 /// `invest` for this caller), the policy (`book_open`, and the unbacked-trading
 /// acknowledgement when the units are held in kind), the grid (tick and lot), the
 /// pricing of a market order off the best opposite quote, the idempotency read, and the
-/// escrow — a sell needs the units free in the holding (Read-First; TigerBeetle's
-/// non-negative flag is the backstop, and a raced over-spend parks the lock and the relay
-/// marks the order `rejected`), a buy a hold in banking on the worst-case cash (notional
-/// at the limit plus the taker fee) — placed BEFORE the order is written, so banking's
-/// refusal (`mandate_required`, `insufficient_funds`, …) is the caller's answer and no order
-/// ever rests without cash behind it.
+/// escrow — a sell needs the units free in the holding (read here to answer early, decided in
+/// [`BookStore::place`] under the lock that redemptions share; TigerBeetle's non-negative
+/// flag is the backstop, and when it refuses the relay marks the order `rejected`), a buy a
+/// hold in banking on the worst-case cash (notional at the limit plus the taker fee) — placed
+/// BEFORE the order is written, so banking's refusal (`mandate_required`,
+/// `insufficient_funds`, …) is the caller's answer and no order ever rests without cash
+/// behind it.
 ///
 /// Idempotent by `client_order_id`: a repeat returns the order the id already names,
 /// provided it asks for the same thing; the same id for a different order is a
@@ -440,7 +441,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 		size,
 		reserved,
 	);
-	let placed = match ports.store.place(order, ports.engine, &policy, nav, &escrow).await {
+	let placed = match ports.store.place(order, ports.engine, &policy, nav, &escrow, ports.ledger).await {
 		Ok(placed) => placed,
 		Err(err) => {
 			// The transaction may still have committed (its answer lost on the way back): a

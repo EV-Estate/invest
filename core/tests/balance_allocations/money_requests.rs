@@ -2,30 +2,39 @@
 //! the gRPC handler, on real Postgres and TigerBeetle, with banking's cash in the in-memory
 //! money ledger. Skips and fails as the other suites do (see `common`).
 
+use std::{sync::Arc, time::Duration};
+
+use async_trait::async_trait;
 use invest_contracts::{
 	REFUSAL_CODE_METADATA,
 	invest::v1::{self as pb, fees_service_server::FeesService, funds_service_server::FundsService},
 };
 use invest_core::{
+	AppState,
 	application::{
 		allocations as allocations_app,
 		book::{self as book_app, BookFeed, BookPorts, PlaceOrderRequest},
 		funds as funds_app,
 	},
-	infrastructure::book::PgBook,
+	infrastructure::{book::PgBook, hold_reaper::HoldReaper, redemptions::PgRedemptions, relay::Relay, subscriptions::PgSubscriptions},
 	ports::{
-		AllocationRegistry, Opened, PageRequest, RedemptionRepository, SubscriptionRepository,
-		money::{Refusal, ScopeId},
+		AllocationRegistry, Ledger, LedgerBalance, LedgerError, LedgerTransfer, Opened, PageRequest, PendingCompletion, RedemptionRepository, SubscriptionRepository, UserDirectory,
+		UserStanding,
+		book::BookStore,
+		ledger::HoldingScope,
+		money::{Hold, HoldState, MoneyKey, MoneyLedger, Refusal, ReserveRequest, ScopeId, SubjectRef},
 	},
 	services::{fees::FeesSvc, funds::FundsSvc},
 };
 use invest_domain::{
 	allocations::{AllocationAccess, AllocationIcon},
+	architecture::Gateway,
 	balance::{LedgerAccountKey, ServiceId, ValuationId},
-	book::{BookPolicy, ClientOrderId, OrderKind, Price, PriceTimeEngine, Side, Tif},
+	book::{BookPolicy, ClientOrderId, OrderId, OrderKind, OrderState, Price, PriceTimeEngine, Side, Tif},
 	error::{DomainError, RefusalCode},
 	issuance::{IdempotencyKey, UnitHolder},
 	money::{Nav, Shares, Usdt},
+	redemptions::{Redemption, RedemptionId},
 	request_key::RequestKey,
 	subscriptions::{Subscription, SubscriptionId, SubscriptionState},
 	users::UserId,
@@ -365,6 +374,176 @@ async fn an_answer_recorded_late_changes_nothing() {
 	assert_eq!(units(&h, &service, user).await, shares("40"));
 }
 
+/// The directory while the projection has not caught up with concierge: nobody is known.
+struct NobodyKnown;
+
+#[async_trait]
+impl UserDirectory for NobodyKnown {
+	async fn standing(&self, _: UserId) -> Result<Option<UserStanding>, DomainError> {
+		Ok(None)
+	}
+
+	async fn token_version(&self, _: UserId) -> Result<Option<u64>, DomainError> {
+		Ok(None)
+	}
+
+	async fn auth_subject(&self, _: UserId) -> Result<Option<String>, DomainError> {
+		Ok(None)
+	}
+}
+
+/// The handlers of an invest whose projection knows nobody yet.
+fn before_the_projection(h: &Engine) -> FundsSvc {
+	FundsSvc::new(AppState {
+		users: Arc::new(NobodyKnown),
+		..h.app_state()
+	})
+}
+
+/// Reading what a request did is no new deal: a holder the projection shows suspended, or
+/// does not know yet, still learns it — and is still refused anything new.
+#[tokio::test]
+async fn a_recorded_request_is_answered_whatever_the_account_s_standing() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = holder(&h, &service, "40").await;
+	h.money.fund(&ScopeId::invest(), &common::auth_subject(user), usdt("100"));
+	let (bought, redeemed) = (key(), key());
+	let subscription = subscribe(&h, user, &service, "10", &bought).await.unwrap();
+	let redemption = redeem(&h, user, &service, "5", &redeemed).await.unwrap();
+
+	let unknown = before_the_projection(&h);
+	let buy = |key: &str| pb::SubscribeRequest {
+		service: service.to_string(),
+		amount: "10".into(),
+		idempotency_key: key.into(),
+	};
+	let sell = |key: &str| pb::RedeemRequest {
+		service: service.to_string(),
+		units: "5".into(),
+		idempotency_key: key.into(),
+	};
+	assert_eq!(unknown.subscribe(as_caller(user, buy(&bought))).await.unwrap().into_inner(), subscription);
+	assert_eq!(unknown.redeem(as_caller(user, sell(&redeemed))).await.unwrap().into_inner(), redemption);
+	let pending = (Code::FailedPrecondition, "account_pending");
+	assert_eq!(refusal(&unknown.subscribe(as_caller(user, buy(&key()))).await.unwrap_err()), pending);
+	assert_eq!(refusal(&unknown.redeem(as_caller(user, sell(&key()))).await.unwrap_err()), pending);
+
+	suspend(&h, user).await;
+	assert_eq!(subscribe(&h, user, &service, "10", &bought).await.unwrap(), subscription);
+	assert_eq!(redeem(&h, user, &service, "5", &redeemed).await.unwrap(), redemption);
+	let suspended = (Code::PermissionDenied, "account_suspended");
+	assert_eq!(refusal(&subscribe(&h, user, &service, "10", &key()).await.unwrap_err()), suspended);
+	assert_eq!(refusal(&redeem(&h, user, &service, "5", &key()).await.unwrap_err()), suspended);
+	assert_eq!(compartment(&h, user), usdt("90"), "nothing new was bought");
+	assert_eq!(redemptions(&h, user, 0, "").await.unwrap().redemptions.len(), 1);
+}
+
+/// The first request passed the account check, so its record outlives a projection that is
+/// behind: closing it would turn a pause into a refusal for good.
+#[tokio::test]
+async fn a_cut_off_subscription_waits_for_its_account() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = funded_user(&h, "100").await;
+	let key = key();
+	let left = cut_off(&h, user, &service, "40", &key).await;
+	let state = async || h.subscriptions.find_by_id(left.id()).await.unwrap().unwrap().subscription.state();
+
+	let request = pb::SubscribeRequest {
+		service: service.to_string(),
+		amount: "40".into(),
+		idempotency_key: key.clone(),
+	};
+	let unknown = before_the_projection(&h).subscribe(as_caller(user, request)).await.unwrap_err();
+	assert_eq!((refusal(&unknown).1, state().await), ("account_pending", SubscriptionState::Reserving));
+
+	suspend(&h, user).await;
+	let suspended = subscribe(&h, user, &service, "40", &key).await.unwrap_err();
+	assert_eq!((refusal(&suspended).1, state().await), ("account_suspended", SubscriptionState::Reserving));
+	assert_eq!(compartment(&h, user), usdt("100"), "nothing is held meanwhile");
+
+	let active = UserStanding { active: true, permissions: None };
+	h.users.record(user, &active, Some(&common::auth_subject(user))).await.unwrap();
+	sqlx::query("UPDATE users SET auth_subject = NULL WHERE id = $1").bind(user.raw()).execute(&h.pool).await.unwrap();
+	let nameless = subscribe(&h, user, &service, "40", &key).await.unwrap_err();
+	assert_eq!((refusal(&nameless).1, state().await), ("account_pending", SubscriptionState::Reserving));
+
+	h.users.record(user, &active, Some(&common::auth_subject(user))).await.unwrap();
+	let answer = subscribe(&h, user, &service, "40", &key).await.unwrap();
+	assert_eq!((answer.id, answer.state.as_str()), (left.id().to_string(), "reserved"));
+	assert_eq!(compartment(&h, user), usdt("60"));
+}
+
+// ── the hold of a subscription that failed ──────────────────────────────────
+
+/// banking takes the `Reserve` of `subscription`, whatever invest heard of it.
+async fn banking_holds(h: &Engine, subscription: SubscriptionId, user: UserId, cash: &str) -> Hold {
+	let request = ReserveRequest {
+		scope: ScopeId::invest(),
+		auth_subject: common::auth_subject(user),
+		amount: usdt(cash),
+		ttl_seconds: Some(funds_app::SUBSCRIPTION_HOLD_TTL_SECS),
+		key: MoneyKey::parse(&format!("subscription:{subscription}:reserve")).unwrap(),
+		subject_ref: SubjectRef::try_new("subscription", subscription.raw()).unwrap(),
+	};
+	h.money.reserve(&request).await.unwrap()
+}
+
+/// The three ways a subscription is closed while banking holds, or is about to hold, its
+/// cash. The one that is still to settle keeps its hold.
+#[tokio::test]
+async fn the_cash_of_a_failed_subscription_comes_back_without_waiting_for_the_ttl() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	holder(&h, &service, "10").await;
+	let user = funded_user(&h, "100").await;
+
+	// banking's answer was lost.
+	h.money.outage("Reserve", 1);
+	subscribe(&h, user, &service, "10", &key()).await.unwrap_err();
+	let lost = subscriptions(&h, user, 1, "").await.unwrap().subscriptions.remove(0);
+	assert_eq!(lost.state, "failed");
+	let lost = SubscriptionId::from_raw(Uuid::parse_str(&lost.id).unwrap());
+	let mut holds = vec![banking_holds(&h, lost, user, "10").await];
+
+	let live = subscribe(&h, user, &service, "20", &key()).await.unwrap();
+
+	// The request was cut off after banking held the cash, and the price moved.
+	let moved = key();
+	let cut = cut_off(&h, user, &service, "10", &moved).await;
+	holds.push(banking_holds(&h, cut.id(), user, "10").await);
+	// The first request still waits for banking while a retry closes its record.
+	let waiting = key();
+	let mut first = cut_off(&h, user, &service, "10", &waiting).await;
+	mark(&h, &service, "20", "op").await;
+	for key in [&moved, &waiting] {
+		assert_eq!(refusal(&subscribe(&h, user, &service, "10", key).await.unwrap_err()).1, "stale_nav");
+	}
+	let late = banking_holds(&h, first.id(), user, "10").await;
+	h.subscriptions.reserved(&mut first, &late.id).await.unwrap();
+	holds.push(late);
+	assert_eq!(compartment(&h, user), usdt("50"));
+
+	let reaper = HoldReaper::new(
+		h.money.clone(),
+		Arc::new(PgBook::new(h.pool.clone())),
+		Arc::new(PgSubscriptions::new(h.pool.clone())),
+		Duration::from_secs(900),
+	);
+	assert_eq!(reaper.reap(now_unix()).await.unwrap(), 3);
+	for hold in &holds {
+		assert_eq!(h.money.hold(&hold.scope, &hold.id).await.unwrap().state, HoldState::Voided);
+	}
+	assert_eq!(compartment(&h, user), usdt("80"), "only the live subscription's cash is held");
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+	assert_eq!(
+		subscriptions(&h, user, 0, "").await.unwrap().subscriptions.iter().find(|s| s.id == live.id).unwrap().state,
+		"settled"
+	);
+	assert_eq!(units(&h, &service, user).await, shares("20"));
+}
+
 // ── redeem, asked again ─────────────────────────────────────────────────────
 
 /// The whole holding, so a retry that counted units first would be refused for the very
@@ -496,6 +675,126 @@ async fn a_resting_sell_and_a_pending_redemption_are_committed_not_free() {
 	));
 	redeem(&h, user, &service, "35", &key()).await.unwrap();
 	assert_eq!(position().await, is("0", "125", "100", "25"));
+}
+
+/// Both spend the same units, and the ledger shows them free until the relay runs. The
+/// bidder must not pay for that: a sell nobody can deliver would take the bid with it.
+#[tokio::test]
+async fn units_a_redemption_claims_cannot_be_sold() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = holder(&h, &service, "40").await;
+	let bidder = funded_user(&h, "1000").await;
+	let book = PgBook::new(h.pool.clone());
+	open_book(&h, &book, &service).await;
+	let bid = order(&h, &book, bidder, &service, Side::Buy, "40").await.unwrap();
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+
+	redeem(&h, user, &service, "30", &key()).await.unwrap();
+	let refused = |answer: Result<Uuid, DomainError>| {
+		matches!(
+			answer,
+			Err(DomainError::Refused {
+				code: RefusalCode::InsufficientUnits,
+				..
+			})
+		)
+	};
+	assert!(refused(order(&h, &book, user, &service, Side::Sell, "11").await), "before the relay reserves the burn");
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+	assert!(refused(order(&h, &book, user, &service, Side::Sell, "11").await), "after it");
+
+	let bid = book.find_order(OrderId::from_raw(bid)).await.unwrap().unwrap().order;
+	assert_eq!((bid.state(), bid.filled()), (OrderState::Open, Shares::ZERO));
+	order(&h, &book, user, &service, Side::Sell, "10").await.unwrap();
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+	assert_eq!(units(&h, &service, bidder).await, shares("10"), "the units left are sold");
+}
+
+#[tokio::test]
+async fn a_redemption_and_a_sell_racing_for_the_same_units_never_both_win() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let book = PgBook::new(h.pool.clone());
+	open_book(&h, &book, &service).await;
+	for _ in 0..10 {
+		let user = holder(&h, &service, "10").await;
+		let key = key();
+		let (redeemed, sold) = tokio::join!(redeem(&h, user, &service, "10", &key), order(&h, &book, user, &service, Side::Sell, "10"));
+		assert!(redeemed.is_ok() != sold.is_ok(), "{redeemed:?} and {sold:?}");
+		common::drain_to_quiescence(&h.relay, &h.pool).await;
+	}
+}
+
+/// A ledger whose relay catches up right behind each balance it reads.
+struct RelayBehindTheRead {
+	ledger: Arc<dyn Ledger>,
+	relay: Relay,
+}
+
+impl Gateway for RelayBehindTheRead {}
+
+#[async_trait]
+impl Ledger for RelayBehindTheRead {
+	async fn ensure_account(&self, key: &LedgerAccountKey) -> Result<(), LedgerError> {
+		self.ledger.ensure_account(key).await
+	}
+
+	async fn balance(&self, key: &LedgerAccountKey) -> Result<LedgerBalance, LedgerError> {
+		let read = self.ledger.balance(key).await;
+		self.relay.drain().await;
+		read
+	}
+
+	async fn transfer_exists(&self, id: u128) -> Result<bool, LedgerError> {
+		self.ledger.transfer_exists(id).await
+	}
+
+	async fn post(&self, transfer: &LedgerTransfer) -> Result<(), LedgerError> {
+		self.ledger.post(transfer).await
+	}
+
+	async fn post_linked(&self, transfers: &[LedgerTransfer]) -> Result<(), LedgerError> {
+		self.ledger.post_linked(transfers).await
+	}
+
+	async fn reserve(&self, transfer: &LedgerTransfer) -> Result<(), LedgerError> {
+		self.ledger.reserve(transfer).await
+	}
+
+	async fn complete(&self, completion: &PendingCompletion) -> Result<(), LedgerError> {
+		self.ledger.complete(completion).await
+	}
+
+	async fn share_holdings(&self, scope: &HoldingScope) -> Result<Vec<(LedgerAccountKey, u128)>, LedgerError> {
+		self.ledger.share_holdings(scope).await
+	}
+}
+
+/// The claim leaves the outbox and reaches the ledger between the gate's two reads.
+#[tokio::test]
+async fn a_claim_the_relay_applies_while_units_are_counted_is_not_lost() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = holder(&h, &service, "10").await;
+	let ledger = Arc::new(RelayBehindTheRead {
+		ledger: h.ledger.clone(),
+		relay: Relay::new(h.pool.clone(), h.ledger.clone(), h.money.clone(), h.notify.clone()),
+	});
+	let redemption = || Redemption::request(RedemptionId::new(), user, service.clone(), shares("10")).unwrap();
+	h.redemptions.open(&mut redemption(), None).await.unwrap();
+
+	let second = PgRedemptions::new(h.pool.clone(), ledger).open(&mut redemption(), None).await;
+	assert!(
+		matches!(
+			second,
+			Err(DomainError::Refused {
+				code: RefusalCode::InsufficientUnits,
+				..
+			})
+		),
+		"{second:?}"
+	);
 }
 
 // ── pages ───────────────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ use invest_domain::{
 	architecture::Repository,
 	error::DomainError,
 	request_key::RequestKey,
-	subscriptions::{Subscription, SubscriptionId},
+	subscriptions::{Subscription, SubscriptionId, SubscriptionState},
 	users::UserId,
 };
 
@@ -46,6 +46,22 @@ pub trait SubscriptionRepository: Repository<Aggregate = Subscription> {
 	/// A user's subscriptions, newest first.
 	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<SubscriptionRecord>, DomainError>;
 }
+
+/// Where a subscription stands — the one question the hold reaper asks of this store, so it
+/// can be tested without a whole [`SubscriptionRepository`].
+#[async_trait]
+pub trait SubscriptionStates: Send + Sync {
+	/// `None` for an id no subscription has.
+	async fn state(&self, id: SubscriptionId) -> Result<Option<SubscriptionState>, DomainError>;
+}
+
+#[async_trait]
+impl<T: SubscriptionRepository> SubscriptionStates for T {
+	async fn state(&self, id: SubscriptionId) -> Result<Option<SubscriptionState>, DomainError> {
+		Ok(self.find_by_id(id).await?.map(|record| record.subscription.state()))
+	}
+}
+
 /// What opening a record under a request key did.
 #[derive(Debug)]
 pub enum Opened<T> {

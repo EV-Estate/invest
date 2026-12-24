@@ -12,14 +12,14 @@ use evconcierge_auth::claims_of;
 use invest_contracts::REFUSAL_CODE_METADATA;
 use invest_domain::{
 	authz::Permission,
-	error::{DomainError, RefusalClass, RefusalCode},
+	error::{DomainError, RefusalClass},
 	redemptions::RedemptionId,
 	users::UserId,
 };
 use tonic::{Request, Status, metadata::MetadataValue};
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, application::funds as funds_app};
 
 /// The authenticated caller's concierge user id (the access-token `sub`). The auth layer
 /// admits access tokens of the `invest` audience only, so `sub` is a person.
@@ -63,19 +63,11 @@ pub(super) async fn holds_permission<T>(state: &AppState, request: &Request<T>, 
 	Ok(standing.may(permission))
 }
 
-/// The caller, when they may deal now: known to the projection and not suspended. Asked
-/// before a money RPC writes anything — the relay would refuse a suspended holder's mint
-/// anyway, but only after banking had held their cash for it.
+/// The caller, when they may deal now ([`funds_app::require_active`]).
 pub(super) async fn active_caller<T>(state: &AppState, request: &Request<T>) -> Result<UserId, Status> {
 	let caller = caller_id(request)?;
-	match state.users.standing(caller).await.map_err(|_| Status::unavailable("internal error"))? {
-		Some(standing) if standing.active => Ok(caller),
-		Some(_) => Err(map_err(DomainError::refused(RefusalCode::AccountSuspended, "account is suspended"))),
-		None => Err(map_err(DomainError::refused(
-			RefusalCode::AccountPending,
-			"your account is not known to invest yet — try again shortly",
-		))),
-	}
+	funds_app::require_active(state.users.as_ref(), caller).await.map_err(map_err)?;
+	Ok(caller)
 }
 
 pub(super) fn parse_redemption_id(raw: &str) -> Result<RedemptionId, Status> {
@@ -128,6 +120,7 @@ pub(super) fn map_err(err: DomainError) -> Status {
 
 #[cfg(test)]
 mod tests {
+	use invest_domain::error::RefusalCode;
 	use tonic::Code;
 
 	use super::*;

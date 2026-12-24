@@ -13,7 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use invest_domain::{
 	architecture::{Reader, Repository},
-	balance::{LedgerAccountKey, ServiceId},
+	balance::ServiceId,
 	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	redemptions::{Redemption, RedemptionId, RedemptionState},
@@ -24,7 +24,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-	infrastructure::{fee_accrual, outbox},
+	infrastructure::{fee_accrual, outbox, units},
 	ports::{AwaitingOperation, Opened, Page, PageRequest, QueuedRedemption, RedemptionRecord, RedemptionRepository, ledger::Ledger, page::unknown_cursor},
 };
 
@@ -286,25 +286,15 @@ impl RedemptionRepository for PgRedemptions {
 	async fn open(&self, redemption: &mut Redemption, key: Option<RequestKey>) -> Result<Opened<RedemptionRecord>, DomainError> {
 		let mut tx = self.pool.begin().await.map_err(repo_err)?;
 		let (user, service) = (redemption.user(), redemption.service().clone());
-		// Serialize the requests on this holding, then decide on what is free once the
-		// requests before this one have spoken: the ledger's `available` minus the units their
-		// undrained events already claim. Read after the lock, so a sibling committed while we
-		// waited is counted either way — as an event, or in the ledger once relayed. The
-		// ledger's non-negative flag stays the backstop; this keeps the relay from having to use it.
-		sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('units:' || $1 || ':' || $2, 0))")
-			.bind(user.raw().to_string())
-			.bind(service.as_str())
-			.execute(&mut *tx)
-			.await
-			.map_err(repo_err)?;
+		// The ledger's non-negative flag stays the backstop; deciding under the lock keeps the
+		// relay from having to use it.
+		units::lock_units(&mut tx, user, &service).await?;
 		if let Some(key) = key
 			&& let Some(existing) = find_by_key(&mut tx, user, key).await?
 		{
 			return Ok(Opened::Existing(existing));
 		}
-		let available = self.ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?.available();
-		let claimed = outbox::units_in_flight(&mut tx, user.raw(), service.as_str()).await?;
-		if available.saturating_sub(claimed) < redemption.units().base_units() {
+		if units::free_units(&mut tx, self.ledger.as_ref(), user, &service).await? < redemption.units() {
 			return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to redeem"));
 		}
 		if !insert_row(&mut tx, redemption, key).await? {

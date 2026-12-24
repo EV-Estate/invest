@@ -13,11 +13,11 @@
 //! taker's escrow lock, then each fill, then the release of whatever reached a terminal
 //! state — and the relay's strict `seq` order does the rest. A sell's units are moved into
 //! escrow by the relay AFTER this commit (Write-Last), so the order is on the book before
-//! its units have moved; the use case's Read-First is what keeps that honest, and
-//! TigerBeetle's non-negative flags are the backstop when two placements race it (see
-//! [`super::relay`], which marks such an order `rejected`). A buy's cash escrow is a hold
-//! banking placed before this transaction began; the row records it ([`OrderEscrow`]) for
-//! the relay to capture and void.
+//! its units have moved; the check under the units lock ([`super::units`]), which other sells
+//! and redemptions take too, is what keeps that honest, and TigerBeetle's non-negative flags
+//! are the backstop (see [`super::relay`], which marks an order they refuse `rejected`). A
+//! buy's cash escrow is a hold banking placed before this transaction began; the row records
+//! it ([`OrderEscrow`]) for the relay to capture and void.
 //!
 //! **Time priority is `seq`, not `created_at`.** `now()` is the transaction's start; two
 //! transactions that queued on the advisory lock carry it in the order they BEGAN, not
@@ -31,7 +31,7 @@ use invest_domain::{
 		BookEvent, BookPolicy, CancelReason, CandleResolution, ClientOrderId, IncomingOrder, Locked, MatchingEngine, Order, OrderId, OrderKind, OrderSnapshot, OrderState, Price, Rejection,
 		RestingOrder, Side, Tif, Trade, TradeId,
 	},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
@@ -39,9 +39,10 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::{
-	infrastructure::outbox,
+	infrastructure::{outbox, units},
 	ports::{
 		book::{BookDepth, BookLevel, BookPolicyRecord, BookStore, CancelOutcome, Candle, OrderEscrow, OrderRecord, PlaceOutcome, TakerFeeChange, TradeRecord, UserTrade},
+		ledger::Ledger,
 		page::{Page, PageRequest},
 	},
 };
@@ -635,7 +636,7 @@ impl BookStore for PgBook {
 		raw.map(|price| parse_units(&price, "best price").map(Price::from_base_units)).transpose()
 	}
 
-	async fn place(&self, mut order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow) -> Result<PlaceOutcome, DomainError> {
+	async fn place(&self, mut order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow, ledger: &dyn Ledger) -> Result<PlaceOutcome, DomainError> {
 		let service = order.service().clone();
 		if (order.side() == Side::Buy) != escrow.hold.is_some() {
 			return Err(DomainError::Repository("a buy's escrow is a hold in banking, and only a buy's".into()));
@@ -645,8 +646,8 @@ impl BookStore for PgBook {
 			lock_hold(&mut tx, escrow.scope.as_str(), &hold.0).await.map_err(repo_err)?;
 		}
 		lock_book(&mut tx, &service).await?;
-		// A sell spends units, which redemptions serialize on the position row. A buy's cash
-		// is already held in banking, which serializes it there.
+		// A sell spends units: a fee charge serializes on the position row, a redemption on the
+		// units lock. A buy's cash is already held in banking, which serializes it there.
 		if order.side() == Side::Sell {
 			sqlx::query("SELECT 1 FROM fund_positions WHERE user_id = $1 AND service = $2 FOR UPDATE")
 				.bind(order.user().raw())
@@ -654,12 +655,16 @@ impl BookStore for PgBook {
 				.fetch_optional(&mut *tx)
 				.await
 				.map_err(repo_err)?;
+			units::lock_units(&mut tx, order.user(), &service).await?;
 		}
 		// The idempotency read, repeated under the lock: two concurrent retries of one
 		// request both passed the use case's unlocked read, and the second to arrive
 		// here must find the first's row rather than trip the unique constraint.
 		if let Some(existing) = find_by_client_id(&mut tx, order.user(), order.client_order_id()).await? {
 			return Ok(PlaceOutcome::Existing(existing));
+		}
+		if order.side() == Side::Sell && units::free_units(&mut tx, ledger, order.user(), &service).await? < order.size() {
+			return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to sell"));
 		}
 		// banking may have released the hold between the use case's read and this lock; its
 		// money event reached the consumer while there was no order to take off the book.

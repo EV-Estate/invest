@@ -25,9 +25,8 @@ use crate::ports::{
 #[async_trait]
 pub trait RedemptionRepository: Repository<Aggregate = Redemption> + Reader<Aggregate = Redemption> {
 	/// Persist a brand-new redemption (`Queued`) + its `Requested` event — the relay
-	/// reserves a pending burn of the units. Takes a `FOR UPDATE` lock on the user's
-	/// `fund_positions` row to serialize concurrent requests at the Postgres layer
-	/// (TigerBeetle's non-negative flag is the actual over-redeem backstop). The user's `key`
+	/// reserves a pending burn of the units. Takes the lock on the user's units of the product
+	/// that a sell takes too, and refuses units another request already claims (TigerBeetle's non-negative flag is the backstop). The user's `key`
 	/// is taken in the same transaction, and looked up before the units are counted: a retry
 	/// must find its own redemption, not be refused for the units that one claimed.
 	async fn open(&self, redemption: &mut Redemption, key: Option<RequestKey>) -> Result<Opened<RedemptionRecord>, DomainError>;

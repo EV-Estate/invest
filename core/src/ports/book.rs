@@ -28,6 +28,7 @@ use invest_domain::{
 use uuid::Uuid;
 
 use crate::ports::{
+	ledger::Ledger,
 	money::{HoldId, ScopeId},
 	page::{Page, PageRequest},
 };
@@ -98,9 +99,11 @@ pub trait BookStore: Send + Sync {
 	///
 	/// A rejection by the engine writes nothing. A `client_order_id` the caller already
 	/// used (a race two concurrent retries lose to each other) writes nothing either and
-	/// answers with the standing row. `escrow` is where the order's money is: the scope its
-	/// fills settle in, and for a buy the hold banking already placed.
-	async fn place(&self, order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow) -> Result<PlaceOutcome, DomainError>;
+	/// answers with the standing row. A sell is refused `insufficient_units` when the holding
+	/// on `ledger`, less what other requests already claim of it, does not cover it: decided
+	/// here, under the lock a redemption takes too. `escrow` is where the order's money is: the
+	/// scope its fills settle in, and for a buy the hold banking already placed.
+	async fn place(&self, order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow, ledger: &dyn Ledger) -> Result<PlaceOutcome, DomainError>;
 
 	/// Take a resting order off the book under the book's write lock, bumping the
 	/// revision and draining the release of its unspent escrow. Idempotent on an order

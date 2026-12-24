@@ -526,8 +526,8 @@ fn refused_by_banking(reason: &str) -> DomainError {
 
 impl From<MoneyLedgerError> for DomainError {
 	/// For a read on a request path: a refusal is the state standing in the way, an
-	/// unknown account is not found; everything else is infrastructure and never reaches
-	/// a client verbatim.
+	/// unknown account is not found, a key used on other terms is a conflict; everything else
+	/// is infrastructure. None of them carries banking's free text to a client.
 	fn from(err: MoneyLedgerError) -> Self {
 		match err {
 			// A reason banking sends that is not a machine code never reaches a client verbatim.
@@ -536,7 +536,11 @@ impl From<MoneyLedgerError> for DomainError {
 				entity: "scope account",
 				id: "money ledger".into(),
 			},
-			MoneyLedgerError::IdempotencyConflict(detail) => DomainError::Conflict(detail),
+			// The message of a conflict is shown to the caller, so banking's free text stays here.
+			MoneyLedgerError::IdempotencyConflict(detail) => {
+				tracing::error!("the money ledger has a request on other terms: {detail}");
+				DomainError::Conflict("the money ledger already has this request on other terms — send it as a new one".into())
+			}
 			err @ (MoneyLedgerError::Invalid(_) | MoneyLedgerError::Unimplemented { .. } | MoneyLedgerError::Unavailable(_) | MoneyLedgerError::Protocol(_)) =>
 				DomainError::Repository(err.to_string()),
 		}
@@ -559,6 +563,16 @@ mod tests {
 		assert!(AccountLabel::allocation(&ServiceId::parse("Trading").unwrap()).is_err(), "labels are lowercase");
 		assert!(AccountLabel::parse("").is_err());
 		assert!(AccountLabel::parse("a b").is_err());
+	}
+
+	/// A conflict reaches the browser with its message, unlike every infrastructure failure.
+	#[test]
+	fn banking_s_words_about_a_conflict_do_not_reach_the_caller() {
+		let err = DomainError::from(MoneyLedgerError::IdempotencyConflict("key book_order:7f:hold names hold 42 of user kc|91".into()));
+		assert!(matches!(err, DomainError::Conflict(_)), "{err:?}");
+		for word in ["book_order", "42", "kc|91"] {
+			assert!(!err.to_string().contains(word), "{err}");
+		}
 	}
 
 	#[test]

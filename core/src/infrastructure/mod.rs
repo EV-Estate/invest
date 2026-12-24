@@ -17,7 +17,8 @@
 //!   before a basis moves; [`fee_policy_changes`] — the history of a product's terms and
 //!   the only writer of the live ones; [`fee_sweeper`] — the worker that charges and
 //!   promotes; [`fee_notices`] — the holders' notices of a change and their sender.
-//! - [`hold_reaper`] — the worker that voids a buy's hold when no order row ever followed it.
+//! - [`hold_reaper`] — the worker that voids the hold of a buy no order row ever followed, and
+//!   of a subscription that failed.
 //! - [`outbox`] — the transactional outbox written inside the same transaction as the
 //!   state change, plus its drain side.
 //! - [`relay`] — the single-worker dispatcher that drains the outbox and issues
@@ -47,6 +48,7 @@ pub mod relay;
 pub mod singleton;
 pub mod subscriptions;
 pub mod tigerbeetle;
+mod units;
 pub mod users;
 
 /// Unix seconds now, by the host clock — for the background workers and the relay's

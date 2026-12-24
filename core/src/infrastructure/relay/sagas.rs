@@ -614,6 +614,14 @@ impl Relay {
 					Ok(None) => return self.bust_fill(row, &bust, escrow, "the seller has no banking subject".into()).await,
 					Err(err) => return Outcome::Retry(format!("seller subject read: {err}")),
 				};
+				// A lock is relayed before the fills it backs, so one that is missing now was
+				// refused for good. The seller's escrow account is shared by all of their sells:
+				// the ledger would deliver this fill out of another order's units.
+				match book::is_escrowed(&self.pool, sell_order_id.raw()).await {
+					Ok(true) => {}
+					Ok(false) => return self.bust_fill(row, &bust, escrow, "the sell order's units were never escrowed".into()).await,
+					Err(err) => return Outcome::Retry(format!("sell order escrow read: {err}")),
+				}
 				let units = TwoPhase {
 					pending: LedgerTransfer {
 						id: tid(id, BOOK_FILL_UNITS),
