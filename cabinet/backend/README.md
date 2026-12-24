@@ -14,12 +14,46 @@ banking or moves to concierge and the central admin (plan §6).
 
 | Step | Where | What |
 | ---- | ----- | ---- |
-| Login | `GET /cabinet/api/auth/login?return_to=/cabinet/…` | A state and a PKCE verifier are recorded in `cabinet.sign_ins` (by the state's hash); the state goes to the browser in an HttpOnly cookie; 302 to `https://evinvest.ltd/api/auth/authorize?client_id=invest&…`. `return_to` outside `/cabinet` is a 400. Silent when the evinvest.ltd session exists. |
-| Callback | `GET /cabinet/auth/callback?code&state` | The URL's state must equal the cookie's (constant time) and its record must not be redeemed; then `ExchangeCode(code, verifier)`; a session row; the session and CSRF cookies; 303 to `return_to`. |
-| Requests | `/cabinet/api/*` | The session is read by the SHA-256 of its cookie; an access token within 30 s of expiry is rotated first (`RefreshClientToken`), one rotation per session across replicas (a lease on the row). |
-| Session | `GET /cabinet/api/auth/session` | The principal (`SessionInfo`, camelCase) or a guest — always 200 unless the answer is unknown (503). Rotates the tokens when they are about to lapse; `GetMe` through the same one-minute cache as the console. |
-| Logout | `POST /cabinet/api/auth/logout` | CSRF + `Origin`; the session row deleted, the cookies cleared. concierge's confirm page ends the evinvest.ltd session. |
-| Confirm | `GET /cabinet/api/auth/reauth?return_to=/cabinet/…` | Only with a live session (401 page otherwise). The login's round trip with `max_age=0`, so concierge makes the person sign in again; the `cabinet.sign_ins` row names the session. The callback presents the code only from that session's browser, and keeps the token it brings back as the session's **proof** (`cabinet.reauth_proofs`, sealed like the session's tokens) when it is the session's user and its `auth_time` is fresh; the session's own tokens and cookies stay. 303 to `return_to`. A confirmation the person dismissed, or came back to too late, returns as `error=access_denied`: a 403 page "Not confirmed", nothing kept. |
+| Login | `GET /cabinet/api/auth/login?return_to=/cabinet/…[&prompt=select_account]` | A state and a PKCE verifier are recorded in `cabinet.sign_ins` (by the state's hash); the state goes to the browser in an HttpOnly cookie; 302 to `https://evinvest.ltd/api/auth/authorize?client_id=invest&…`. Silent when the evinvest.ltd session exists, unless `prompt=select_account` asks for the account chooser (any other `prompt` is ignored). With `auth_error` nothing is started: 303 to `return_to` with that error. |
+| Callback | `GET /cabinet/auth/callback?code&state` | The browser must hold the cookie of the URL's state (constant time) and its record must not be redeemed; then `ExchangeCode(code, verifier)`; a session row; the session and CSRF cookies; 303 to `return_to`. A failure is a 303 too, with `auth_error` (below); so is one that takes over 13 s (`unavailable`). |
+| Requests | `/cabinet/api/*` | The session is read by the SHA-256 of its cookie; an access token within 30 s of expiry is rotated first (`RefreshClientToken`), one rotation per session across replicas (a lease on the row). A rotation is the server's own task: it is stored even when the request that began it is dropped, and a shutdown waits up to 12 s for it. A rotated pair the store fails to take is written again for 12 s. |
+| Session | `GET /cabinet/api/auth/session` | The principal (`SessionInfo`, camelCase) or a guest — always 200 unless the answer is unknown (503). Rotates the tokens when they are about to lapse; `GetMe` through the same one-minute cache as the console. Leaves the browser's cookies alone, a guest's too: the answer may arrive after a new sign-in set its own. Only a live session without a usable CSRF cookie is given a new one. |
+| Mutations | every other `POST` | CSRF + `Origin`; the user named in `x-ev-expected-user`, if any, is the session's; then `GetMe`, never from the cache. concierge silent for 4 s is a 503 and nothing is sent. |
+| Cancellations | `book/orders/cancel`, `funds/redemptions/cancel` | As above without the `GetMe`: they work while concierge is down or the account is on hold, for as long as the session's access token lasts (its rotation needs concierge). invest-core admits a suspended caller to both. |
+| Logout | `POST /cabinet/api/auth/logout` | CSRF + `Origin` + `x-ev-expected-user`, and no `GetMe`; the session row deleted, the cookies cleared. concierge's confirm page ends the evinvest.ltd session. |
+| Confirm | `GET /cabinet/api/auth/reauth?return_to=/cabinet/…` | Only with a live session (`auth_error=session_ended` otherwise). The login's round trip with `max_age=0`, so concierge makes the person sign in again; the `cabinet.sign_ins` row names the session. The callback presents the code only from that session's browser, and keeps the token it brings back as the session's **proof** (`cabinet.reauth_proofs`, sealed like the session's tokens) when it is the session's user and its `auth_time` is fresh; the session's own tokens and cookies stay. 303 to `return_to`. A confirmation the person dismissed, or came back to too late, returns as `error=access_denied`: `auth_error=not_confirmed`, nothing kept. |
+
+A session ends after 7 days without use and 30 days after the sign-in, whichever is first, and
+never after the refresh token concierge issued (its own limits for a relying party are the
+same). A rotation is what counts as use; the cabinet's session keeper causes one while a tab is
+visible.
+
+### `auth_error`
+
+A sign-in or a confirmation that fails ends on a page of the cabinet, `return_to` or the root,
+with one of these words. concierge's own error is not passed on.
+
+| Code | When |
+| ---- | ---- |
+| `denied` | the sign-in was given up, or the account is not active |
+| `invalid` | no such sign-in in this browser: expired, already used, started elsewhere, an incomplete link |
+| `exchange` | concierge did not take the code |
+| `no_access` | the account may not use the cabinet |
+| `unavailable` | concierge cannot be reached |
+| `bad_return` | `return_to` is not a page of the cabinet |
+| `session_ended` | a confirmation for a session that has ended, or is not this browser's |
+| `not_confirmed` | a confirmation dismissed or too late |
+| `other_account` | a confirmation made with another account |
+| `failed`, `internal` | anything else |
+
+The login also passes on a word it is given in `auth_error` (`[a-z0-9_]`, up to 64), so concierge's
+own can arrive too.
+
+### Errors of the API
+
+`{ "error": "<text>", "code": "<code>" }`, whichever layer refused. `error` is prose and may
+change; `code` is the contract, listed in `error.rs` (`CODES`). A 409 is either `conflict` or
+`user_mismatch`: the page acts for another user than the one signed in now, and nothing was sent.
 
 ### Who asks does not vote (D24(1))
 
@@ -32,7 +66,7 @@ BFF answers:
 
 ```http
 HTTP/1.1 403 Forbidden
-{"error":"reauth_required"}
+{"error":"reauth_required","code":"reauth_required"}
 ```
 
 The cabinet then navigates to `auth/reauth?return_to=<the page>` and submits the change again
@@ -49,9 +83,9 @@ Cookies (`__Host-` prefixed and `Secure` in production, bare in dev):
 
 | Cookie | HttpOnly | What |
 | ------ | -------- | ---- |
-| `invest_session` | yes | 256 random bits, hex. The database holds its hash and concierge's tokens sealed (ChaCha20-Poly1305 under HKDF-SHA256 of the cookie, `session/seal.rs`): a dump alone opens no session, and the tokens never reach the browser. `SameSite=Lax`; lives until the deadline the callback set, which a rotation never extends. |
-| `invest_csrf` | no | The double-submit token, echoed in `x-ev-csrf` on every mutation. |
-| `invest_sign_in` | yes | The state of a sign-in in flight; ten minutes, cleared by the callback. |
+| `invest_session` | yes | 256 random bits, hex. The database holds its hash and concierge's tokens sealed (ChaCha20-Poly1305 under HKDF-SHA256 of the cookie, `session/seal.rs`): a dump alone opens no session, and the tokens never reach the browser. `SameSite=Lax`; 30 days, the longest a session can last. When the session ends is its row's to say, and a cookie that outlives the row opens nothing. |
+| `invest_csrf` | no | The double-submit token, echoed in `x-ev-csrf` on every mutation. 30 days, like the session's. |
+| `invest_sign_in_<tag>` | yes | The state of a sign-in in flight, one cookie per sign-in (the tag is the start of the state's hash); ten minutes, cleared by its callback. At most 8: the earliest gives way. |
 
 **The login, the confirmation and the callback must be rate-limited at the ingress** (devops
 `ingress.rateLimitPathPrefixes`: `/cabinet/api/auth/login`, `/cabinet/api/auth/reauth`,
@@ -67,8 +101,8 @@ Every mutating route (and the book socket's handshake) also requires
 `Origin == CABINET_PUBLIC_ORIGIN`; a request without `Origin` is refused.
 
 The console gates (`/cabinet/api/admin/*`) read the caller's `invest:*` permissions from
-concierge's `GetMe`, cached a minute per session; invest-core re-checks every act against
-its own projection. `SessionInfo.user.isAdmin` is `invest:allocation:manage` or
+concierge's `GetMe`: cached a minute per session for the reads, asked afresh for every
+mutation. invest-core re-checks every act against its own projection. `SessionInfo.user.isAdmin` is `invest:allocation:manage` or
 `invest:valuation:post`; `role` is `admin` with the first, `operator` with only the second,
 `investor` otherwise.
 
@@ -145,6 +179,6 @@ it on every run.
 | `state.rs` | `AppState` and `Grpc`, the typed calls into invest-core |
 | `cookies.rs` | cookie names, `Set-Cookie` values, the request's cookies |
 | `dto.rs` | browser-facing JSON (snake_case; 64-bit values as strings) |
-| `error.rs` | gRPC status → HTTP status + `{ "error": … }` |
+| `error.rs` | gRPC status → HTTP status + `{ "error": …, "code": … }` |
 | `routes/` | `auth`, `funds`, `book`, `book_ws` over `ws`, `admin`, `system` |
 | `migrations/` | the `cabinet` schema; history in `cabinet._sqlx_migrations`, apart from invest-core's |

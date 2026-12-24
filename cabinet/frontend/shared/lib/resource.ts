@@ -37,11 +37,16 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
+import { claimOwnedStorage, ownedResourceKey, sweepOwnedStorage } from "./owned-storage";
+
 /** Seconds a value stays fresh when a resource doesn't name its own window. */
 const DEFAULT_REVALIDATE_S = 15;
 
-/** sessionStorage namespace for `persist` resources — see `dropPersisted` for the scope rules. */
-const PERSIST_PREFIX = "ev.cabinet.resource:";
+// Whose reads the cache holds. `null` until the session is known: values read meanwhile stay
+// in memory and are mirrored to storage only once there is a user to key them by.
+let owner: string | null = null;
+/** Moves on every `clearResources`, so an answer asked for before one is dropped, not cached. */
+let ownership = 0;
 
 export interface ResourceSnapshot<T> {
   /** The last known value, from this page or any earlier one. */
@@ -72,7 +77,8 @@ export interface ResourceConfig<T, A extends unknown[]> {
    *
    * NON-PERSONAL data only. The catalog of open funds and their NAVs qualify; a balance,
    * a position, a profile or an operation does not — those stay in memory, which dies with
-   * the page.
+   * the page. The mirror is keyed by the signed-in user all the same: the catalog carries the
+   * caller's own access level.
    */
   persist?: boolean;
   /**
@@ -131,7 +137,11 @@ export interface Resource<T, A extends unknown[]> {
   peek: (...args: A) => T | undefined;
   /** Warm the cache ahead of a navigation. Fire-and-forget; failures are ignored. */
   prefetch: (...args: A) => void;
-  /** Write a value straight in — for a mutation whose response IS the new state. */
+  /**
+   * Write a value straight in — for a mutation whose response IS the new state. Nothing here
+   * checks whose value it is: publish in the same step as the answer of `api-client.ts`, which
+   * rejects one that outlived its user, or publish product-level data only (the book socket).
+   */
   publish: (value: T, ...args: A) => void;
   /**
    * Follow one key's snapshot outside React — for a store or a feed that has to act when a
@@ -151,7 +161,7 @@ interface Entry<T> {
   readonly load: () => Promise<T>;
   readonly freshMs: number;
   readonly tags: readonly string[];
-  readonly persistKey: string | null;
+  readonly persist: boolean;
   data: T | undefined;
   error: Error | null;
   /**
@@ -280,8 +290,8 @@ function isStale(entry: Entry<unknown>): boolean {
  * on its own.
  *
  * Read off the `status` field rather than `instanceof RequestError`, and both halves of
- * that are deliberate. This module has no imports but React — it is the cache, so anything
- * it pulls in is pulled into every screen — and importing the transport would drag
+ * that are deliberate. This module imports React and its own storage helper only — it is the cache, so
+ * anything it pulls in is pulled into every screen — and importing the transport would drag
  * `fetch`, the CSRF header and the session into it. It would also break `./resource.
  * test.ts`: the Node runner strips types but resolves no `@/` alias, so a value import
  * from `@/shared/lib/api-client` is `ERR_MODULE_NOT_FOUND` (`session.ts` gets away with
@@ -296,9 +306,11 @@ function isRefusal(error: Error): boolean {
 
 function revalidate<T>(entry: Entry<T>): Promise<void> {
   if (entry.inflight) return entry.inflight;
-  entry.inflight = entry
+  const asked = ownership;
+  const run = entry
     .load()
     .then((value) => {
+      if (asked !== ownership) return;
       entry.data = value;
       entry.error = null;
       entry.denied = false;
@@ -306,17 +318,20 @@ function revalidate<T>(entry: Entry<T>): Promise<void> {
       writePersisted(entry);
     })
     .catch((cause: unknown) => {
+      if (asked !== ownership) return;
       // Deliberately non-destructive: the stale value stays, so a timed-out poll never
       // blanks a figure the user is reading.
       entry.error = toError(cause);
       entry.denied = isRefusal(entry.error);
     })
     .finally(() => {
+      if (entry.inflight !== run) return;
       entry.inflight = null;
       publishSnapshot(entry);
     });
+  entry.inflight = run;
   publishSnapshot(entry);
-  return entry.inflight;
+  return run;
 }
 
 /**
@@ -336,19 +351,26 @@ function autoRevalidate(entry: Entry<unknown>): void {
   void revalidate(entry);
 }
 
+/** Where this entry is mirrored right now, or null while it must not be. */
+function persistKeyOf(entry: Entry<unknown>): string | null {
+  return entry.persist && owner !== null ? ownedResourceKey(owner, entry.key) : null;
+}
+
 function writePersisted<T>(entry: Entry<T>): void {
-  if (!entry.persistKey) return;
+  const key = persistKeyOf(entry);
+  if (key === null) return;
   try {
-    sessionStorage.setItem(entry.persistKey, JSON.stringify({ v: entry.data, t: entry.fetchedAt }));
+    sessionStorage.setItem(key, JSON.stringify({ v: entry.data, t: entry.fetchedAt }));
   } catch {
     // Private mode, quota, disabled storage — the in-memory cache is unaffected.
   }
 }
 
 function readPersisted<T>(entry: Entry<T>): void {
-  if (!entry.persistKey) return;
+  const key = persistKeyOf(entry);
+  if (key === null) return;
   try {
-    const raw = sessionStorage.getItem(entry.persistKey);
+    const raw = sessionStorage.getItem(key);
     if (!raw) return;
     const stored = JSON.parse(raw) as { v: T; t: number };
     entry.data = stored.v;
@@ -360,9 +382,10 @@ function readPersisted<T>(entry: Entry<T>): void {
 }
 
 function dropPersisted(entry: Entry<unknown>): void {
-  if (!entry.persistKey) return;
+  const key = persistKeyOf(entry);
+  if (key === null) return;
   try {
-    sessionStorage.removeItem(entry.persistKey);
+    sessionStorage.removeItem(key);
   } catch {
     /* nothing to drop */
   }
@@ -404,14 +427,34 @@ export function revalidateTag(...tags: readonly string[]): void {
 }
 
 /**
+ * The cache belongs to `userId` from here on. What was read before the session was known was
+ * read with the same cookie, so it is kept; a different user's is cleared. Mounted reads that
+ * a clear left empty are made again.
+ */
+export function adoptResources(userId: string): void {
+  if (owner !== null && owner !== userId) clearResources();
+  claimOwnedStorage(userId);
+  owner = userId;
+  for (const entry of REGISTRY.values()) {
+    if (entry.data === undefined) readPersisted(entry);
+    else writePersisted(entry);
+    if (entry.listeners.size > 0) autoRevalidate(entry);
+  }
+}
+
+/**
  * Drop every cached value. For sign-out: the next account to use this tab must never be
- * shown a figure belonging to the previous one. Entries are reset in place rather than
- * removed, so a component still mounted mid-teardown re-renders empty instead of holding a
- * reference to an orphaned entry.
+ * shown a figure belonging to the previous one — one still on its way included. Entries are
+ * reset in place rather than removed, so a component still mounted mid-teardown re-renders
+ * empty instead of holding a reference to an orphaned entry.
  */
 export function clearResources(): void {
+  owner = null;
+  ownership += 1;
+  // All of the tab's, not only what this page has read: an earlier page mirrored more.
+  sweepOwnedStorage();
   for (const entry of REGISTRY.values()) {
-    dropPersisted(entry);
+    entry.inflight = null;
     entry.data = undefined;
     entry.error = null;
     // The next account in this tab is a different caller, so the previous one's refusal
@@ -507,7 +550,7 @@ export function defineResource<T, A extends unknown[] = []>(config: ResourceConf
       load: () => config.fetch(...args),
       freshMs,
       tags,
-      persistKey: config.persist ? `${PERSIST_PREFIX}${key}` : null,
+      persist: config.persist ?? false,
       data: undefined,
       error: null,
       denied: false,
@@ -651,6 +694,7 @@ function seededSnapshot<T>(initial: ResourceSeed<T>): ResourceSnapshot<T> {
 
 /** Test seam: forget every cached value AND every entry, so each case starts cold. */
 export function resetResourcesForTests(): void {
+  owner = null;
   REGISTRY.clear();
 }
 

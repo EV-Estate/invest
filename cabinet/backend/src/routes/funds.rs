@@ -14,7 +14,7 @@ use crate::{
 	cookies::Cookies,
 	dto,
 	error::ApiError,
-	routes::{parse_body, require_token, required, verify_csrf},
+	routes::{authorize_cancel, authorize_mutation, parse_body, require_token, required},
 	state::AppState,
 };
 
@@ -124,12 +124,9 @@ pub async fn list_redemptions(State(st): State<AppState>, jar: Cookies) -> Resul
 	Ok(Json(list.into()))
 }
 
-/// `POST /api/funds/subscribe` — CSRF-checked: subscribe free balance into a fund (mint units).
+/// `POST /api/funds/subscribe` — a gated mutation: subscribe free balance into a fund (mint units).
 pub async fn subscribe(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Subscription>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_token(&st, &jar).await?;
+	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(amount)) = (required(&v, "service"), required(&v, "amount")) else {
 		return Err(ApiError::BadRequest("service and amount are required".into()));
@@ -138,12 +135,9 @@ pub async fn subscribe(State(st): State<AppState>, jar: Cookies, headers: Header
 	Ok(Json(st.grpc.subscribe(&token, req).await?.into()))
 }
 
-/// `POST /api/funds/redeem` — CSRF-checked: redeem units back to cash (accept-and-queue).
+/// `POST /api/funds/redeem` — a gated mutation: redeem units back to cash (accept-and-queue).
 pub async fn redeem(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_token(&st, &jar).await?;
+	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(units)) = (required(&v, "service"), required(&v, "units")) else {
 		return Err(ApiError::BadRequest("service and units are required".into()));
@@ -152,12 +146,10 @@ pub async fn redeem(State(st): State<AppState>, jar: Cookies, headers: HeaderMap
 	Ok(Json(st.grpc.redeem(&token, req).await?.into()))
 }
 
-/// `POST /api/funds/redemptions/cancel` — CSRF-checked: cancel a still-queued redemption.
+/// `POST /api/funds/redemptions/cancel` — cancel a still-queued redemption: the units come back.
+/// Behind [`authorize_cancel`], as invest-core admits a suspended caller here too.
 pub async fn cancel_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_token(&st, &jar).await?;
+	let token = authorize_cancel(&st, &jar, &headers).await?.access_token;
 	let Some(redemption_id) = required(&parse_body(&body), "redemption_id") else {
 		return Err(ApiError::BadRequest("redemption_id is required".into()));
 	};

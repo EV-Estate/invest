@@ -8,11 +8,11 @@
 import type { CaptureFn } from "@evinvest/analytics/react";
 
 import { ACTIVATION, once } from "@/shared/analytics";
-import { cachedSession } from "@/shared/lib/session";
+import { currentUserId } from "@/shared/lib/session";
 
 /** `held`: whether the account held units BEFORE this subscription; `null` when unread. */
 export function recordFirstSubscription(capture: CaptureFn, service: string, held: boolean | null): void {
   if (held === true) return;
-  const userId = cachedSession()?.user?.userId ?? "anon";
+  const userId = currentUserId() ?? "anon";
   if (once(`${ACTIVATION.firstSubscription}:${userId}`, "browser")) capture(ACTIVATION.firstSubscription, { service, holdings_known: held !== null });
 }

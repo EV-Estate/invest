@@ -18,12 +18,14 @@ pub struct SessionRow {
 	pub access_expires_at: i64,
 	pub refresh_sealed: Vec<u8>,
 	pub expires_at: i64,
+	pub created_at: i64,
 }
 
 pub struct NewTokens<'a> {
 	pub access_sealed: &'a [u8],
 	pub access_expires_at: i64,
 	pub refresh_sealed: &'a [u8],
+	/// When the session ends, not when the refresh token does (`super::deadline`).
 	pub expires_at: i64,
 }
 
@@ -140,7 +142,7 @@ pub async fn insert_session(pool: &PgPool, id_hash: &[u8], user_id: Uuid, tokens
 }
 
 pub async fn get_session(pool: &PgPool, id_hash: &[u8]) -> Result<Option<SessionRow>> {
-	let row = sqlx::query("SELECT user_id, access_sealed, access_expires_at, refresh_sealed, expires_at FROM cabinet.sessions WHERE id_hash = $1")
+	let row = sqlx::query("SELECT user_id, access_sealed, access_expires_at, refresh_sealed, expires_at, created_at FROM cabinet.sessions WHERE id_hash = $1")
 		.bind(id_hash)
 		.fetch_optional(pool)
 		.await
@@ -152,6 +154,7 @@ pub async fn get_session(pool: &PgPool, id_hash: &[u8]) -> Result<Option<Session
 			access_expires_at: row.try_get("access_expires_at")?,
 			refresh_sealed: row.try_get("refresh_sealed")?,
 			expires_at: row.try_get("expires_at")?,
+			created_at: row.try_get("created_at")?,
 		})
 	})
 	.transpose()
@@ -177,14 +180,12 @@ pub async fn claim_rotation(pool: &PgPool, id_hash: &[u8], seen_access_expires_a
 }
 
 /// Write the rotated pair, only over the pair the rotation started from. `false` when a
-/// taken-over lease already wrote another. The session's deadline only ever shortens:
-/// concierge slides the refresh token's expiry on every rotation, but the browser's cookie
-/// dies at the deadline the callback gave it, and a row past that would be an orphan
-/// holding a live refresh token (security review F2).
+/// taken-over lease already wrote another. The session's deadline moves with the pair, as
+/// far as `super::deadline` lets it.
 pub async fn set_tokens(pool: &PgPool, id_hash: &[u8], seen_access_expires_at: i64, tokens: &NewTokens<'_>) -> Result<bool> {
 	let written = sqlx::query(
 		"UPDATE cabinet.sessions
-		 SET access_sealed = $3, access_expires_at = $4, refresh_sealed = $5, expires_at = LEAST(expires_at, $6), rotating_until = NULL
+		 SET access_sealed = $3, access_expires_at = $4, refresh_sealed = $5, expires_at = $6, rotating_until = NULL
 		 WHERE id_hash = $1 AND access_expires_at = $2",
 	)
 	.bind(id_hash)

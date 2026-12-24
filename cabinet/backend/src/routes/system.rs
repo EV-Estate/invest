@@ -31,7 +31,7 @@ pub async fn health(State(st): State<AppState>) -> Response {
 			// Log-then-withhold: a transport error can embed addresses, so the browser gets a
 			// fixed string.
 			tracing::warn!(core = ?core.map_err(|s| s.code()), store = ?store.err(), "health check failed");
-			(StatusCode::BAD_GATEWAY, Json(json!({ "ok": false, "error": "upstream unavailable" }))).into_response()
+			(StatusCode::BAD_GATEWAY, Json(json!({ "ok": false, "error": "upstream unavailable", "code": "upstream_failed" }))).into_response()
 		}
 	}
 }

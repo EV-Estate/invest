@@ -1539,6 +1539,70 @@
     "en": "Continue to sign in",
     "t": "Continuer vers la connexion"
   },
+  "auth.error.badReturn": {
+    "en": "That link does not lead to a page of the cabinet, so the sign-in was not started.",
+    "t": "Ce lien ne mène pas à une page du cabinet, la connexion n’a donc pas été lancée."
+  },
+  "auth.error.denied": {
+    "en": "Sign-in was cancelled, or this account is not active.",
+    "t": "La connexion a été annulée, ou ce compte n’est pas actif."
+  },
+  "auth.error.disabled": {
+    "en": "This account is suspended.",
+    "t": "Ce compte est suspendu."
+  },
+  "auth.error.exchange": {
+    "en": "We couldn't complete the sign-in. Please try again.",
+    "t": "Nous n’avons pas pu terminer la connexion. Veuillez réessayer."
+  },
+  "auth.error.failed": {
+    "en": "Sign-in failed. Please try again.",
+    "t": "La connexion a échoué. Veuillez réessayer."
+  },
+  "auth.error.internal": {
+    "en": "Something went wrong on our side. Please try again.",
+    "t": "Un problème est survenu de notre côté. Veuillez réessayer."
+  },
+  "auth.error.invalid": {
+    "en": "This sign-in link has expired or was already used. Please sign in again.",
+    "t": "Ce lien de connexion a expiré ou a déjà été utilisé. Veuillez vous reconnecter."
+  },
+  "auth.error.noAccess": {
+    "en": "This account has no access to EV Invest.",
+    "t": "Ce compte n’a pas accès à EV Invest."
+  },
+  "auth.error.notConfirmed": {
+    "en": "You did not confirm your sign-in in time, so nothing was sent. Please try again.",
+    "t": "Vous n’avez pas confirmé votre connexion à temps, rien n’a donc été envoyé. Veuillez réessayer."
+  },
+  "auth.error.otherAccount": {
+    "en": "You confirmed with another account. Please confirm with the account you are signed in to here.",
+    "t": "Vous avez confirmé avec un autre compte. Veuillez confirmer avec le compte connecté ici."
+  },
+  "auth.error.sessionEnded": {
+    "en": "Your session ended before you confirmed your sign-in. Please sign in and try again.",
+    "t": "Votre session a pris fin avant la confirmation de votre connexion. Veuillez vous connecter et réessayer."
+  },
+  "auth.error.unavailable": {
+    "en": "Sign-in is unavailable right now. Please try again in a minute.",
+    "t": "La connexion est indisponible pour le moment. Veuillez réessayer dans une minute."
+  },
+  "auth.sessionChanged": {
+    "en": "This page was reloaded because another account is signed in now: {account}.",
+    "t": "Cette page a été rechargée car un autre compte est maintenant connecté : {account}."
+  },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "La déconnexion a échoué. Veuillez réessayer."
+  },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Vous êtes toujours connecté. Réessayez dans une minute."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "La connexion est indisponible pour le moment"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Se connecter"
@@ -1730,6 +1794,10 @@
   "err.serverUnavailable": {
     "en": "The service is temporarily unavailable. Please try again.",
     "t": "Le service est temporairement indisponible. Veuillez réessayer."
+  },
+  "err.sessionChanged": {
+    "en": "Another account is signed in now. Check which account you are in, then try again.",
+    "t": "Un autre compte est maintenant connecté. Vérifiez quel compte vous utilisez, puis réessayez."
   },
   "err.sessionExpired": {
     "en": "Your session has ended. Sign in again to continue.",
@@ -2223,9 +2291,17 @@
     "en": "Revenue stats",
     "t": "Statistiques des revenus"
   },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Se déconnecter"
+  },
   "nav.support": {
     "en": "Support",
     "t": "Assistance"
+  },
+  "nav.switchAccount": {
+    "en": "Switch account",
+    "t": "Changer de compte"
   },
   "nav.users": {
     "en": "Users",

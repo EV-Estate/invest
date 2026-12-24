@@ -6,15 +6,19 @@ import { useT } from "@evinvest/i18n/react";
 import { Boxes, Home, Layers, LifeBuoy, LineChart, Percent, PiggyBank, Receipt, UserRound, Wallet, Shield } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { AppShell, BottomTabBar, Button, type NavGroup, type NavItem, ShellNav } from "@evinvest/uikit";
+import { AppShell, BottomTabBar, type NavGroup, type NavItem, ShellNav, TopBar } from "@evinvest/uikit";
 
+import { SessionChangedNotice } from "@/application/layout/session-changed-notice";
+import { SessionControl } from "@/application/layout/session-control";
 import { prefetchRoute } from "@/application/prefetch";
+import { AuthErrorNotice } from "@/features/auth";
+import { SignOutNotice } from "@/features/sign-out";
 import { allocationsResource } from "@/entities/fund/model/fund-resource";
-import { useSignInDialog } from "@/features/auth";
 import { meets, requirementOf } from "@/shared/config/route-permissions";
 import { SUPPORT_EMAIL } from "@/shared/config/support";
 import { useCabinetPathname } from "@/shared/lib/cabinet-route";
 import { useResource } from "@/shared/lib/resource";
+import { sessionUser } from "@/shared/lib/session-state";
 import { useSession } from "@/shared/lib/use-session";
 import { Link } from "@/shared/ui/cabinet-link";
 import { productGlyph } from "@/shared/ui/icons/products";
@@ -47,15 +51,13 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const t = useT();
   const pathname = useCabinetPathname();
   const session = useSession();
-  const dialog = useSignInDialog();
-  const guest = session !== null && !session.authenticated;
-  const isAdmin = session?.user?.isAdmin ?? false;
+  const isAdmin = sessionUser(session)?.isAdmin ?? false;
   // The open allocation registry, not a fixed list: a fund appears in the rail because an
   // operator registered and opened it. A failed read leaves the group out rather than
   // blocking the rail — the nav is not the place to surface an API error.
   const products = useResource(allocationsResource).data?.allocations ?? [];
 
-  const admin = ADMIN.map((item) => item(t)).filter((item) => session !== null && meets(requirementOf(item.href), session));
+  const admin = ADMIN.map((item) => item(t)).filter((item) => meets(requirementOf(item.href), session));
   const groups: NavGroup[] = [
     { id: "account", label: t("nav.group.fund", "Your account"), items: [portfolio(t), invest(t), wallet(t)] },
     ...(products.length > 0
@@ -103,16 +105,16 @@ export function AppFrame({ children }: { children: ReactNode }) {
           linkComponent={Link}
           onItemIntent={warm}
           header={<Logo className="h-6" />}
-          footer={
-            guest ? (
-              // A guest's way in, wherever they are: the same dialog every wall opens.
-              <Button type="button" variant="outline" className="w-full" onClick={dialog.show}>
-                {t("auth.wall.action", "Sign in")}
-              </Button>
-            ) : undefined
-          }
           labels={{ primary: t("nav.a11y.primary", "Primary"), footer: t("nav.a11y.secondary", "Secondary") }}
         />
+      }
+      topBar={<TopBar end={<SessionControl />} />}
+      banner={
+        <>
+          <SessionChangedNotice />
+          <AuthErrorNotice />
+          <SignOutNotice />
+        </>
       }
       tabBar={<BottomTabBar items={tabs} pathname={pathname} linkComponent={Link} onItemIntent={warm} labels={{ nav: t("nav.a11y.primary", "Primary") }} />}
     >

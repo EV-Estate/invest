@@ -9,6 +9,7 @@ import {
 
 import { useT } from "@evinvest/i18n/react";
 
+import { sessionUser } from "@/shared/lib/session-state";
 import { useSession } from "@/shared/lib/use-session";
 
 import { tips, type TipEntry, type TipKey } from "./catalog";
@@ -41,7 +42,7 @@ export function TipAnchor({ anchor, className }: TipAnchorProps) {
   const entry: TipEntry = tips[anchor];
 
   if (entry.roles) {
-    const role = session?.user?.role;
+    const role = sessionUser(session)?.role;
     if (!role || !entry.roles.includes(role)) return null;
   }
 

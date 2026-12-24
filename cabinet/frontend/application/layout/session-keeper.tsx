@@ -2,13 +2,11 @@
 
 // Keeps the signed-in shell signed in. Renders nothing.
 //
-// The shared access cookie carries a short-TTL JWT; the cookie the zone proxy gates on
-// outlives it by days (see `shared/lib/session.ts`). Without this, a tab left open — or
-// re-entered — past the access TTL renders the page and then fails every `/api/*` call
-// with `unauthenticated` until something happens to hit the shell session endpoint. So
-// this rotates the cookie on the cadence the TTL needs, and again whenever the tab comes
-// back to the user (a hidden tab's timers are throttled or frozen, so returning to it is
-// exactly when the cookie is most likely lapsed).
+// The tokens the BFF holds behind the session cookie are short-lived, and reading the session
+// endpoint is what renews them (see `shared/lib/session.ts`). So this reads it on the cadence
+// their TTL needs, and again whenever the tab comes back to the user: a hidden tab's timers
+// are throttled or frozen, so returning to it is exactly when the tokens have most likely
+// lapsed.
 //
 // A session the shell calls gone navigates nowhere: the reader stays on the page as a
 // guest, and the route gate walls off what their seat no longer holds.

@@ -2,7 +2,7 @@
 // gate and the console's nav read. Cosmetic: the BFF is the boundary, this only keeps a
 // page from firing requests that could only answer 401 or 403.
 
-import type { SessionInfo } from "@/shared/contracts/admin";
+import type { SessionState } from "@/shared/lib/session-state";
 
 /**
  * The permissions invest-core gates on (`invest_domain::authz`), as concierge resolves a
@@ -46,11 +46,9 @@ export function requirementOf(path: string): Requirement {
 }
 
 /** Whether `session` meets `requirement`. */
-export function meets(requirement: Requirement, session: SessionInfo): boolean {
+export function meets(requirement: Requirement, session: SessionState): boolean {
   if (requirement === null) return true;
-  // A suspended seat holds nothing (invest-core fails it closed); concierge says so as
-  // `disabled`. Any other word reads as active: the gate is cosmetic, the BFF decides.
-  if (!session.authenticated || session.user?.status === "disabled") return false;
+  if (session.status !== "active") return false;
   if (requirement.kind === "signedIn") return true;
   return requirement.permissions.some((permission) => session.permissions.includes(permission));
 }

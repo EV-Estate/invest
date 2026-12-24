@@ -24,7 +24,10 @@ use axum::{
 use evconcierge_client::{ClientTokens, ConciergeError, Me, PkceVerifier};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, postgres::PgPoolOptions};
-use tokio::{net::TcpListener, sync::OnceCell};
+use tokio::{
+	net::TcpListener,
+	sync::{OnceCell, Semaphore},
+};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::Code;
 use tower::ServiceExt;
@@ -36,7 +39,7 @@ use crate::{
 	cookies::CookieNames,
 	db, now_secs,
 	routes::router,
-	session::Sessions,
+	session::{Sessions, sign_in_tag},
 	state::{AppState, Grpc},
 };
 
@@ -49,32 +52,7 @@ pub const CSRF: &str = "csrf-token-value";
 pub const USER: Uuid = Uuid::from_u128(0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d);
 pub const INVESTOR: &[&str] = &["invest:self:invest"];
 pub const MANAGER: &[&str] = &["invest:self:invest", "invest:allocation:manage", "invest:valuation:post"];
-
-fn env(core: &str, database_url: &str) -> impl Fn(&str) -> Option<String> {
-	let (core, database_url) = (core.to_owned(), database_url.to_owned());
-	move |var: &str| -> Option<String> {
-		Some(match var {
-			"DATABASE_URL" => database_url.clone(),
-			"INVEST_CORE_GRPC_ADDR" => core.clone(),
-			"CONCIERGE_GRPC_ADDR" => "http://127.0.0.1:1".into(),
-			"CONCIERGE_CLIENT_SECRET" => "test-secret".into(),
-			"CONCIERGE_PUBLIC_ORIGIN" => "https://concierge.test".into(),
-			"CABINET_PUBLIC_ORIGIN" => ORIGIN.into(),
-			"APP_ENV" => "development".into(),
-			_ => return None,
-		})
-	}
-}
-
-fn state(core: &str, pool: PgPool, concierge: Arc<FakeConcierge>, database_url: &str) -> AppState {
-	let config = AppConfig::from_source(env(core, database_url)).expect("the test env loads");
-	AppState {
-		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
-		sessions: Arc::new(Sessions::new(pool, concierge)),
-		grpc: Grpc::connect_lazy(core).expect("build the lazy channel"),
-		config: Arc::new(config),
-	}
-}
+const SIGN_IN_PREFIX: &str = "invest_sign_in_";
 
 /// State whose every dependency is a black hole and dialled only when a handler asks: the
 /// probe tests' proof that the probe never asks.
@@ -87,9 +65,6 @@ pub fn unreachable_state() -> AppState {
 		.expect("a lazy pool over a well-formed URL");
 	state(BLACK_HOLE, pool, Arc::new(FakeConcierge::default()), NO_DATABASE)
 }
-
-// ── the fake concierge ──────────────────────────────────────────────────────────
-
 /// How the fake answers `RefreshClientToken`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Refresh {
@@ -98,30 +73,10 @@ pub enum Refresh {
 	Refuse,
 	Unavailable,
 }
-
-#[derive(Default)]
-struct Fake {
-	permissions: Vec<String>,
-	refresh: Refresh,
-	me_refused: bool,
-	/// The `token_version` `GetMe` reports: the account's revoke generation now.
-	token_version: u64,
-	/// The challenge the authorize URL carried; an exchange whose verifier does not answer
-	/// it is refused, as concierge does.
-	challenge: Option<String>,
-	/// How the next exchanges answer a confirmation (`max_age=0`): whose token, and the
-	/// `auth_time` in it. `None` issues the opaque tokens of an ordinary sign-in.
-	confirmation: Option<(Uuid, Option<i64>)>,
-	exchanges: usize,
-	refreshes: usize,
-	me_calls: usize,
-}
-
 /// concierge as the BFF sees it through [`IdentityPlane`]. Every token it issues belongs to
 /// [`USER`]; access tokens are numbered so a rotation is visible.
 #[derive(Default)]
 pub struct FakeConcierge(Mutex<Fake>);
-
 impl FakeConcierge {
 	fn with<T>(&self, f: impl FnOnce(&mut Fake) -> T) -> T {
 		f(&mut self.0.lock().expect("the fake's lock is never poisoned"))
@@ -138,6 +93,28 @@ impl FakeConcierge {
 	/// A "revoke all" at concierge: `GetMe` now reports `version`.
 	pub fn revoke_to(&self, version: u64) {
 		self.with(|f| f.token_version = version);
+	}
+
+	/// Refreshes wait from now on for a permit of the gate answered.
+	pub fn hold_refreshes(&self) -> Arc<Semaphore> {
+		let gate = Arc::new(Semaphore::new(0));
+		self.with(|f| f.refresh_gate = Some(gate.clone()));
+		gate
+	}
+
+	/// `GetMe` waits from now on for a permit of the gate answered.
+	pub fn hold_me(&self) -> Arc<Semaphore> {
+		let gate = Arc::new(Semaphore::new(0));
+		self.with(|f| f.me_gate = Some(gate.clone()));
+		gate
+	}
+
+	pub fn refresh_ttl(&self, secs: i64) {
+		self.with(|f| f.refresh_ttl = Some(secs));
+	}
+
+	pub fn stall_me(&self) {
+		self.with(|f| f.me_stalled = true);
 	}
 
 	pub fn refuse_me(&self) {
@@ -167,73 +144,6 @@ impl FakeConcierge {
 	}
 }
 
-fn issued(access_token: String) -> ClientTokens {
-	ClientTokens {
-		user_id: USER,
-		access_token,
-		access_expires_at: now_secs() + 300,
-		refresh_token: format!("refresh-{}", Uuid::new_v4()),
-		refresh_expires_at: now_secs() + 86_400,
-	}
-}
-
-#[async_trait]
-impl IdentityPlane for FakeConcierge {
-	async fn exchange_code(&self, code: &str, _redirect_uri: &str, verifier: &PkceVerifier) -> Result<ClientTokens, ConciergeError> {
-		let n = self.with(|f| {
-			f.exchanges += 1;
-			match &f.challenge {
-				Some(expected) if *expected != verifier.challenge() => Err(ConciergeError::Rejected {
-					code: Code::InvalidArgument,
-					message: "code_verifier does not match".into(),
-				}),
-				_ => Ok(f.exchanges),
-			}
-		})?;
-		if code == "spent" {
-			return Err(ConciergeError::Refused { code: Code::Unauthenticated });
-		}
-		if let Some((user, auth_time)) = self.with(|f| f.confirmation) {
-			return Ok(ClientTokens {
-				user_id: user,
-				..issued(confirmed_token(user, auth_time, &format!("exchanged-{n}")))
-			});
-		}
-		Ok(issued(format!("{ACCESS_TOKEN}-exchanged-{n}")))
-	}
-
-	async fn refresh(&self, _refresh_token: &str) -> Result<ClientTokens, ConciergeError> {
-		let (refresh, n) = self.with(|f| {
-			f.refreshes += 1;
-			(f.refresh, f.refreshes)
-		});
-		match refresh {
-			Refresh::Rotate => Ok(issued(format!("{ACCESS_TOKEN}-rotated-{n}"))),
-			Refresh::Refuse => Err(ConciergeError::Refused { code: Code::Unauthenticated }),
-			Refresh::Unavailable => Err(ConciergeError::Unavailable("concierge is down".into())),
-		}
-	}
-
-	async fn me(&self, _access_token: &str) -> Result<Me, ConciergeError> {
-		self.with(|f| {
-			f.me_calls += 1;
-			if f.me_refused {
-				return Err(ConciergeError::Refused { code: Code::Unauthenticated });
-			}
-			Ok(Me {
-				user_id: USER,
-				email: "investor@example.test".into(),
-				email_verified: true,
-				username: String::new(),
-				preferred_name: String::new(),
-				status: "active".into(),
-				token_version: f.token_version,
-				permissions: f.permissions.clone(),
-			})
-		})
-	}
-}
-
 /// A JWT-shaped token whose payload names `user` and, when given, `auth_time` — what the BFF
 /// reads of a confirmed sign-in. The signature part is `tag`, so two tokens differ.
 pub fn confirmed_token(user: Uuid, auth_time: Option<i64>, tag: &str) -> String {
@@ -243,25 +153,6 @@ pub fn confirmed_token(user: Uuid, auth_time: Option<i64>, tag: &str) -> String 
 	}
 	format!("h.{}.{tag}", base64url(claims.to_string().as_bytes()))
 }
-
-fn base64url(bytes: &[u8]) -> String {
-	const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-	let mut out = String::new();
-	for chunk in bytes.chunks(3) {
-		let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
-		for i in 0..=chunk.len() {
-			out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
-		}
-	}
-	out
-}
-
-// ── Postgres ────────────────────────────────────────────────────────────────────
-
-fn ci() -> bool {
-	std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-}
-
 /// This binary's database, provisioned once: `<DATABASE_URL's database>_cabinet`, dropped
 /// and re-created at the start of each run, then migrated. `None` (a skip) when
 /// `DATABASE_URL` is unset locally; a panic under CI.
@@ -277,33 +168,6 @@ pub async fn database_url() -> Option<String> {
 	static URL: OnceCell<String> = OnceCell::const_new();
 	Some(URL.get_or_init(|| provision(base)).await.clone())
 }
-
-async fn provision(base: String) -> String {
-	let (server, name) = base.rsplit_once('/').expect("DATABASE_URL names a database");
-	let name = name.split('?').next().unwrap_or(name);
-	assert!(
-		!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-		"DATABASE_URL must name a plain lowercase database (got {name:?}): it is spliced into DDL"
-	);
-	let clone = format!("{name}_cabinet");
-	let mut admin = PgConnection::connect(&format!("{server}/postgres")).await.expect("connect to the server's postgres database");
-	sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS {clone} WITH (FORCE)")))
-		.execute(&mut admin)
-		.await
-		.expect("drop the previous run's database");
-	sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {clone}")))
-		.execute(&mut admin)
-		.await
-		.expect("create this run's database");
-	let url = format!("{server}/{clone}");
-	let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connect to this run's database");
-	db::migrate(&pool).await.expect("apply the cabinet migrations");
-	pool.close().await;
-	url
-}
-
-// ── the harness ─────────────────────────────────────────────────────────────────
-
 /// Serve a stub invest-core on an ephemeral port, handing tonic the listener already held
 /// so a sibling test cannot be given the same port.
 pub async fn serve_core(router: tonic::transport::server::Router) -> SocketAddr {
@@ -314,13 +178,11 @@ pub async fn serve_core(router: tonic::transport::server::Router) -> SocketAddr 
 	});
 	addr
 }
-
 pub struct Harness {
 	pub app: Router,
 	pub state: AppState,
 	pub concierge: Arc<FakeConcierge>,
 }
-
 impl Harness {
 	/// The real router over a real `AppState`: Postgres, the fake concierge, and invest-core
 	/// at `core` (a stub, or a black hole for suites that never reach it). `None` when the
@@ -400,7 +262,6 @@ pub struct Signed {
 	/// The session cookie's value alone.
 	pub session: String,
 }
-
 /// A request as the cabinet's page sends it: the session cookie, its `Origin`, and — for a
 /// mutation — the CSRF header matching the cookie.
 pub fn request(method: &str, uri: &str, signed: Option<&Signed>, body: Option<&str>, csrf: bool) -> Request<Body> {
@@ -417,12 +278,10 @@ pub fn request(method: &str, uri: &str, signed: Option<&Signed>, body: Option<&s
 	}
 	.expect("build the request")
 }
-
 /// The `authorization` bearer the stub invest-core accepts — a seeded session's token.
 pub fn bearer_ok<T>(request: &tonic::Request<T>) -> bool {
 	request.metadata().get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {ACCESS_TOKEN}"))
 }
-
 /// Every `Set-Cookie` of a response, by name.
 pub fn set_cookies(headers: &axum::http::HeaderMap) -> HashMap<String, String> {
 	headers
@@ -432,3 +291,200 @@ pub fn set_cookies(headers: &axum::http::HeaderMap) -> HashMap<String, String> {
 		.filter_map(|c| c.split(';').next()?.split_once('=').map(|(n, v)| (n.to_owned(), v.to_owned())))
 		.collect()
 }
+/// The `state` a started sign-in put in the browser's cookie.
+pub fn sign_in_state(headers: &axum::http::HeaderMap) -> String {
+	let started = |(name, state): (String, String)| (name.starts_with(SIGN_IN_PREFIX) && !state.is_empty()).then_some(state);
+	set_cookies(headers).into_iter().find_map(started).expect("a sign-in cookie")
+}
+/// The cookie a browser carries for the sign-in of `state`, as its `Cookie` header has it.
+pub fn sign_in_cookie(state: &str) -> String {
+	format!("{SIGN_IN_PREFIX}{}={state}", sign_in_tag(state))
+}
+/// Whether the response dropped a sign-in cookie.
+pub fn spent_sign_in(headers: &axum::http::HeaderMap) -> bool {
+	set_cookies(headers).iter().any(|(name, value)| name.starts_with(SIGN_IN_PREFIX) && value.is_empty())
+}
+fn env(core: &str, database_url: &str) -> impl Fn(&str) -> Option<String> {
+	let (core, database_url) = (core.to_owned(), database_url.to_owned());
+	move |var: &str| -> Option<String> {
+		Some(match var {
+			"DATABASE_URL" => database_url.clone(),
+			"INVEST_CORE_GRPC_ADDR" => core.clone(),
+			"CONCIERGE_GRPC_ADDR" => "http://127.0.0.1:1".into(),
+			"CONCIERGE_CLIENT_SECRET" => "test-secret".into(),
+			"CONCIERGE_PUBLIC_ORIGIN" => "https://concierge.test".into(),
+			"CABINET_PUBLIC_ORIGIN" => ORIGIN.into(),
+			"APP_ENV" => "development".into(),
+			_ => return None,
+		})
+	}
+}
+
+fn state(core: &str, pool: PgPool, concierge: Arc<FakeConcierge>, database_url: &str) -> AppState {
+	let config = AppConfig::from_source(env(core, database_url)).expect("the test env loads");
+	AppState {
+		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
+		sessions: Arc::new(Sessions::new(pool, concierge)),
+		grpc: Grpc::connect_lazy(core).expect("build the lazy channel"),
+		config: Arc::new(config),
+	}
+}
+
+// ── the fake concierge ──────────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct Fake {
+	permissions: Vec<String>,
+	refresh: Refresh,
+	me_refused: bool,
+	/// The `token_version` `GetMe` reports: the account's revoke generation now.
+	token_version: u64,
+	/// The challenge the authorize URL carried; an exchange whose verifier does not answer
+	/// it is refused, as concierge does.
+	challenge: Option<String>,
+	/// How the next exchanges answer a confirmation (`max_age=0`): whose token, and the
+	/// `auth_time` in it. `None` issues the opaque tokens of an ordinary sign-in.
+	confirmation: Option<(Uuid, Option<i64>)>,
+	/// While set, a refresh is counted and then waits here for a permit: concierge being slow.
+	refresh_gate: Option<Arc<Semaphore>>,
+	/// How long the refresh tokens a refresh issues live; a day when unset.
+	refresh_ttl: Option<i64>,
+	/// The same for `GetMe`.
+	me_gate: Option<Arc<Semaphore>>,
+	/// `GetMe` answers nothing at all: concierge being slower than anyone waits.
+	me_stalled: bool,
+	exchanges: usize,
+	refreshes: usize,
+	me_calls: usize,
+}
+
+fn issued(access_token: String) -> ClientTokens {
+	ClientTokens {
+		user_id: USER,
+		access_token,
+		access_expires_at: now_secs() + 300,
+		refresh_token: format!("refresh-{}", Uuid::new_v4()),
+		refresh_expires_at: now_secs() + 86_400,
+	}
+}
+
+#[async_trait]
+impl IdentityPlane for FakeConcierge {
+	async fn exchange_code(&self, code: &str, _redirect_uri: &str, verifier: &PkceVerifier) -> Result<ClientTokens, ConciergeError> {
+		let n = self.with(|f| {
+			f.exchanges += 1;
+			match &f.challenge {
+				Some(expected) if *expected != verifier.challenge() => Err(ConciergeError::Rejected {
+					code: Code::InvalidArgument,
+					message: "code_verifier does not match".into(),
+				}),
+				_ => Ok(f.exchanges),
+			}
+		})?;
+		match code {
+			"spent" => return Err(ConciergeError::Refused { code: Code::Unauthenticated }),
+			"no-access" => return Err(ConciergeError::Refused { code: Code::PermissionDenied }),
+			"stalled" => std::future::pending().await,
+			"down" => return Err(ConciergeError::Unavailable("tcp connect error: 10.0.0.5:55670".into())),
+			"broken" => return Err(ConciergeError::InvalidResponse("a user id that is not a UUID".into())),
+			_ => {}
+		}
+		if let Some((user, auth_time)) = self.with(|f| f.confirmation) {
+			return Ok(ClientTokens {
+				user_id: user,
+				..issued(confirmed_token(user, auth_time, &format!("exchanged-{n}")))
+			});
+		}
+		Ok(issued(format!("{ACCESS_TOKEN}-exchanged-{n}")))
+	}
+
+	async fn refresh(&self, _refresh_token: &str) -> Result<ClientTokens, ConciergeError> {
+		let (refresh, n, gate, ttl) = self.with(|f| {
+			f.refreshes += 1;
+			(f.refresh, f.refreshes, f.refresh_gate.clone(), f.refresh_ttl.unwrap_or(86_400))
+		});
+		if let Some(gate) = gate {
+			gate.acquire().await.expect("the gate is never closed").forget();
+		}
+		match refresh {
+			Refresh::Rotate => Ok(ClientTokens {
+				refresh_expires_at: now_secs() + ttl,
+				..issued(format!("{ACCESS_TOKEN}-rotated-{n}"))
+			}),
+			Refresh::Refuse => Err(ConciergeError::Refused { code: Code::Unauthenticated }),
+			Refresh::Unavailable => Err(ConciergeError::Unavailable("concierge is down".into())),
+		}
+	}
+
+	async fn me(&self, _access_token: &str) -> Result<Me, ConciergeError> {
+		if self.with(|f| f.me_stalled) {
+			std::future::pending::<()>().await;
+		}
+		let gate = self.with(|f| {
+			f.me_calls += 1;
+			f.me_gate.clone()
+		});
+		if let Some(gate) = gate {
+			gate.acquire().await.expect("the gate is never closed").forget();
+		}
+		self.with(|f| {
+			if f.me_refused {
+				return Err(ConciergeError::Refused { code: Code::Unauthenticated });
+			}
+			Ok(Me {
+				user_id: USER,
+				email: "investor@example.test".into(),
+				email_verified: true,
+				username: String::new(),
+				preferred_name: String::new(),
+				status: "active".into(),
+				token_version: f.token_version,
+				permissions: f.permissions.clone(),
+			})
+		})
+	}
+}
+
+fn base64url(bytes: &[u8]) -> String {
+	const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	let mut out = String::new();
+	for chunk in bytes.chunks(3) {
+		let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+		for i in 0..=chunk.len() {
+			out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
+		}
+	}
+	out
+}
+
+// ── Postgres ────────────────────────────────────────────────────────────────────
+
+fn ci() -> bool {
+	std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
+}
+
+async fn provision(base: String) -> String {
+	let (server, name) = base.rsplit_once('/').expect("DATABASE_URL names a database");
+	let name = name.split('?').next().unwrap_or(name);
+	assert!(
+		!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+		"DATABASE_URL must name a plain lowercase database (got {name:?}): it is spliced into DDL"
+	);
+	let clone = format!("{name}_cabinet");
+	let mut admin = PgConnection::connect(&format!("{server}/postgres")).await.expect("connect to the server's postgres database");
+	sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS {clone} WITH (FORCE)")))
+		.execute(&mut admin)
+		.await
+		.expect("drop the previous run's database");
+	sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {clone}")))
+		.execute(&mut admin)
+		.await
+		.expect("create this run's database");
+	let url = format!("{server}/{clone}");
+	let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connect to this run's database");
+	db::migrate(&pool).await.expect("apply the cabinet migrations");
+	pool.close().await;
+	url
+}
+
+// ── the harness ─────────────────────────────────────────────────────────────────

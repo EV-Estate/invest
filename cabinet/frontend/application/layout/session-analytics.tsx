@@ -11,22 +11,23 @@
 //
 // The keeper's answers drive it, not a one-shot read: a sign-out reaching this tab from
 // another one resets the person, so the next account on this machine starts anonymous.
-// A session the shell could not confirm (`SESSION_UNAVAILABLE` — offline, 5xx) is neither
-// a sign-in nor a sign-out and changes nothing here.
+// A session that is not known (`loading`, or `unavailable` — offline, 5xx) is neither a
+// sign-in nor a sign-out and changes nothing here.
 
 import { useAnalytics } from "@evinvest/analytics/react";
 import { useEffect } from "react";
 
 import { ACTIVATION, identity, marked, once } from "@/shared/analytics";
-import { SESSION_UNAVAILABLE, useSession } from "@/shared/lib/use-session";
+import { sessionUser } from "@/shared/lib/session-state";
+import { useSession } from "@/shared/lib/use-session";
 
 export function SessionAnalytics() {
   const session = useSession();
   const capture = useAnalytics();
 
   useEffect(() => {
-    if (session === null || session === SESSION_UNAVAILABLE) return;
-    const userId = session.authenticated ? session.user?.userId : undefined;
+    if (session.status === "loading" || session.status === "unavailable") return;
+    const userId = sessionUser(session)?.userId;
     if (!userId) {
       identity.reset();
       return;

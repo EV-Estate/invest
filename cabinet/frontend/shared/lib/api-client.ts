@@ -16,18 +16,29 @@
 //     raced the pre-flight) refreshes the session and replays the request ONCE. Replaying
 //     is safe for mutations too: a 401 is only ever an auth verdict, raised by the BFF's
 //     gate before any upstream call (see backend/src/routes) or by the owning plane's own
-//     gate before it applies anything — never by a request that half-executed.
+//     gate before it applies anything — never by a request that half-executed. It is
+//     replayed for the SAME user only: another tab may have switched the account meanwhile,
+//     and one person's order must not be sent in another's name.
 //
-// Only a BFF that answers "genuinely signed out" ends as SessionExpiredError (the
-// keeper picks the same answer up and moves to /login). An unreachable session endpoint
-// is left as an ordinary failure, so a blip never bounces anyone out of the cabinet.
+// What the tab remembers cannot prove whose cookie the browser will attach: another tab may
+// have signed someone else in unheard. So every request also checks that the session cookie
+// is still the one the known user was read with (`sessionCookieMoved`), and a mutation takes
+// its CSRF header right after that check — the BFF refuses the pair if the cookie moves later.
+//
+// This is also the one place a 401 is handled. One that survives the heal ends the session
+// for the whole page (`expireSession`): the provider goes to guest once, however many
+// requests failed, and clears the caches; the request itself throws SessionExpiredError. A
+// known guest's requests are not sent at all — every BFF read needs a session. When the
+// session endpoint cannot answer, the 401 stays an ordinary failure: the tokens may only
+// have lapsed, and a blip must not sign anyone out.
 
 import type { Translate } from "@evinvest/i18n";
 
 import { apiPath } from "@/shared/config/base-path";
-import { csrfHeader } from "@/shared/lib/csrf-client";
+import { parseApiError, type ApiErrorCode } from "@/shared/contracts";
+import { csrfHeader, expectedUserHeader } from "@/shared/lib/csrf-client";
 import { replaying } from "@/shared/lib/replay";
-import { cachedSession, refreshIfStale, refreshSession, sessionGeneration } from "@/shared/lib/session";
+import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionCookieMoved, sessionGeneration, verifySession } from "@/shared/lib/session";
 import { wordFor } from "@/shared/lib/wire-words";
 
 /** The session is provably gone — offer sign-in, not a retry. */
@@ -37,6 +48,16 @@ export class SessionExpiredError extends Error {
   constructor() {
     super("Your session has ended. Sign in again to continue.");
     this.name = "SessionExpiredError";
+  }
+}
+
+/** Somebody else is signed in to this browser now, so the page no longer acts for its user. */
+export class SessionChangedError extends Error {
+  readonly status = 409;
+  readonly code = "err.sessionChanged" satisfies ErrorCode;
+  constructor() {
+    super("Another account is signed in now. Check which account you are in, then try again.");
+    this.name = "SessionChangedError";
   }
 }
 
@@ -65,6 +86,8 @@ export class RequestError extends Error {
      * here and could not be rendered at all. `{}` when the body was absent or not JSON.
      */
     readonly body: unknown = {},
+    /** The BFF's own word for the failure, for a caller that has to act on it. */
+    readonly apiCode: ApiErrorCode | null = null,
   ) {
     super(message);
     this.name = "RequestError";
@@ -80,7 +103,7 @@ export class RequestError extends Error {
  * a bug — degrades to the generic key rather than leaking a stack trace into the UI.
  */
 export function errorMessage(error: unknown, t: Translate): string {
-  if (error instanceof SessionExpiredError) return errorWords(t)[error.code];
+  if (error instanceof SessionExpiredError || error instanceof SessionChangedError) return errorWords(t)[error.code];
   // `wordFor`, not a bare index: `code` is typed, but any caller can cast into the
   // constructor, and an unknown code must still say its English message, never `undefined`.
   if (error instanceof RequestError) return (error.code && wordFor(errorWords(t), error.code)) || error.message;
@@ -106,6 +129,7 @@ export type ErrorCode =
   | "err.rateLimited"
   | "err.requestFailed"
   | "err.serverUnavailable"
+  | "err.sessionChanged"
   | "err.sessionExpired"
   | "err.unauthenticated"
   | "err.unparkDeclined"
@@ -125,6 +149,7 @@ const errorWords = (t: Translate): Record<ErrorCode, string> => ({
   "err.rateLimited": t("err.rateLimited", "Too many requests — give it a moment and try again."),
   "err.requestFailed": t("err.requestFailed", "Something went wrong on our side. Please try again."),
   "err.serverUnavailable": t("err.serverUnavailable", "The service is temporarily unavailable. Please try again."),
+  "err.sessionChanged": t("err.sessionChanged", "Another account is signed in now. Check which account you are in, then try again."),
   "err.sessionExpired": t("err.sessionExpired", "Your session has ended. Sign in again to continue."),
   "err.unauthenticated": t("err.unauthenticated", "We couldn't confirm your session. Reload the page or sign in again."),
   "err.unparkDeclined": t("err.unparkDeclined", "The hub declined the unpark."),
@@ -217,6 +242,23 @@ export function isVerificationRequired(error: unknown): boolean {
   return error instanceof RequestError && error.code === VERIFICATION_REQUIRED;
 }
 
+/**
+ * What the BFF writes for an answer its router gave without a body (`error.rs::coded`): the
+ * status's own name, which tells a reader nothing.
+ */
+const ROUTER_TEXTS: ReadonlySet<string> = new Set([
+  "bad request",
+  "unsupported media type",
+  "unprocessable entity",
+  "payload too large",
+  "not found",
+  "method not allowed",
+  "internal server error",
+  "bad gateway",
+  "service unavailable",
+  "gateway timeout",
+]);
+
 // Fallbacks when the response carries no `{ error }` body at all.
 function statusMessage(status: number): { code: ErrorCode; en: string } {
   if (status === 403) return { code: "err.forbidden", en: "You don't have access to this." };
@@ -230,34 +272,56 @@ function statusMessage(status: number): { code: ErrorCode; en: string } {
 export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}): Promise<T> {
   const { method = "GET", body } = req;
   const url = apiPath(path);
-  const init: RequestInit = {
+  const request = (): RequestInit => ({
     method,
-    headers:
-      body === undefined
-        ? { accept: "application/json", ...(method === "GET" ? {} : csrfHeader()) }
-        : { accept: "application/json", "content-type": "application/json", ...csrfHeader() },
+    headers: {
+      accept: "application/json",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(method === "GET" ? {} : { ...csrfHeader(), ...expectedUserHeader(sender) }),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  };
+  });
 
   // Pre-flight: rotate a cookie that is old enough to be at risk before spending the
   // request on it. Cheap — single-flight with every other session reader on the page.
+  const caller = currentUserId();
   await refreshIfStale();
+  await holdSession(caller);
+  const sender = currentUserId();
   const generation = sessionGeneration();
 
   // A rollout blip (502/503/504, dropped connection) is retried for reads only — a
   // mutation that half-executed must not run twice; the why lives in `./replay.ts`.
   const replayable = method === "GET";
-  let res = await replaying(() => send(url, init), replayable);
+  let res = await replaying(() => send(url, request()), replayable);
   if (res.status === 401) {
     // Heal: if the BFF already answered while this request was in flight, the replay
     // just uses the cookie that answer re-set; otherwise refresh first.
-    const session = sessionGeneration() > generation ? cachedSession() : await refreshSession();
-    if (session && !session.authenticated) throw new SessionExpiredError();
-    res = await replaying(() => send(url, init), replayable);
+    if (sessionGeneration() === generation) await refreshSession();
+    await holdSession(sender);
+    res = await replaying(() => send(url, request()), replayable);
+    if (res.status === 401 && sessionGeneration() !== generation) {
+      assertStill(sender);
+      // A cookie that moved during the replay is a newer session, and not the one refused.
+      if (!sessionCookieMoved()) expireSession();
+      throw new SessionExpiredError();
+    }
   }
+  const data: unknown = await res.json().catch(() => ({}));
+  const failure = res.ok ? null : parseApiError(data);
+  if (failure?.code === "user_mismatch") {
+    // The BFF has sent nothing on. What this page knows of the session is wrong, so it stops
+    // showing it until the BFF has said whose the session is.
+    verifySession();
+    await refreshSession();
+    throw new SessionChangedError();
+  }
+  // An answer that outlived its user reaches no screen and no cache. A read has no CSRF pair
+  // to bind it to a session, so its cookie is checked again too.
+  if (method === "GET") await holdSession(sender);
+  else assertStill(sender);
 
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
+  if (failure) {
     // A BFF string we recognise becomes a key; one we don't stays the backend's own
     // prose, unkeyed. No `{ error }` body at all falls back to the status.
     //
@@ -266,16 +330,37 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
     // truthy, so `??` would not fire, `detail.en` would be `undefined`, and the
     // banner would render empty — a silent blank alert for any BFF error string that
     // happens to name an Object.prototype member.
+    const { error, code } = failure;
     const known =
-      data.error !== undefined
-        ? Object.hasOwn(FRIENDLY, data.error)
-          ? FRIENDLY[data.error]
-          : undefined
-        : statusMessage(res.status);
-    const detail = known ?? { code: null, en: data.error as string };
-    throw new RequestError(detail.en, res.status, detail.code, data);
+      error === undefined || ROUTER_TEXTS.has(error) || code === "session_unavailable" || (code === "unavailable" && method !== "GET")
+        ? statusMessage(res.status)
+        : Object.hasOwn(FRIENDLY, error)
+          ? FRIENDLY[error]
+          : undefined;
+    const detail = known ?? { code: null, en: error ?? "" };
+    throw new RequestError(detail.en, res.status, detail.code, data, code);
   }
-  return data;
+  // The BFF's DTOs are mirrored by hand in `shared/contracts`; no check runs here.
+  return data as T;
+}
+
+/**
+ * Go on only as `userId`, with the session cookie that user was read with. A moved cookie is
+ * read once more, and again when that joined a read which had started before it moved.
+ */
+async function holdSession(userId: string | null): Promise<void> {
+  if (sessionCookieMoved()) await refreshSession();
+  if (sessionCookieMoved()) await refreshSession();
+  // Nobody can say whose cookie it is.
+  if (sessionCookieMoved()) throw new RequestError(SERVER_UNAVAILABLE_MESSAGE, 503, "err.serverUnavailable", {}, "session_unavailable");
+  assertStill(userId);
+}
+
+/** Refuse to go on for a guest, or for anyone but the user the request was made by. */
+function assertStill(userId: string | null): void {
+  const current = currentUserId();
+  if (currentSession().status === "guest" || (userId !== null && current === null)) throw new SessionExpiredError();
+  if (userId !== null && current !== userId) throw new SessionChangedError();
 }
 
 /** Network-level failure → the same friendly surface as an error response. */

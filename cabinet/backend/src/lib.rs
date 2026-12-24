@@ -1,3 +1,4 @@
+#![feature(default_field_values)]
 //! The invest cabinet's BFF (S2-13): the browser's only server at
 //! `invest.evinvest.ltd/cabinet/api/*`. It signs people in as concierge's relying party
 //! `invest`, keeps their session server-side (the `cabinet` schema of the `invest`

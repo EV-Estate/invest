@@ -1,7 +1,7 @@
 //! The invest cabinet BFF's composition root: read the config, dial Postgres (migrating
 //! the `cabinet` schema), concierge and invest-core, and serve HTTP until a signal.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use color_eyre::eyre::Context;
 use ev::error_monitoring::{self, Config as SentryConfig};
@@ -13,6 +13,11 @@ use invest_cabinet_backend::{
 	session::Sessions,
 	state::{AppState, Grpc},
 };
+
+/// How long a shutdown waits for session rotations nobody is waiting for: a call to concierge
+/// and the write after it, which is tried again for 12 s from the rotation's start. On top of
+/// the router's 15 s it stays under the kubelet's default 30 s grace period.
+const ROTATION_DRAIN: Duration = Duration::from_secs(12);
 
 // Sentry must be initialised before the async runtime starts — no `#[tokio::main]`.
 fn main() -> color_eyre::Result<()> {
@@ -93,14 +98,17 @@ async fn run(config: AppConfig) -> color_eyre::Result<()> {
 		config: Arc::new(config),
 	};
 
+	let sessions = state.sessions.clone();
+
 	let listener = tokio::net::TcpListener::bind(bind).await.context("failed to bind HTTP listener")?;
 	// Graceful on SIGTERM, which the kubelet sends on every rollout: the listener closes,
 	// in-flight requests finish (each bounded by the router's deadline), then the process
 	// exits; `terminationGracePeriodSeconds` is the SIGKILL backstop.
-	axum::serve(listener, routes::router(state))
-		.with_graceful_shutdown(shutdown_signal())
-		.await
-		.context("cabinet BFF HTTP server error")
+	let served = axum::serve(listener, routes::router(state)).with_graceful_shutdown(shutdown_signal()).await;
+	// A rotation whose request has gone is nobody's in-flight request, so `serve` does not
+	// wait for it.
+	sessions.settle(ROTATION_DRAIN).await;
+	served.context("cabinet BFF HTTP server error")
 }
 
 /// Resolve on the first of `SIGINT` or `SIGTERM`. A failed SIGTERM registration is logged

@@ -1,7 +1,8 @@
 //! The allocation console — the operator surface behind `/cabinet/api/admin/*`.
 //!
-//! Every handler is gated first by [`require_permission`] on an `invest:*` permission as
-//! concierge resolves the caller's seat, then forwards the caller's access token to
+//! Every handler is gated first on an `invest:*` permission as concierge resolves the caller's
+//! seat — a read by [`require_permission`], from a minute's cache; a mutation by
+//! [`authorize_console_mutation`], asked afresh — then forwards the caller's access token to
 //! invest-core, which re-checks the same permission against its own projection (defense
 //! in depth; a missing one surfaces as 403). Mutations verify CSRF and `Origin` first,
 //! as the investor routes do, so a forged request costs no session read and no `GetMe`. The gates mirror invest-core's: `invest:allocation:manage` everywhere
@@ -26,32 +27,19 @@ use crate::{
 	dto,
 	error::ApiError,
 	now_secs,
-	routes::{editable, parse_body, require_permission, require_permission_session, required, required_u32, verify_csrf},
+	routes::{authorize_console_mutation, editable, parse_body, require_permission, required, required_u32},
 	state::AppState,
 };
 
 /// The reserved allocation the platform's fee units and fee cash belong to (#245).
 const FEE_ALLOCATION: &str = "fee";
 
+/// The most holders the Revenue screen asks for: invest-core's ceiling, so its holders
+/// table is the whole cap table of `fee` for any roster the owners seat.
+const REVENUE_HOLDERS: u32 = 1000;
 #[derive(Deserialize)]
 pub struct FeeServiceQuery {
 	service: Option<String>,
-}
-
-fn bool_field(v: &Value, key: &str) -> bool {
-	v.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-/// A REQUIRED basis-point rate: `None` when the field is missing, or is not a whole
-/// non-negative number that fits a `u32`.
-///
-/// Deliberately not a defaulting missing-is-zero read, which is right for an optional
-/// knob and wrong for a price. A rate that arrives as `"200"`, as `2.5`, or not at all is
-/// a client that does not know what it is asking for, and coercing it to zero would set
-/// the fund to charge NOTHING while answering "saved". invest-core caps the value at
-/// 10000 bps; refusing a malformed one is this layer's half.
-fn rate_field(v: &Value, key: &str) -> Option<u32> {
-	required_u32(v, key)
 }
 
 /// `GET /cabinet/api/admin/fees/policies` — every fund's fee terms, for the fees table.
@@ -60,7 +48,6 @@ pub async fn list_fee_policies(State(st): State<AppState>, jar: Cookies) -> Resu
 	let list = st.grpc.fee_policies(&token).await.map_err(|s| ApiError::read(s, "fee policies unavailable"))?;
 	Ok(Json(list.into()))
 }
-
 /// `POST /cabinet/api/admin/fees/policy` — propose a change of a fund's terms.
 ///
 /// Every rate is required rather than patch-style optional. A fee schedule is read as a
@@ -73,12 +60,9 @@ pub async fn list_fee_policies(State(st): State<AppState>, jar: Cookies) -> Resu
 /// A change the owners decide also needs the requester's freshly confirmed sign-in (D24(1)).
 /// The session's confirmation, if it has one, goes to invest-core as `x-ev-user-token` and is
 /// spent; without one invest-core refuses such a change before writing it, and the answer is
-/// 403 `{"error":"reauth_required"}`, on which the cabinet starts `auth/reauth`.
+/// 403 `reauth_required`, on which the cabinet starts `auth/reauth`.
 pub async fn schedule_fee_policy(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FeePolicyChange>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let session = require_permission_session(&st, &jar, Permission::AllocationManage).await?;
+	let session = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?;
 	let v = parse_body(&body);
 	let (Some(service), Some(basis), Some(crystallization)) = (required(&v, "service"), required(&v, "basis"), required(&v, "crystallization")) else {
 		return Err(ApiError::BadRequest("service, basis and crystallization are required".into()));
@@ -113,35 +97,26 @@ pub async fn schedule_fee_policy(State(st): State<AppState>, jar: Cookies, heade
 	let change = st.grpc.schedule_fee_policy(&session.access_token, proof.as_deref(), req).await?;
 	Ok(Json(change.into()))
 }
-
 /// `POST /cabinet/api/admin/fees/policy/cancel` — withdraw a pending change of terms.
 pub async fn cancel_fee_policy_change(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FeePolicyChange>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(change_id)) = (required(&v, "service"), required(&v, "change_id")) else {
 		return Err(ApiError::BadRequest("service and change_id are required".into()));
 	};
 	Ok(Json(st.grpc.cancel_fee_policy_change(&token, &service, &change_id).await?.into()))
 }
-
 /// `POST /cabinet/api/admin/fees/policy/acknowledge-notices` — take responsibility for the holders
 /// of a scheduled change who could not be told, so a tightening binds over them. invest-core
 /// decides who may (the requester or an owner) and whether there is anything to acknowledge.
 pub async fn acknowledge_undelivered_notices(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FeePolicyChange>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(change_id)) = (required(&v, "service"), required(&v, "change_id")) else {
 		return Err(ApiError::BadRequest("service and change_id are required".into()));
 	};
 	Ok(Json(st.grpc.acknowledge_undelivered_notices(&token, &service, &change_id).await?.into()))
 }
-
 /// `GET /cabinet/api/admin/fees/changes?service=` — a fund's whole history of terms, newest first.
 pub async fn list_fee_policy_changes(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::FeePolicyChangeList>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
@@ -155,7 +130,6 @@ pub async fn list_fee_policy_changes(State(st): State<AppState>, jar: Cookies, Q
 		.map_err(|s| ApiError::read(s, "fee policy history unavailable"))?;
 	Ok(Json(list.into()))
 }
-
 /// `GET /cabinet/api/admin/fees/shares?service=` — uncollected fee units in one fund, and their value.
 pub async fn fee_shares(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::FeeShares>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
@@ -165,17 +139,13 @@ pub async fn fee_shares(State(st): State<AppState>, jar: Cookies, Query(q): Quer
 	let shares = st.grpc.fee_shares(&token, &service).await.map_err(|s| ApiError::read(s, "fee shares unavailable"))?;
 	Ok(Json(shares.into()))
 }
-
 /// `POST /cabinet/api/admin/fees/settle` — convert a fund's accumulated fee units into cash.
 ///
 /// Omitting `units` settles the whole balance, which is the ordinary end-of-period call.
 /// Refused rather than queued when the fund's claim cannot cover it on top of its queued
 /// redemptions — the manager is paid last.
 pub async fn settle_fee_shares(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FeeSettlement>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
 	let v = parse_body(&body);
 	// The key is the retry contract invest-core requires, as on `/allocations/issue`: the
 	// console makes one per submission and re-sends it on a timeout, so a double click
@@ -186,7 +156,6 @@ pub async fn settle_fee_shares(State(st): State<AppState>, jar: Cookies, headers
 	let settlement = st.grpc.settle_fee_shares(&token, &service, &required(&v, "units").unwrap_or_default(), &idempotency_key).await?;
 	Ok(Json(settlement.into()))
 }
-
 /// `GET /cabinet/api/admin/fees/assessments?service=` — every charge this fund has made.
 pub async fn fund_fee_assessments(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::FeeAssessmentList>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
@@ -200,19 +169,332 @@ pub async fn fund_fee_assessments(State(st): State<AppState>, jar: Cookies, Quer
 		.map_err(|s| ApiError::read(s, "fee assessments unavailable"))?;
 	Ok(Json(list.into()))
 }
-
 /// `GET /cabinet/api/admin/valuation/queue` — the cross-user redemption queue awaiting settle.
 pub async fn redemption_queue(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::RedemptionQueue>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
 	let queue = st.grpc.redemption_queue(&token).await.map_err(|s| ApiError::read(s, "redemption queue unavailable"))?;
 	Ok(Json(queue.into()))
 }
-
 /// `GET /cabinet/api/admin/allocations` — the full catalog, drafts and closed included.
 pub async fn list_allocations(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::AllocationList>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
 	let list = st.grpc.list_allocations(&token, true).await.map_err(|s| ApiError::read(s, "allocations unavailable"))?;
 	Ok(Json(list.into()))
+}
+/// `POST /cabinet/api/admin/allocations/register` — register a new investable product (`draft`).
+/// This is the only way a fund comes into existence.
+pub async fn register_allocation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(title)) = (required(&v, "service"), required(&v, "title")) else {
+		return Err(ApiError::BadRequest("service and title are required".into()));
+	};
+	let req = iv::RegisterAllocationRequest {
+		service,
+		title,
+		summary: required(&v, "summary").unwrap_or_default(),
+		// A registration creates the row, so there is no earlier pick that an absent
+		// field could destroy: "" is the wire's "chose nothing" and invest-core lands it on
+		// the default. Only `/update` needs presence.
+		icon: allocation_icon(&v)?.unwrap_or_default(),
+		// Empty is invest's own scope (invest-core decides); the console names one only for
+		// a product whose cash lives in another scope's compartments, as the panel's do.
+		scope: required(&v, "scope").unwrap_or_default(),
+	};
+	Ok(Json(st.grpc.register_allocation(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/update` — edit an allocation's presentation fields.
+pub async fn update_allocation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(title)) = (required(&v, "service"), required(&v, "title")) else {
+		return Err(ApiError::BadRequest("service and title are required".into()));
+	};
+	let req = iv::UpdateAllocationRequest {
+		service,
+		title,
+		summary: required(&v, "summary").unwrap_or_default(),
+		// `None` travels as an unset `optional` field, which invest-core reads as "leave the
+		// stored icon alone" — the whole reason this route can be called by a client that
+		// predates the field without quietly wiping an operator's choice.
+		icon: allocation_icon(&v)?,
+	};
+	Ok(Json(st.grpc.update_allocation(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/state` — open or close an allocation. Closing stops new
+/// subscriptions only; redemptions keep working so no investor is trapped.
+pub async fn set_allocation_state(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(state)) = (required(&v, "service"), required(&v, "state")) else {
+		return Err(ApiError::BadRequest("service and state are required".into()));
+	};
+	let req = iv::SetAllocationStateRequest { service, state };
+	Ok(Json(st.grpc.set_allocation_state(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/cap` — resize an allocation's authorised unit supply.
+/// Separate from `/update` because this one gates money: invest-core refuses a subscription
+/// that would carry the issued supply past it.
+pub async fn set_allocation_unit_cap(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(unit_cap)) = (required(&v, "service"), required(&v, "unit_cap")) else {
+		return Err(ApiError::BadRequest("service and unit_cap are required".into()));
+	};
+	let req = iv::SetAllocationUnitCapRequest { service, unit_cap };
+	Ok(Json(st.grpc.set_allocation_unit_cap(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/access` — set a product's default access level
+/// (`hidden` | `view` | `invest`). Orthogonal to `/state`: that says whether the product
+/// deals, this says with whom by default. Per-investor grants are untouched.
+pub async fn set_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let Some(service) = required(&v, "service") else {
+		return Err(ApiError::BadRequest("service is required".into()));
+	};
+	let access = allocation_access_level(&v, "access", false)?;
+	let req = iv::SetAllocationAccessRequest { service, access };
+	Ok(Json(st.grpc.set_allocation_access(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/backing` — declare what stands behind a product's units
+/// (`cash` | `in_kind`). Orthogonal to `/state` and `/access`: this decides only whether
+/// `Redeem` may pay cash out for the units. invest-core flips a product to `in_kind` on its
+/// own at the first mint; this is how an operator says the fund now holds cash for the
+/// units — or corrects a product back. Idempotent. The vocabulary is checked here, like
+/// an access level, so a typo is refused one hop away.
+pub async fn set_allocation_backing(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let Some(service) = required(&v, "service") else {
+		return Err(ApiError::BadRequest("service is required".into()));
+	};
+	let Some(backing) = required(&v, "backing") else {
+		return Err(ApiError::BadRequest(format!("backing is required — one of {}", wire_backing::ALL.join(", "))));
+	};
+	if !wire_backing::is_known(&backing) {
+		return Err(ApiError::BadRequest(format!("unknown backing '{backing}' — expected one of {}", wire_backing::ALL.join(", "))));
+	}
+	Ok(Json(st.grpc.set_allocation_backing(&token, &service, &backing).await?.into()))
+}
+/// `GET /cabinet/api/admin/allocations/grants?service=` — every investor raised above the
+/// product's default, with who granted it and when, each carrying the investor's email.
+///
+/// `email` stays `null`: an `invest` token opens concierge's `GetMe` and nothing else, so
+/// this BFF cannot name another person (see `dto::AllocationAccessGrant`).
+pub async fn list_allocation_access_grants(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::AllocationAccessGrantList>, ApiError> {
+	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let Some(service) = q.service.filter(|s| !s.trim().is_empty()) else {
+		return Err(ApiError::BadRequest("service is required".into()));
+	};
+	let list = st
+		.grpc
+		.list_allocation_access_grants(&token, &service)
+		.await
+		.map_err(|s| ApiError::read(s, "allocation access grants unavailable"))?;
+	Ok(Json(list.into()))
+}
+/// `POST /cabinet/api/admin/allocations/grants/grant` — raise one investor to `view` | `invest`
+/// on a product. A repeat for the same investor overwrites the level. `user_id` is the
+/// person's concierge user id.
+pub async fn grant_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::AllocationAccessGrant>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(user_id)) = (required(&v, "service"), required(&v, "user_id")) else {
+		return Err(ApiError::BadRequest("service and user_id are required".into()));
+	};
+	let level = allocation_access_level(&v, "level", true)?;
+	let req = iv::GrantAllocationAccessRequest { service, user_id, level };
+	Ok(Json(st.grpc.grant_allocation_access(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/grants/revoke` — take an investor's grant back; they
+/// fall to the product's default. Idempotent: revoking a grant that does not stand is
+/// still `ok`. Units they already hold are untouched and stay redeemable.
+pub async fn revoke_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(user_id)) = (required(&v, "service"), required(&v, "user_id")) else {
+		return Err(ApiError::BadRequest("service and user_id are required".into()));
+	};
+	st.grpc.revoke_allocation_access(&token, iv::RevokeAllocationAccessRequest { service, user_id }).await?;
+	Ok(Json(json!({ "ok": true })))
+}
+/// `POST /cabinet/api/admin/allocations/issue` — mint units in kind to a person, with no cash
+/// leg. Body: `service`, `units`, `idempotency_key`, `user_id` (the id the console
+/// carries — the concierge user id); `cost_basis` is optional and defaults to `units × NAV`.
+/// Only a person: the company is not a holder (#245), and the reserved allocations are
+/// seated through owners' approval, which invest does not serve yet (S2-6). The key is the retry contract — the
+/// console generates one per form submission and re-sends the same one on a timeout, so
+/// a double click lands one mint.
+pub async fn issue_units(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::UnitIssuance>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(user_id), Some(units), Some(idempotency_key)) = (required(&v, "service"), required(&v, "user_id"), required(&v, "units"), required(&v, "idempotency_key"))
+	else {
+		// invest-core refuses a request naming nobody too; answering here is one hop sooner.
+		return Err(ApiError::BadRequest("service, user_id, units and idempotency_key are required".into()));
+	};
+	let req = iv::IssueUnitsRequest {
+		service,
+		user_id,
+		units,
+		cost_basis: editable(&v, "cost_basis"),
+		idempotency_key,
+	};
+	Ok(Json(st.grpc.issue_units(&token, req).await?.into()))
+}
+/// `GET /cabinet/api/admin/allocations/holders?service=` — the product's cap table: the settled
+/// supply and every holder of it (people and the `fee` allocation), largest first.
+pub async fn list_unit_holders(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::UnitHolders>, ApiError> {
+	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let Some(service) = q.service.filter(|s| !s.trim().is_empty()) else {
+		return Err(ApiError::BadRequest("service is required".into()));
+	};
+	let holders = st.grpc.list_unit_holders(&token, &service).await.map_err(|s| ApiError::read(s, "unit holders unavailable"))?;
+	Ok(Json(holders.into()))
+}
+/// `POST /cabinet/api/admin/allocations/retire` — burn a holder's units with no cash leg, the
+/// reverse of `/allocations/issue`: the units leave the holder's account and the supply
+/// shrinks by the same amount. Body: `service`, `user_id`, `units`, `idempotency_key`;
+/// `cost_basis` is optional and defaults to `units × NAV`; `force` (default `false`) is the operator's
+/// explicit override to burn units out of a live product — without it invest-core answers
+/// 412 unless the allocation is `closed`. Answers the same `UnitIssuance` shape as a
+/// mint, with `source: "retire"` and positive `units`. The key is the same retry
+/// contract, in the same per-product key space as `/allocations/issue`.
+pub async fn retire_units(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::UnitIssuance>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(user_id), Some(units), Some(idempotency_key)) = (required(&v, "service"), required(&v, "user_id"), required(&v, "units"), required(&v, "idempotency_key"))
+	else {
+		// Same reason as the mint: a burn of nobody's units is a form never filled in.
+		return Err(ApiError::BadRequest("service, user_id, units and idempotency_key are required".into()));
+	};
+	let req = iv::RetireUnitsRequest {
+		service,
+		user_id,
+		units,
+		cost_basis: editable(&v, "cost_basis"),
+		idempotency_key,
+		force: bool_field(&v, "force"),
+	};
+	Ok(Json(st.grpc.retire_units(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/allocations/book` — replace a product's trading terms: whether its
+/// secondary book is open, the taker fee, the price tick, the lot size and how far past
+/// the best quote a market order may fill. Closing the book stops new orders; resting
+/// ones stay and may still be cancelled.
+///
+/// Read as a whole, like the fee schedule: `book_open` and `taker_fee_bps` must be
+/// present and well-typed, because a missing flag coerced to `false` would close a book
+/// the operator meant to leave open, and a missing fee read as zero would price the book
+/// at nothing while the console answers "saved". `price_tick` and `lot_size` may be left
+/// out (invest-core's defaults, `0.01` and `0.0001`); `market_slippage_bps` may be left out
+/// and is then zero, but if it is sent it has to be a whole number of bps.
+/// `allow_unbacked_trading` may be left out and is then `false` — the operator's
+/// acknowledgement that the book trades units the fund holds no cash for is given, never
+/// presumed; invest-core refuses to open an `in_kind` product's book without it.
+/// A `taker_fee_bps` above the one in force is a RISE: invest-core schedules it (the policy
+/// answers `pending_taker_fee_rise`) rather than applying it, and while the product has
+/// holders it refuses unless `acknowledge_undelivered_notices` is `true` — likewise given,
+/// never presumed.
+pub async fn set_book_policy(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::BookPolicy>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let v = parse_body(&body);
+	let Some(service) = required(&v, "service") else {
+		return Err(ApiError::BadRequest("service is required".into()));
+	};
+	let Some(book_open) = v.get("book_open").and_then(Value::as_bool) else {
+		return Err(ApiError::BadRequest("book_open is required and must be a boolean".into()));
+	};
+	let Some(taker_fee_bps) = required_u32(&v, "taker_fee_bps") else {
+		return Err(ApiError::BadRequest("taker_fee_bps is required and must be a whole number of basis points".into()));
+	};
+	let market_slippage_bps = match v.get("market_slippage_bps") {
+		None => 0,
+		Some(_) => required_u32(&v, "market_slippage_bps").ok_or_else(|| ApiError::BadRequest("market_slippage_bps must be a whole number of basis points".into()))?,
+	};
+	let req = iv::SetBookPolicyRequest {
+		service,
+		book_open,
+		taker_fee_bps,
+		price_tick: editable(&v, "price_tick"),
+		lot_size: editable(&v, "lot_size"),
+		market_slippage_bps,
+		allow_unbacked_trading: bool_field(&v, "allow_unbacked_trading"),
+		acknowledge_undelivered_notices: bool_field(&v, "acknowledge_undelivered_notices"),
+	};
+	Ok(Json(st.grpc.set_book_policy(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/valuation/post` — post a fund NAV, inside the move guard. There is no
+/// `override` in the body (banking#232): a mark the guard refuses needs the owners'
+/// approval, which moves to concierge (S2-6) and is not served here yet.
+pub async fn post_valuation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FundNav>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::ValuationPost).await?.access_token;
+	let v = parse_body(&body);
+	let (Some(service), Some(aum)) = (required(&v, "service"), required(&v, "aum")) else {
+		return Err(ApiError::BadRequest("service and aum are required".into()));
+	};
+	let req = iv::PostFundValuationRequest { service, aum };
+	Ok(Json(st.grpc.post_valuation(&token, req).await?.into()))
+}
+/// `POST /cabinet/api/admin/valuation/settle` — settle a queued redemption.
+pub async fn settle_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let Some(id) = required(&parse_body(&body), "redemption_id") else {
+		return Err(ApiError::BadRequest("redemption_id is required".into()));
+	};
+	Ok(Json(st.grpc.settle_redemption(&token, &id).await?.into()))
+}
+/// `POST /cabinet/api/admin/valuation/fail` — fail (void + refund units) a queued redemption.
+pub async fn fail_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
+	let token = authorize_console_mutation(&st, &jar, &headers, Permission::AllocationManage).await?.access_token;
+	let Some(id) = required(&parse_body(&body), "redemption_id") else {
+		return Err(ApiError::BadRequest("redemption_id is required".into()));
+	};
+	Ok(Json(st.grpc.fail_redemption(&token, &id).await?.into()))
+}
+/// `GET /cabinet/api/admin/allocations/treasury` — the "held through allocations" table
+/// (#36): one line per allocation, the hidden `fee` and `fund` included, each with its cash
+/// in banking, its supply, its price and its largest holders (invest-core's default count;
+/// `holder_count` says how many there are). Banking's own treasury is not invest's to show.
+pub async fn allocation_treasury(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::AllocationTreasuryList>, ApiError> {
+	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let table = st
+		.grpc
+		.allocation_treasury(&token, "", 0)
+		.await
+		.map_err(|s| ApiError::read(s, "allocation treasury unavailable"))?;
+	Ok(Json(table.into()))
+}
+/// `GET /cabinet/api/admin/revenue` — what the platform has earned: the reserved `fee`
+/// allocation's line of the treasury table (#245). Nothing pays it out from here.
+pub async fn fund_revenue(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::AllocationTreasury>, ApiError> {
+	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let unavailable = |s| ApiError::read(s, "fund revenue unavailable");
+	let table = st.grpc.allocation_treasury(&token, FEE_ALLOCATION, REVENUE_HOLDERS).await.map_err(unavailable)?;
+	// invest-core answers the named allocation or NOT_FOUND; an empty answer breaks that
+	// contract, and the screen is told the read failed rather than shown a blank line.
+	let fee = table
+		.allocations
+		.into_iter()
+		.find(|line| line.service == FEE_ALLOCATION)
+		.ok_or_else(|| unavailable(tonic::Status::internal("no fee line")))?;
+	Ok(Json(fee.into()))
+}
+fn bool_field(v: &Value, key: &str) -> bool {
+	v.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// A REQUIRED basis-point rate: `None` when the field is missing, or is not a whole
+/// non-negative number that fits a `u32`.
+///
+/// Deliberately not a defaulting missing-is-zero read, which is right for an optional
+/// knob and wrong for a price. A rate that arrives as `"200"`, as `2.5`, or not at all is
+/// a client that does not know what it is asking for, and coercing it to zero would set
+/// the fund to charge NOTHING while answering "saved". invest-core caps the value at
+/// 10000 bps; refusing a malformed one is this layer's half.
+fn rate_field(v: &Value, key: &str) -> Option<u32> {
+	required_u32(v, key)
 }
 
 /// The `icon` field of a register/update body, validated against the wire contract.
@@ -246,85 +528,6 @@ fn allocation_icon(v: &Value) -> Result<Option<String>, ApiError> {
 	}
 }
 
-/// `POST /cabinet/api/admin/allocations/register` — register a new investable product (`draft`).
-/// This is the only way a fund comes into existence.
-pub async fn register_allocation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(title)) = (required(&v, "service"), required(&v, "title")) else {
-		return Err(ApiError::BadRequest("service and title are required".into()));
-	};
-	let req = iv::RegisterAllocationRequest {
-		service,
-		title,
-		summary: required(&v, "summary").unwrap_or_default(),
-		// A registration creates the row, so there is no earlier pick that an absent
-		// field could destroy: "" is the wire's "chose nothing" and invest-core lands it on
-		// the default. Only `/update` needs presence.
-		icon: allocation_icon(&v)?.unwrap_or_default(),
-		// Empty is invest's own scope (invest-core decides); the console names one only for
-		// a product whose cash lives in another scope's compartments, as the panel's do.
-		scope: required(&v, "scope").unwrap_or_default(),
-	};
-	Ok(Json(st.grpc.register_allocation(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/update` — edit an allocation's presentation fields.
-pub async fn update_allocation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(title)) = (required(&v, "service"), required(&v, "title")) else {
-		return Err(ApiError::BadRequest("service and title are required".into()));
-	};
-	let req = iv::UpdateAllocationRequest {
-		service,
-		title,
-		summary: required(&v, "summary").unwrap_or_default(),
-		// `None` travels as an unset `optional` field, which invest-core reads as "leave the
-		// stored icon alone" — the whole reason this route can be called by a client that
-		// predates the field without quietly wiping an operator's choice.
-		icon: allocation_icon(&v)?,
-	};
-	Ok(Json(st.grpc.update_allocation(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/state` — open or close an allocation. Closing stops new
-/// subscriptions only; redemptions keep working so no investor is trapped.
-pub async fn set_allocation_state(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(state)) = (required(&v, "service"), required(&v, "state")) else {
-		return Err(ApiError::BadRequest("service and state are required".into()));
-	};
-	let req = iv::SetAllocationStateRequest { service, state };
-	Ok(Json(st.grpc.set_allocation_state(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/cap` — resize an allocation's authorised unit supply.
-/// Separate from `/update` because this one gates money: invest-core refuses a subscription
-/// that would carry the issued supply past it.
-pub async fn set_allocation_unit_cap(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(unit_cap)) = (required(&v, "service"), required(&v, "unit_cap")) else {
-		return Err(ApiError::BadRequest("service and unit_cap are required".into()));
-	};
-	let req = iv::SetAllocationUnitCapRequest { service, unit_cap };
-	Ok(Json(st.grpc.set_allocation_unit_cap(&token, req).await?.into()))
-}
-
 /// An access level a body named, checked against the wire vocabulary before invest-core
 /// sees it. `grantable` narrows to what a per-investor grant may carry (`view` |
 /// `invest`): `hidden` is a real level for the product's default and not for a grant,
@@ -340,291 +543,6 @@ fn allocation_access_level(v: &Value, key: &str, grantable: bool) -> Result<Stri
 		return Err(ApiError::BadRequest(format!("unknown access level '{level}' — expected one of {}", expected.join(", "))));
 	}
 	Ok(level)
-}
-
-/// `POST /cabinet/api/admin/allocations/access` — set a product's default access level
-/// (`hidden` | `view` | `invest`). Orthogonal to `/state`: that says whether the product
-/// deals, this says with whom by default. Per-investor grants are untouched.
-pub async fn set_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let Some(service) = required(&v, "service") else {
-		return Err(ApiError::BadRequest("service is required".into()));
-	};
-	let access = allocation_access_level(&v, "access", false)?;
-	let req = iv::SetAllocationAccessRequest { service, access };
-	Ok(Json(st.grpc.set_allocation_access(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/backing` — declare what stands behind a product's units
-/// (`cash` | `in_kind`). Orthogonal to `/state` and `/access`: this decides only whether
-/// `Redeem` may pay cash out for the units. invest-core flips a product to `in_kind` on its
-/// own at the first mint; this is how an operator says the fund now holds cash for the
-/// units — or corrects a product back. Idempotent. The vocabulary is checked here, like
-/// an access level, so a typo is refused one hop away.
-pub async fn set_allocation_backing(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Allocation>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let Some(service) = required(&v, "service") else {
-		return Err(ApiError::BadRequest("service is required".into()));
-	};
-	let Some(backing) = required(&v, "backing") else {
-		return Err(ApiError::BadRequest(format!("backing is required — one of {}", wire_backing::ALL.join(", "))));
-	};
-	if !wire_backing::is_known(&backing) {
-		return Err(ApiError::BadRequest(format!("unknown backing '{backing}' — expected one of {}", wire_backing::ALL.join(", "))));
-	}
-	Ok(Json(st.grpc.set_allocation_backing(&token, &service, &backing).await?.into()))
-}
-
-/// `GET /cabinet/api/admin/allocations/grants?service=` — every investor raised above the
-/// product's default, with who granted it and when, each carrying the investor's email.
-///
-/// `email` stays `null`: an `invest` token opens concierge's `GetMe` and nothing else, so
-/// this BFF cannot name another person (see `dto::AllocationAccessGrant`).
-pub async fn list_allocation_access_grants(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::AllocationAccessGrantList>, ApiError> {
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let Some(service) = q.service.filter(|s| !s.trim().is_empty()) else {
-		return Err(ApiError::BadRequest("service is required".into()));
-	};
-	let list = st
-		.grpc
-		.list_allocation_access_grants(&token, &service)
-		.await
-		.map_err(|s| ApiError::read(s, "allocation access grants unavailable"))?;
-	Ok(Json(list.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/grants/grant` — raise one investor to `view` | `invest`
-/// on a product. A repeat for the same investor overwrites the level. `user_id` is the
-/// person's concierge user id.
-pub async fn grant_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::AllocationAccessGrant>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(user_id)) = (required(&v, "service"), required(&v, "user_id")) else {
-		return Err(ApiError::BadRequest("service and user_id are required".into()));
-	};
-	let level = allocation_access_level(&v, "level", true)?;
-	let req = iv::GrantAllocationAccessRequest { service, user_id, level };
-	Ok(Json(st.grpc.grant_allocation_access(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/grants/revoke` — take an investor's grant back; they
-/// fall to the product's default. Idempotent: revoking a grant that does not stand is
-/// still `ok`. Units they already hold are untouched and stay redeemable.
-pub async fn revoke_allocation_access(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(user_id)) = (required(&v, "service"), required(&v, "user_id")) else {
-		return Err(ApiError::BadRequest("service and user_id are required".into()));
-	};
-	st.grpc.revoke_allocation_access(&token, iv::RevokeAllocationAccessRequest { service, user_id }).await?;
-	Ok(Json(json!({ "ok": true })))
-}
-
-/// `POST /cabinet/api/admin/allocations/issue` — mint units in kind to a person, with no cash
-/// leg. Body: `service`, `units`, `idempotency_key`, `user_id` (the id the console
-/// carries — the concierge user id); `cost_basis` is optional and defaults to `units × NAV`.
-/// Only a person: the company is not a holder (#245), and the reserved allocations are
-/// seated through owners' approval, which invest does not serve yet (S2-6). The key is the retry contract — the
-/// console generates one per form submission and re-sends the same one on a timeout, so
-/// a double click lands one mint.
-pub async fn issue_units(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::UnitIssuance>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(user_id), Some(units), Some(idempotency_key)) = (required(&v, "service"), required(&v, "user_id"), required(&v, "units"), required(&v, "idempotency_key"))
-	else {
-		// invest-core refuses a request naming nobody too; answering here is one hop sooner.
-		return Err(ApiError::BadRequest("service, user_id, units and idempotency_key are required".into()));
-	};
-	let req = iv::IssueUnitsRequest {
-		service,
-		user_id,
-		units,
-		cost_basis: editable(&v, "cost_basis"),
-		idempotency_key,
-	};
-	Ok(Json(st.grpc.issue_units(&token, req).await?.into()))
-}
-
-/// `GET /cabinet/api/admin/allocations/holders?service=` — the product's cap table: the settled
-/// supply and every holder of it (people and the `fee` allocation), largest first.
-pub async fn list_unit_holders(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::UnitHolders>, ApiError> {
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let Some(service) = q.service.filter(|s| !s.trim().is_empty()) else {
-		return Err(ApiError::BadRequest("service is required".into()));
-	};
-	let holders = st.grpc.list_unit_holders(&token, &service).await.map_err(|s| ApiError::read(s, "unit holders unavailable"))?;
-	Ok(Json(holders.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/retire` — burn a holder's units with no cash leg, the
-/// reverse of `/allocations/issue`: the units leave the holder's account and the supply
-/// shrinks by the same amount. Body: `service`, `user_id`, `units`, `idempotency_key`;
-/// `cost_basis` is optional and defaults to `units × NAV`; `force` (default `false`) is the operator's
-/// explicit override to burn units out of a live product — without it invest-core answers
-/// 412 unless the allocation is `closed`. Answers the same `UnitIssuance` shape as a
-/// mint, with `source: "retire"` and positive `units`. The key is the same retry
-/// contract, in the same per-product key space as `/allocations/issue`.
-pub async fn retire_units(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::UnitIssuance>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(user_id), Some(units), Some(idempotency_key)) = (required(&v, "service"), required(&v, "user_id"), required(&v, "units"), required(&v, "idempotency_key"))
-	else {
-		// Same reason as the mint: a burn of nobody's units is a form never filled in.
-		return Err(ApiError::BadRequest("service, user_id, units and idempotency_key are required".into()));
-	};
-	let req = iv::RetireUnitsRequest {
-		service,
-		user_id,
-		units,
-		cost_basis: editable(&v, "cost_basis"),
-		idempotency_key,
-		force: bool_field(&v, "force"),
-	};
-	Ok(Json(st.grpc.retire_units(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/allocations/book` — replace a product's trading terms: whether its
-/// secondary book is open, the taker fee, the price tick, the lot size and how far past
-/// the best quote a market order may fill. Closing the book stops new orders; resting
-/// ones stay and may still be cancelled.
-///
-/// Read as a whole, like the fee schedule: `book_open` and `taker_fee_bps` must be
-/// present and well-typed, because a missing flag coerced to `false` would close a book
-/// the operator meant to leave open, and a missing fee read as zero would price the book
-/// at nothing while the console answers "saved". `price_tick` and `lot_size` may be left
-/// out (invest-core's defaults, `0.01` and `0.0001`); `market_slippage_bps` may be left out
-/// and is then zero, but if it is sent it has to be a whole number of bps.
-/// `allow_unbacked_trading` may be left out and is then `false` — the operator's
-/// acknowledgement that the book trades units the fund holds no cash for is given, never
-/// presumed; invest-core refuses to open an `in_kind` product's book without it.
-/// A `taker_fee_bps` above the one in force is a RISE: invest-core schedules it (the policy
-/// answers `pending_taker_fee_rise`) rather than applying it, and while the product has
-/// holders it refuses unless `acknowledge_undelivered_notices` is `true` — likewise given,
-/// never presumed.
-pub async fn set_book_policy(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::BookPolicy>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let v = parse_body(&body);
-	let Some(service) = required(&v, "service") else {
-		return Err(ApiError::BadRequest("service is required".into()));
-	};
-	let Some(book_open) = v.get("book_open").and_then(Value::as_bool) else {
-		return Err(ApiError::BadRequest("book_open is required and must be a boolean".into()));
-	};
-	let Some(taker_fee_bps) = required_u32(&v, "taker_fee_bps") else {
-		return Err(ApiError::BadRequest("taker_fee_bps is required and must be a whole number of basis points".into()));
-	};
-	let market_slippage_bps = match v.get("market_slippage_bps") {
-		None => 0,
-		Some(_) => required_u32(&v, "market_slippage_bps").ok_or_else(|| ApiError::BadRequest("market_slippage_bps must be a whole number of basis points".into()))?,
-	};
-	let req = iv::SetBookPolicyRequest {
-		service,
-		book_open,
-		taker_fee_bps,
-		price_tick: editable(&v, "price_tick"),
-		lot_size: editable(&v, "lot_size"),
-		market_slippage_bps,
-		allow_unbacked_trading: bool_field(&v, "allow_unbacked_trading"),
-		acknowledge_undelivered_notices: bool_field(&v, "acknowledge_undelivered_notices"),
-	};
-	Ok(Json(st.grpc.set_book_policy(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/valuation/post` — post a fund NAV, inside the move guard. There is no
-/// `override` in the body (banking#232): a mark the guard refuses needs the owners'
-/// approval, which moves to concierge (S2-6) and is not served here yet.
-pub async fn post_valuation(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::FundNav>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::ValuationPost).await?;
-	let v = parse_body(&body);
-	let (Some(service), Some(aum)) = (required(&v, "service"), required(&v, "aum")) else {
-		return Err(ApiError::BadRequest("service and aum are required".into()));
-	};
-	let req = iv::PostFundValuationRequest { service, aum };
-	Ok(Json(st.grpc.post_valuation(&token, req).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/valuation/settle` — settle a queued redemption.
-pub async fn settle_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let Some(id) = required(&parse_body(&body), "redemption_id") else {
-		return Err(ApiError::BadRequest("redemption_id is required".into()));
-	};
-	Ok(Json(st.grpc.settle_redemption(&token, &id).await?.into()))
-}
-
-/// `POST /cabinet/api/admin/valuation/fail` — fail (void + refund units) a queued redemption.
-pub async fn fail_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let Some(id) = required(&parse_body(&body), "redemption_id") else {
-		return Err(ApiError::BadRequest("redemption_id is required".into()));
-	};
-	Ok(Json(st.grpc.fail_redemption(&token, &id).await?.into()))
-}
-
-/// The most holders the Revenue screen asks for: invest-core's ceiling, so its holders
-/// table is the whole cap table of `fee` for any roster the owners seat.
-const REVENUE_HOLDERS: u32 = 1000;
-
-/// `GET /cabinet/api/admin/allocations/treasury` — the "held through allocations" table
-/// (#36): one line per allocation, the hidden `fee` and `fund` included, each with its cash
-/// in banking, its supply, its price and its largest holders (invest-core's default count;
-/// `holder_count` says how many there are). Banking's own treasury is not invest's to show.
-pub async fn allocation_treasury(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::AllocationTreasuryList>, ApiError> {
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let table = st
-		.grpc
-		.allocation_treasury(&token, "", 0)
-		.await
-		.map_err(|s| ApiError::read(s, "allocation treasury unavailable"))?;
-	Ok(Json(table.into()))
-}
-
-/// `GET /cabinet/api/admin/revenue` — what the platform has earned: the reserved `fee`
-/// allocation's line of the treasury table (#245). Nothing pays it out from here.
-pub async fn fund_revenue(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::AllocationTreasury>, ApiError> {
-	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let unavailable = |s| ApiError::read(s, "fund revenue unavailable");
-	let table = st.grpc.allocation_treasury(&token, FEE_ALLOCATION, REVENUE_HOLDERS).await.map_err(unavailable)?;
-	// invest-core answers the named allocation or NOT_FOUND; an empty answer breaks that
-	// contract, and the screen is told the read failed rather than shown a blank line.
-	let fee = table
-		.allocations
-		.into_iter()
-		.find(|line| line.service == FEE_ALLOCATION)
-		.ok_or_else(|| unavailable(tonic::Status::internal("no fee line")))?;
-	Ok(Json(fee.into()))
 }
 
 #[cfg(test)]
@@ -643,7 +561,10 @@ mod admin_route_tests {
 	use tonic::{Code, Request as GrpcRequest, Response as GrpcResponse, Status, transport::Server};
 
 	use super::*;
-	use crate::routes::test_support::{CSRF, Harness, INVESTOR, MANAGER, Signed, USER, bearer_ok, request, serve_core};
+	use crate::routes::{
+		EXPECTED_USER,
+		test_support::{CSRF, Harness, INVESTOR, MANAGER, Signed, USER, bearer_ok, request, serve_core},
+	};
 
 	const SERVICE: &str = "quy-nhon";
 	const HOLDER: &str = "6f1c2a3e-0b4d-4c5e-8f9a-1b2c3d4e5f60";
@@ -1176,6 +1097,74 @@ mod admin_route_tests {
 		assert_eq!(f.h.concierge.me_calls(), 0);
 	}
 
+	/// A mutation is decided by what concierge says now. The console's reads have filled the
+	/// minute's cache with the old answer, and none of the three may act on it.
+	#[tokio::test]
+	async fn a_mutation_does_not_act_on_the_cached_principal() {
+		const VALUATION: &str = r#"{"service":"quy-nhon","aum":"1"}"#;
+		const SUBSCRIBE: &str = r#"{"service":"quy-nhon","amount":"250"}"#;
+		let cached = |f: Fixture| async move {
+			assert_eq!(f.send("GET", "/cabinet/api/admin/allocations", None, false).await.0, StatusCode::OK);
+			f
+		};
+
+		let Some(f) = fixture(Core::default(), MANAGER).await else { return };
+		let f = cached(f).await;
+		let read = f.core.calls();
+		f.h.concierge.grant(INVESTOR);
+		let (status, body) = f.send("POST", "/cabinet/api/admin/valuation/post", Some(VALUATION), true).await;
+		assert_eq!((status, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("forbidden")), "the grant was taken back");
+		assert_eq!(f.core.calls(), read, "nothing reached invest-core");
+		assert_eq!(
+			f.send("GET", "/cabinet/api/admin/allocations", None, false).await.0,
+			StatusCode::FORBIDDEN,
+			"the reads learn of it too"
+		);
+
+		for uri in ["/cabinet/api/funds/subscribe", "/cabinet/api/admin/valuation/post"] {
+			let Some(f) = fixture(Core::default(), MANAGER).await else { return };
+			let f = cached(f).await;
+			let read = f.core.calls();
+			f.h.concierge.refuse_me();
+			let (status, body) = f.send("POST", uri, Some(if uri.contains("funds") { SUBSCRIBE } else { VALUATION }), true).await;
+			assert_eq!(
+				(status, body["code"].as_str()),
+				(StatusCode::UNAUTHORIZED, Some("unauthenticated")),
+				"{uri}: signed out on evinvest.ltd"
+			);
+			assert_eq!(f.core.calls(), read, "{uri}: nothing reached invest-core");
+			assert_eq!(f.h.session_rows(&f.signed.session).await, 0, "{uri}: the session is over here too");
+		}
+	}
+
+	/// Another tab signed another user in: the page that still shows the first one names them,
+	/// and its mutation is not made in the second one's name.
+	#[tokio::test]
+	async fn a_mutation_from_a_page_of_another_user_is_refused() {
+		let Some(f) = fixture(Core::default(), MANAGER).await else { return };
+		let send = |uri: &str, body: &str, users: &[&str]| {
+			let mut req = request("POST", uri, Some(&f.signed), Some(body), true);
+			for user in users {
+				req.headers_mut().append(EXPECTED_USER, user.parse().unwrap());
+			}
+			f.h.send(req)
+		};
+		let own = USER.to_string();
+		for (uri, body) in [
+			("/cabinet/api/funds/subscribe", r#"{"service":"quy-nhon","amount":"250"}"#),
+			("/cabinet/api/admin/valuation/post", r#"{"service":"quy-nhon","aum":"1"}"#),
+		] {
+			for users in [&[HOLDER][..], &["not-a-user"], &[""], &[own.as_str(), HOLDER]] {
+				let (status, answer, _) = send(uri, body, users).await;
+				assert_eq!((status, answer["code"].as_str()), (StatusCode::CONFLICT, Some("user_mismatch")), "{uri} {users:?}");
+			}
+			assert_eq!(f.h.concierge.me_calls(), 0, "refused before concierge is asked");
+		}
+		assert_eq!(f.core.calls(), 0);
+		assert_eq!(f.h.session_rows(&f.signed.session).await, 1, "the session is the other user's and stays");
+		assert_eq!(send("/cabinet/api/funds/subscribe", r#"{"service":"quy-nhon","amount":"250"}"#, &[&own]).await.0, StatusCode::OK);
+	}
+
 	// ── fees ────────────────────────────────────────────────────────────────────
 
 	#[tokio::test]
@@ -1217,7 +1206,7 @@ mod admin_route_tests {
 		let Some(f) = fixture(core, MANAGER).await else { return };
 
 		let (status, body) = f.send("POST", "/cabinet/api/admin/fees/policy", Some(SCHEDULE), true).await;
-		assert_eq!((status, body), (StatusCode::FORBIDDEN, json!({ "error": "reauth_required" })));
+		assert_eq!((status, body), (StatusCode::FORBIDDEN, json!({ "error": "reauth_required", "code": "reauth_required" })));
 
 		f.h.confirm(&f.signed).await;
 		let (status, body) = f.send("POST", "/cabinet/api/admin/fees/policy", Some(SCHEDULE), true).await;

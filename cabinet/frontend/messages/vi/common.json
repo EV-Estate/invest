@@ -1539,6 +1539,70 @@
     "en": "Continue to sign in",
     "t": "Tiếp tục đăng nhập"
   },
+  "auth.error.badReturn": {
+    "en": "That link does not lead to a page of the cabinet, so the sign-in was not started.",
+    "t": "Liên kết này không dẫn đến trang nào của khu vực cá nhân nên việc đăng nhập chưa được bắt đầu."
+  },
+  "auth.error.denied": {
+    "en": "Sign-in was cancelled, or this account is not active.",
+    "t": "Bạn đã hủy đăng nhập hoặc tài khoản này chưa hoạt động."
+  },
+  "auth.error.disabled": {
+    "en": "This account is suspended.",
+    "t": "Tài khoản này đã bị tạm khóa."
+  },
+  "auth.error.exchange": {
+    "en": "We couldn't complete the sign-in. Please try again.",
+    "t": "Không thể hoàn tất đăng nhập. Vui lòng thử lại."
+  },
+  "auth.error.failed": {
+    "en": "Sign-in failed. Please try again.",
+    "t": "Đăng nhập không thành công. Vui lòng thử lại."
+  },
+  "auth.error.internal": {
+    "en": "Something went wrong on our side. Please try again.",
+    "t": "Đã xảy ra lỗi ở phía chúng tôi. Vui lòng thử lại."
+  },
+  "auth.error.invalid": {
+    "en": "This sign-in link has expired or was already used. Please sign in again.",
+    "t": "Liên kết đăng nhập này đã hết hạn hoặc đã được dùng. Vui lòng đăng nhập lại."
+  },
+  "auth.error.noAccess": {
+    "en": "This account has no access to EV Invest.",
+    "t": "Tài khoản này không có quyền truy cập EV Invest."
+  },
+  "auth.error.notConfirmed": {
+    "en": "You did not confirm your sign-in in time, so nothing was sent. Please try again.",
+    "t": "Bạn chưa xác nhận đăng nhập kịp thời nên chưa có gì được gửi đi. Vui lòng thử lại."
+  },
+  "auth.error.otherAccount": {
+    "en": "You confirmed with another account. Please confirm with the account you are signed in to here.",
+    "t": "Bạn đã xác nhận bằng tài khoản khác. Vui lòng xác nhận bằng tài khoản bạn đang đăng nhập tại đây."
+  },
+  "auth.error.sessionEnded": {
+    "en": "Your session ended before you confirmed your sign-in. Please sign in and try again.",
+    "t": "Phiên của bạn đã kết thúc trước khi bạn xác nhận đăng nhập. Vui lòng đăng nhập và thử lại."
+  },
+  "auth.error.unavailable": {
+    "en": "Sign-in is unavailable right now. Please try again in a minute.",
+    "t": "Hiện không thể đăng nhập. Vui lòng thử lại sau một phút."
+  },
+  "auth.sessionChanged": {
+    "en": "This page was reloaded because another account is signed in now: {account}.",
+    "t": "Trang này đã được tải lại vì hiện một tài khoản khác đang đăng nhập: {account}."
+  },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "Không thể đăng xuất. Vui lòng thử lại."
+  },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Bạn vẫn đang đăng nhập. Hãy thử lại sau một phút."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "Hiện không thể đăng nhập"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Đăng nhập"
@@ -1730,6 +1794,10 @@
   "err.serverUnavailable": {
     "en": "The service is temporarily unavailable. Please try again.",
     "t": "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại."
+  },
+  "err.sessionChanged": {
+    "en": "Another account is signed in now. Check which account you are in, then try again.",
+    "t": "Hiện một tài khoản khác đang đăng nhập. Hãy kiểm tra bạn đang dùng tài khoản nào rồi thử lại."
   },
   "err.sessionExpired": {
     "en": "Your session has ended. Sign in again to continue.",
@@ -2223,9 +2291,17 @@
     "en": "Revenue stats",
     "t": "Thống kê doanh thu"
   },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Đăng xuất"
+  },
   "nav.support": {
     "en": "Support",
     "t": "Hỗ trợ"
+  },
+  "nav.switchAccount": {
+    "en": "Switch account",
+    "t": "Đổi tài khoản"
   },
   "nav.users": {
     "en": "Users",

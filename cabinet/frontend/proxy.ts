@@ -6,7 +6,7 @@ import { isLocale, negotiate, type Locale } from "@evinvest/i18n";
 import { experiments } from "@/application/experiments";
 import { config as appConfig } from "@/config";
 import { isNonPagePath, localeRepairedPath } from "@/shared/config/base-path";
-import { COOKIES, isSessionId } from "@/shared/config/cookies";
+import { COOKIES } from "@/shared/config/cookies";
 import { contentSecurityPolicy, websocketOrigin } from "@/shared/config/security";
 import { decideSession } from "@/shared/lib/session-gate";
 
@@ -39,7 +39,6 @@ export async function proxy(req: NextRequest) {
   // can be tested, and the matcher only keeps this proxy off the asset hot path.
   if (isNonPagePath(pathname)) return NextResponse.next();
 
-  const signedIn = isSessionId(req.cookies.get(COOKIES.session)?.value);
   const locale = localeOf(pathname);
 
   // Per-request nonce: written onto the forwarded request headers so Next applies
@@ -73,7 +72,7 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  const redirect = decideSession({ pathname, search, locale, hasSession: signedIn });
+  const redirect = decideSession({ pathname, search, locale });
   if (redirect) {
     const url = req.nextUrl.clone();
     url.pathname = redirect.pathname;

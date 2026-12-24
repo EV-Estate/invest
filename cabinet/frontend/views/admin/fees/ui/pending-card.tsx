@@ -21,6 +21,7 @@ import { cn } from "@/shared/lib/cn";
 import { formatMoment } from "@/shared/lib/datetime";
 import { stripTransportPrefix } from "@/shared/lib/hub-refusal";
 import { revalidateTag } from "@/shared/lib/resource";
+import { sessionUser } from "@/shared/lib/session-state";
 import { useSession } from "@/shared/lib/use-session";
 import { changeStateLabel, changeStateTone } from "@/views/admin/fees/lib/format";
 import { receiptKind } from "@/views/admin/fees/lib/receipt";
@@ -41,7 +42,7 @@ export function PendingCard({ change, current, onCancelled }: { change: FeePolic
   const owners = change.requirement === "owner_consilium";
   // invest-core lets only the requester withdraw an owner-level change. While the session
   // is still loading the button stays: the hub's refusal is the fallback, not a blank card.
-  const me = useSession()?.user?.userId;
+  const me = sessionUser(useSession())?.userId;
   const othersChange = owners && me !== undefined && me.toLowerCase() !== change.requested_by.toLowerCase();
   // A product nobody holds binds at the request itself and the card lives for the minute
   // until the sweeper applies it — "holders have been notified" would name nobody.

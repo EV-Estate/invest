@@ -1539,6 +1539,70 @@
     "en": "Continue to sign in",
     "t": "Weiter zur Anmeldung"
   },
+  "auth.error.badReturn": {
+    "en": "That link does not lead to a page of the cabinet, so the sign-in was not started.",
+    "t": "Dieser Link führt zu keiner Seite des Cabinets, daher wurde die Anmeldung nicht gestartet."
+  },
+  "auth.error.denied": {
+    "en": "Sign-in was cancelled, or this account is not active.",
+    "t": "Die Anmeldung wurde abgebrochen, oder dieses Konto ist nicht aktiv."
+  },
+  "auth.error.disabled": {
+    "en": "This account is suspended.",
+    "t": "Dieses Konto ist gesperrt."
+  },
+  "auth.error.exchange": {
+    "en": "We couldn't complete the sign-in. Please try again.",
+    "t": "Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut."
+  },
+  "auth.error.failed": {
+    "en": "Sign-in failed. Please try again.",
+    "t": "Die Anmeldung ist fehlgeschlagen. Bitte versuche es erneut."
+  },
+  "auth.error.internal": {
+    "en": "Something went wrong on our side. Please try again.",
+    "t": "Bei uns ist etwas schiefgelaufen. Bitte versuche es erneut."
+  },
+  "auth.error.invalid": {
+    "en": "This sign-in link has expired or was already used. Please sign in again.",
+    "t": "Dieser Anmeldelink ist abgelaufen oder wurde schon verwendet. Bitte melde dich erneut an."
+  },
+  "auth.error.noAccess": {
+    "en": "This account has no access to EV Invest.",
+    "t": "Dieses Konto hat keinen Zugang zu EV Invest."
+  },
+  "auth.error.notConfirmed": {
+    "en": "You did not confirm your sign-in in time, so nothing was sent. Please try again.",
+    "t": "Du hast deine Anmeldung nicht rechtzeitig bestätigt, daher wurde nichts gesendet. Bitte versuche es erneut."
+  },
+  "auth.error.otherAccount": {
+    "en": "You confirmed with another account. Please confirm with the account you are signed in to here.",
+    "t": "Du hast mit einem anderen Konto bestätigt. Bitte bestätige mit dem Konto, mit dem du hier angemeldet bist."
+  },
+  "auth.error.sessionEnded": {
+    "en": "Your session ended before you confirmed your sign-in. Please sign in and try again.",
+    "t": "Deine Sitzung endete, bevor du deine Anmeldung bestätigt hast. Bitte melde dich an und versuche es erneut."
+  },
+  "auth.error.unavailable": {
+    "en": "Sign-in is unavailable right now. Please try again in a minute.",
+    "t": "Die Anmeldung ist gerade nicht verfügbar. Bitte versuche es in einer Minute erneut."
+  },
+  "auth.sessionChanged": {
+    "en": "This page was reloaded because another account is signed in now: {account}.",
+    "t": "Diese Seite wurde neu geladen, weil jetzt ein anderes Konto angemeldet ist: {account}."
+  },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "Die Abmeldung hat nicht geklappt. Bitte versuche es erneut."
+  },
+  "auth.unavailable.desc": {
+    "en": "You are still signed in. Try again in a minute.",
+    "t": "Du bist weiterhin angemeldet. Versuche es in einer Minute erneut."
+  },
+  "auth.unavailable.title": {
+    "en": "Sign-in is unavailable right now",
+    "t": "Die Anmeldung ist gerade nicht verfügbar"
+  },
   "auth.wall.action": {
     "en": "Sign in",
     "t": "Anmelden"
@@ -1730,6 +1794,10 @@
   "err.serverUnavailable": {
     "en": "The service is temporarily unavailable. Please try again.",
     "t": "Der Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es erneut."
+  },
+  "err.sessionChanged": {
+    "en": "Another account is signed in now. Check which account you are in, then try again.",
+    "t": "Jetzt ist ein anderes Konto angemeldet. Prüfe, welches Konto aktiv ist, und versuche es dann erneut."
   },
   "err.sessionExpired": {
     "en": "Your session has ended. Sign in again to continue.",
@@ -2223,9 +2291,17 @@
     "en": "Revenue stats",
     "t": "Ertragsstatistik"
   },
+  "nav.signOut": {
+    "en": "Sign out",
+    "t": "Abmelden"
+  },
   "nav.support": {
     "en": "Support",
     "t": "Hilfe"
+  },
+  "nav.switchAccount": {
+    "en": "Switch account",
+    "t": "Konto wechseln"
   },
   "nav.users": {
     "en": "Users",

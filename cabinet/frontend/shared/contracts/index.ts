@@ -5,6 +5,8 @@
 // change there is mirrored here in the same change. Snake_case; 64-bit values and
 // timestamps are strings. `/api/auth/session` alone is camelCase (`SessionInfo`).
 
+export type { ApiErrorCode } from "./error";
+export { parseApiError } from "./error";
 export type { AccruedFees, FundNavHistory, NavMark, ParticipationPoint, Position, PositionList, RedemptionList, Subscription, SubscriptionPhase, SubscriptionState } from "./funds";
 export { subscriptionPhase } from "./funds";
 

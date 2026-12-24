@@ -8,7 +8,8 @@
 //!                                  once, ExchangeCode(code, verifier) → a session row, the
 //!                                  session + CSRF cookies → 303 return_to
 //! *    /cabinet/api/*              the session read by the hash of its cookie; its access
-//!                                  token rotated when it is about to lapse
+//!                                  token rotated when it is about to lapse, which moves the
+//!                                  session's deadline ([`deadline`])
 //! POST /cabinet/api/auth/logout    CSRF + Origin; the session closed, the cookies cleared
 //! GET  /cabinet/api/auth/reauth    a signed-in browser confirms its sign-in for one owner-level
 //!                                  act: a sign-in row bound to the session → 302 concierge
@@ -32,9 +33,11 @@ use std::{
 };
 
 use color_eyre::eyre::{Report, eyre};
-use evconcierge_client::{Authorize, ClientTokens, ConciergeError, Me, PkceVerifier, random_state};
+use evconcierge_client::{Authorize, ClientTokens, ConciergeError, Me, PkceVerifier, Prompt, random_state};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::{sync::oneshot, task::JoinSet};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use self::seal::{TokenKey, Which};
@@ -43,13 +46,33 @@ use crate::concierge::IdentityPlane;
 /// How long a sign-in may take at concierge, Google and GitHub round trips included.
 pub const SIGN_IN_TTL_SECS: i64 = 600;
 
+/// A session unused for this long is over. concierge's window for a relying party's refresh
+/// token (`relying_party::REFRESH_TTL_SECS`); the shorter of the two binds.
+pub const SESSION_IDLE_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// A session ends this long after the sign-in, however much it is used. concierge's own cap
+/// (`relying_party::SESSION_MAX_SECS`); the shorter of the two binds.
+pub const SESSION_MAX_SECS: i64 = 30 * 24 * 60 * 60;
+
 /// An access token this close to its expiry is rotated before it is used: invest-core must
 /// never be handed one that lapses in flight.
 pub const REFRESH_AHEAD_SECS: i64 = 30;
 
+/// How long `GetMe` is trusted for the console's reads: a grant revoked at concierge closes
+/// the console at most this much later. invest-core re-checks every act against its own
+/// projection, so this bounds a screen, not an action.
+pub const ME_TTL: Duration = Duration::from_secs(60);
+/// How many book sockets one session may hold open: a terminal, a portfolio, a couple of
+/// tabs. Each holds an upstream stream at invest-core (security review F3).
+pub const MAX_SOCKETS_PER_SESSION: usize = 4;
 /// A replica's lease on a rotation. Longer than a call to concierge (5 s), so it lapses
 /// only when its holder is gone.
 const ROTATION_LEASE_SECS: i64 = 15;
+
+/// How long a rotated pair is tried again when the store fails to take it. Inside the lease:
+/// past that another replica may present the refresh token concierge has already spent.
+const ROTATION_STORE_FOR: Duration = Duration::from_secs(12);
+const ROTATION_STORE_RETRY: Duration = Duration::from_millis(250);
 
 /// How long a request waits for another replica's rotation before answering 503.
 const ROTATION_WAIT: Duration = Duration::from_secs(6);
@@ -66,11 +89,7 @@ const PROOF_MARGIN_SECS: i64 = 20;
 /// How far ahead of this clock concierge's `auth_time` may be (concierge's own allowance).
 const PROOF_SKEW_SECS: i64 = 30;
 
-/// How long `GetMe` is trusted for the console gates: a grant revoked at concierge closes
-/// the console at most this much later. invest-core re-checks every act against its own
-/// projection, so this bounds a screen, not an action.
-pub const ME_TTL: Duration = Duration::from_secs(60);
-
+type SocketCounts = Arc<Mutex<HashMap<SessionKey, usize>>>;
 /// Names a session without being its cookie: the SHA-256 of the cookie's value. A database
 /// leak yields hashes, not ids a browser could present.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -90,17 +109,11 @@ impl SessionKey {
 	}
 }
 
-fn digest(domain: &[u8], value: &str) -> [u8; 32] {
-	let mut h = Sha256::new();
-	h.update(domain);
-	h.update(value.as_bytes());
-	h.finalize().into()
+/// What tells one sign-in's cookie from another's: the start of its state's hash. The name
+/// gives nothing of the state away, and two tabs' sign-ins never share one.
+pub fn sign_in_tag(state: &str) -> String {
+	state_hash(state).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
-
-fn state_hash(state: &str) -> [u8; 32] {
-	digest(b"invest-cabinet/sign-in/v1/", state)
-}
-
 /// 256 random bits as 64 lowercase hex characters: session ids and CSRF tokens. Inside the
 /// frontend's `isSessionId` alphabet and length.
 pub fn random_token() -> Result<String, Report> {
@@ -108,7 +121,6 @@ pub fn random_token() -> Result<String, Report> {
 	getrandom::fill(&mut raw).map_err(|e| eyre!("the OS random source failed: {e}"))?;
 	Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
 }
-
 /// A live session: whose, and an access token good for at least [`REFRESH_AHEAD_SECS`].
 pub struct Session {
 	pub key: SessionKey,
@@ -116,29 +128,16 @@ pub struct Session {
 	pub access_token: String,
 	pub access_expires_at: i64,
 }
-
-impl std::fmt::Debug for Session {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("Session")
-			.field("user_id", &self.user_id)
-			.field("access_expires_at", &self.access_expires_at)
-			.finish_non_exhaustive()
-	}
-}
-
-/// A new session: the cookie values, shown to the browser once, and when the session ends.
+/// A new session: the cookie values, shown to the browser once.
 pub struct Opened {
 	pub cookie: String,
 	pub csrf: String,
-	pub expires_at: i64,
 }
-
 /// What the login hands the browser: the state for its cookie, and where to go.
 pub struct Begun {
 	pub state: String,
 	pub authorize_url: String,
 }
-
 /// A redeemed sign-in: the verifier to present with the code, and where the user was.
 pub struct Pending {
 	pub verifier: PkceVerifier,
@@ -146,7 +145,6 @@ pub struct Pending {
 	/// The session a confirmed sign-in is for; `None` for an ordinary sign-in.
 	pub reauth_for: Option<SessionKey>,
 }
-
 /// Why a confirmed sign-in was not kept as the session's proof.
 #[derive(Debug, thiserror::Error)]
 pub enum ProofError {
@@ -163,7 +161,6 @@ pub enum ProofError {
 	#[error(transparent)]
 	Internal(#[from] Report),
 }
-
 /// Why a request carries no usable session.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -179,31 +176,11 @@ pub enum SessionError {
 	#[error(transparent)]
 	Internal(#[from] Report),
 }
-
-/// How many book sockets one session may hold open: a terminal, a portfolio, a couple of
-/// tabs. Each holds an upstream stream at invest-core (security review F3).
-pub const MAX_SOCKETS_PER_SESSION: usize = 4;
-
-type SocketCounts = Arc<Mutex<HashMap<SessionKey, usize>>>;
-
 /// A session's place among its open sockets; given back on drop.
 pub struct SocketSlot {
 	counts: SocketCounts,
 	key: SessionKey,
 }
-
-impl Drop for SocketSlot {
-	fn drop(&mut self) {
-		let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-		if let Some(n) = counts.get_mut(&self.key) {
-			*n -= 1;
-			if *n == 0 {
-				counts.remove(&self.key);
-			}
-		}
-	}
-}
-
 /// Where the sign-in endpoints meet concierge and the `cabinet` tables.
 pub struct Sessions {
 	pool: PgPool,
@@ -211,15 +188,17 @@ pub struct Sessions {
 	sockets: SocketCounts,
 	/// One rotation per session at a time in this process; across replicas the row's lease.
 	rotations: Mutex<HashMap<SessionKey, Arc<tokio::sync::Mutex<()>>>>,
+	/// The rotations under way. They are not the request's: see [`Self::resolve`].
+	tasks: Mutex<JoinSet<()>>,
 	me: Mutex<HashMap<SessionKey, (Instant, Me)>>,
 }
-
 impl Sessions {
 	pub fn new(pool: PgPool, concierge: Arc<dyn IdentityPlane>) -> Self {
 		Self {
 			pool,
 			concierge,
 			rotations: Mutex::default(),
+			tasks: Mutex::default(),
 			me: Mutex::default(),
 			sockets: SocketCounts::default(),
 		}
@@ -240,7 +219,37 @@ impl Sessions {
 	/// Whether the session still stands — not closed, not past its deadline. A cheap read
 	/// for a socket's keepalive; it rotates nothing.
 	pub async fn is_live(&self, key: &SessionKey, now: i64) -> Result<bool, Report> {
-		Ok(store::get_session(&self.pool, key.as_bytes()).await?.is_some_and(|row| row.expires_at > now))
+		Ok(self.standing(key, now).await?.is_some())
+	}
+
+	/// Whose session it is, or `None` when it does not stand. Rotates nothing.
+	pub async fn standing(&self, key: &SessionKey, now: i64) -> Result<Option<Uuid>, Report> {
+		let row = store::get_session(&self.pool, key.as_bytes()).await?.filter(|row| row.expires_at > now);
+		Ok(row.map(|row| row.user_id))
+	}
+
+	/// Wait for the rotations still under way, for a shutdown: one cut between concierge's
+	/// answer and the store loses the pair, and the session with it. What is not done
+	/// `within` is dropped.
+	pub async fn settle(&self, within: Duration) {
+		let mut tasks = std::mem::take(&mut *self.tasks.lock().unwrap_or_else(PoisonError::into_inner));
+		let all = async {
+			while let Some(ended) = tasks.join_next().await {
+				report_task(ended);
+			}
+		};
+		if tokio::time::timeout(within, all).await.is_err() {
+			tracing::error!("session rotations were still running at the shutdown deadline; their sessions may be lost");
+		}
+	}
+
+	/// Run `work` as this store's own task rather than the caller's.
+	fn run(&self, work: impl Future<Output = ()> + Send + 'static) {
+		let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+		while let Some(ended) = tasks.try_join_next() {
+			report_task(ended);
+		}
+		tasks.spawn(work.in_current_span());
 	}
 
 	pub fn pool(&self) -> &PgPool {
@@ -251,12 +260,16 @@ impl Sessions {
 		self.concierge.as_ref()
 	}
 
-	/// A fresh state and PKCE verifier, recorded for the callback, and the authorize URL. With
-	/// `reauth_for`, the sign-in confirms that session's person again: concierge is asked to
-	/// make them sign in again (`max_age=0`) even when the evinvest.ltd session exists.
-	pub async fn begin(&self, authorize: SignInTarget<'_>, return_to: &str, reauth_for: Option<&SessionKey>, now: i64) -> Result<Begun, Report> {
+	/// A fresh state and PKCE verifier, recorded for the callback, and the authorize URL. For
+	/// [`Purpose::Confirm`] concierge is asked to make the person sign in again (`max_age=0`)
+	/// even when the evinvest.ltd session exists.
+	pub async fn begin(&self, authorize: SignInTarget<'_>, return_to: &str, purpose: Purpose<'_>, now: i64) -> Result<Begun, Report> {
 		let verifier = PkceVerifier::generate()?;
 		let state = random_state()?;
+		let (reauth_for, prompt) = match purpose {
+			Purpose::SignIn { prompt } => (None, prompt),
+			Purpose::Confirm(session) => (Some(session), None),
+		};
 		let session_hash = reauth_for.map(SessionKey::as_bytes);
 		store::insert_sign_in(&self.pool, &state_hash(&state), verifier.as_str(), return_to, session_hash, now + SIGN_IN_TTL_SECS).await?;
 		let mut authorize_url = Authorize {
@@ -265,10 +278,10 @@ impl Sessions {
 			redirect_uri: authorize.redirect_uri,
 			state: &state,
 			verifier: &verifier,
-			prompt: None,
+			prompt,
 		}
 		.url();
-		// `evconcierge_client` 0.3 has no `max_age`; the parameter is OIDC's, appended as is.
+		// `evconcierge_client` 0.5 has no `max_age`; the parameter is OIDC's, appended as is.
 		if reauth_for.is_some() {
 			authorize_url.push_str("&max_age=0");
 		}
@@ -345,12 +358,9 @@ impl Sessions {
 		let cookie = random_token()?;
 		let key = SessionKey::of_cookie(&cookie).ok_or_else(|| eyre!("a fresh session id is not one"))?;
 		let (access, refresh) = seal_pair(&TokenKey::of_cookie(&cookie)?, &key, tokens)?;
-		store::insert_session(&self.pool, key.as_bytes(), tokens.user_id, &new_tokens(&access, &refresh, tokens), now).await?;
-		Ok(Opened {
-			cookie,
-			csrf: random_token()?,
-			expires_at: tokens.refresh_expires_at,
-		})
+		let expires_at = deadline(now, now, tokens.refresh_expires_at);
+		store::insert_session(&self.pool, key.as_bytes(), tokens.user_id, &new_tokens(&access, &refresh, tokens, expires_at), now).await?;
+		Ok(Opened { cookie, csrf: random_token()? })
 	}
 
 	/// The session a cookie names, its access token rotated first when it is about to lapse.
@@ -361,7 +371,11 @@ impl Sessions {
 	/// rotated pair is written only over the pair the rotation started from. If an answer is
 	/// lost after concierge rotated, the next rotation presents a spent token and the
 	/// session closes: it fails closed, never open.
-	pub async fn resolve(&self, cookie: &str, now: i64) -> Result<Session, SessionError> {
+	///
+	/// So a rotation is this store's task, not the request's: a browser that hangs up, or the
+	/// router's deadline, drops the request, and the pair concierge already issued must be
+	/// stored all the same.
+	pub async fn resolve(self: &Arc<Self>, cookie: &str, now: i64) -> Result<Session, SessionError> {
 		let key = SessionKey::of_cookie(cookie).ok_or(SessionError::Missing)?;
 		let tokens = TokenKey::of_cookie(cookie)?;
 		let row = self.live_row(&key, now).await?;
@@ -370,19 +384,23 @@ impl Sessions {
 		}
 		let flight = {
 			let mut map = self.rotations.lock().unwrap_or_else(PoisonError::into_inner);
+			// A lock only the map holds has nobody rotating and nobody in line.
+			map.retain(|_, flight| Arc::strong_count(flight) > 1);
 			map.entry(key).or_default().clone()
 		};
-		let turn = flight.lock().await;
-		let result = self.rotate(key, &tokens).await;
-		drop(turn);
-		{
-			let mut map = self.rotations.lock().unwrap_or_else(PoisonError::into_inner);
-			// The map's clone and this one: nobody else is in line.
-			if Arc::strong_count(&flight) == 2 {
-				map.remove(&key);
+		// Taken here and given to the task: a request dropped while in line starts nothing,
+		// and one dropped later leaves the next in line waiting for the rotation it began.
+		let turn = flight.lock_owned().await;
+		let (done, answer) = oneshot::channel();
+		let sessions = Arc::clone(self);
+		self.run(async move {
+			let result = sessions.rotate(key, &tokens).await;
+			drop(turn);
+			if let Err(Err(SessionError::Internal(err))) = done.send(result) {
+				tracing::error!(error = ?err, "a session rotation failed after its request had gone");
 			}
-		}
-		result
+		});
+		answer.await.unwrap_or_else(|_| Err(SessionError::Internal(eyre!("a session rotation ended without an answer"))))
 	}
 
 	async fn live_row(&self, key: &SessionKey, now: i64) -> Result<store::SessionRow, SessionError> {
@@ -438,6 +456,7 @@ impl Sessions {
 			}
 			tokio::time::sleep(ROTATION_POLL).await;
 		};
+		let claimed = Instant::now();
 		let seen = row.access_expires_at;
 		let refresh_token = match tokens.open(Which::Refresh, key.as_bytes(), &row.refresh_sealed) {
 			Ok(token) => token,
@@ -452,7 +471,8 @@ impl Sessions {
 				let (access, refresh) = seal_pair(tokens, &key, &rotated)?;
 				// The cached answer describes the token being replaced.
 				self.forget_me(&key);
-				if !store::set_tokens(&self.pool, key.as_bytes(), seen, &new_tokens(&access, &refresh, &rotated)).await? {
+				let expires_at = deadline(row.created_at, crate::now_secs(), rotated.refresh_expires_at);
+				if !self.store_rotated(&key, seen, &new_tokens(&access, &refresh, &rotated, expires_at), claimed).await? {
 					// The lease was taken over while concierge answered: that holder's pair,
 					// from the same refresh token, is the one concierge keeps.
 					tracing::warn!(user_id = %row.user_id, "a session was rotated twice; keeping the row's pair");
@@ -479,6 +499,23 @@ impl Sessions {
 				} else {
 					Err(SessionError::Internal(Report::new(err).wrap_err("rotating a session")))
 				}
+			}
+		}
+	}
+
+	/// Write the pair of a rotation `claimed` then. The old refresh token is spent by now, so a
+	/// pair lost to a short fault of the store would have the next rotation present it again,
+	/// and concierge revoke the family as stolen. The write is conditional on the pair it
+	/// replaces, so one that did land is not repeated.
+	async fn store_rotated(&self, key: &SessionKey, seen: i64, pair: &store::NewTokens<'_>, claimed: Instant) -> Result<bool, Report> {
+		//LOOP: ends with the first answer of the store, or ROTATION_STORE_FOR after the claim.
+		loop {
+			match store::set_tokens(&self.pool, key.as_bytes(), seen, pair).await {
+				Err(err) if claimed.elapsed() < ROTATION_STORE_FOR => {
+					tracing::warn!(error = ?err, "a rotated session was not stored; trying again");
+					tokio::time::sleep(ROTATION_STORE_RETRY).await;
+				}
+				answer => return answer,
 			}
 		}
 	}
@@ -552,11 +589,59 @@ impl Sessions {
 	}
 }
 
+/// What a round trip to concierge is for.
+#[derive(Clone, Copy)]
+pub enum Purpose<'a> {
+	SignIn {
+		prompt: Option<Prompt>,
+	},
+	/// This session's person confirms their sign-in for one owner-level act (D24(1)).
+	/// concierge refuses a `prompt` beside `max_age`, so it takes none.
+	Confirm(&'a SessionKey),
+}
 /// The fixed half of an authorize request: who signs in, and where concierge returns.
 pub struct SignInTarget<'a> {
 	pub concierge_origin: &'a str,
 	pub client_id: &'a str,
 	pub redirect_uri: &'a str,
+}
+fn digest(domain: &[u8], value: &str) -> [u8; 32] {
+	let mut h = Sha256::new();
+	h.update(domain);
+	h.update(value.as_bytes());
+	h.finalize().into()
+}
+
+fn state_hash(state: &str) -> [u8; 32] {
+	digest(b"invest-cabinet/sign-in/v1/", state)
+}
+
+/// When a session opened at `opened_at` and last rotated `now` ends: with the refresh token
+/// concierge issued, and never past this side's own limits. Only a rotation moves it, and an
+/// access token lives minutes, so the last rotation stands for the last use.
+fn deadline(opened_at: i64, now: i64, refresh_expires_at: i64) -> i64 {
+	refresh_expires_at.min(now + SESSION_IDLE_SECS).min(opened_at + SESSION_MAX_SECS)
+}
+
+impl std::fmt::Debug for Session {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Session")
+			.field("user_id", &self.user_id)
+			.field("access_expires_at", &self.access_expires_at)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for SocketSlot {
+	fn drop(&mut self) {
+		let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+		if let Some(n) = counts.get_mut(&self.key) {
+			*n -= 1;
+			if *n == 0 {
+				counts.remove(&self.key);
+			}
+		}
+	}
 }
 
 fn seal_pair(key: &TokenKey, session: &SessionKey, tokens: &ClientTokens) -> Result<(Vec<u8>, Vec<u8>), Report> {
@@ -566,12 +651,18 @@ fn seal_pair(key: &TokenKey, session: &SessionKey, tokens: &ClientTokens) -> Res
 	))
 }
 
-fn new_tokens<'a>(access: &'a [u8], refresh: &'a [u8], tokens: &ClientTokens) -> store::NewTokens<'a> {
+fn report_task(ended: Result<(), tokio::task::JoinError>) {
+	if let Err(err) = ended {
+		tracing::error!(error = %err, "a session rotation did not run to its end");
+	}
+}
+
+fn new_tokens<'a>(access: &'a [u8], refresh: &'a [u8], tokens: &ClientTokens, expires_at: i64) -> store::NewTokens<'a> {
 	store::NewTokens {
 		access_sealed: access,
 		access_expires_at: tokens.access_expires_at,
 		refresh_sealed: refresh,
-		expires_at: tokens.refresh_expires_at,
+		expires_at,
 	}
 }
 
@@ -587,6 +678,25 @@ mod tests {
 		assert!(SessionKey::of_cookie(&id.to_uppercase()).is_none(), "ids are lowercase hex");
 		assert!(SessionKey::of_cookie("short").is_none());
 		assert!(SessionKey::of_cookie(&format!("{}g", &id[..63])).is_none());
+	}
+
+	#[test]
+	fn a_session_ends_at_the_nearest_of_the_three_limits() {
+		const DAY: i64 = 86_400;
+		let opened = 1_800_000_000;
+		assert_eq!(deadline(opened, opened, opened + 7 * DAY), opened + 7 * DAY);
+		assert_eq!(deadline(opened, opened + 5 * DAY, opened + 12 * DAY), opened + 12 * DAY, "use slides it");
+		assert_eq!(deadline(opened, opened + 5 * DAY, opened + 6 * DAY), opened + 6 * DAY, "never past concierge's own");
+		assert_eq!(deadline(opened, opened + 5 * DAY, opened + 90 * DAY), opened + 12 * DAY, "idle, whatever concierge allows");
+		assert_eq!(deadline(opened, opened + 28 * DAY, opened + 35 * DAY), opened + 30 * DAY, "absolute, however much it is used");
+	}
+
+	#[test]
+	fn a_sign_in_cookie_is_named_by_the_hash_of_its_state() {
+		let tag = sign_in_tag("state-a");
+		assert_eq!((tag.len(), tag.bytes().all(|b| b.is_ascii_hexdigit())), (16, true));
+		assert_eq!(tag, sign_in_tag("state-a"));
+		assert_ne!(tag, sign_in_tag("state-b"));
 	}
 
 	#[test]

@@ -1,6 +1,7 @@
 use axum::{
 	Json,
-	http::StatusCode,
+	body::Body,
+	http::{HeaderValue, StatusCode, header},
 	response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -8,15 +9,44 @@ use tonic::{Code, Status};
 
 use crate::session::SessionError;
 
-/// The BFF's HTTP error surface. Renders as `{ "error": <message> }` with a status
-/// mapped from the upstream gRPC code — matching the frontend's `httpStatusFor` /
-/// `errorDetail` helpers.
+/// Every `code` an error of this BFF may carry. The frontend's contract: add, never rename.
+pub const CODES: [&str; 19] = [
+	"bad_request",
+	"conflict",
+	"csrf",
+	"failed_precondition",
+	"forbidden",
+	"internal",
+	"method_not_allowed",
+	"not_found",
+	"not_implemented",
+	"payload_too_large",
+	"rate_limited",
+	"reauth_required",
+	"session_unavailable",
+	"timeout",
+	"too_many_feeds",
+	"unauthenticated",
+	"unavailable",
+	"upstream_failed",
+	"user_mismatch",
+];
+
+/// How invest-core starts the message of a refusal only a confirmed sign-in cures
+/// (`fee_approvals::REAUTH_REQUIRED` in invest-core).
+const REAUTH_REQUIRED: &str = "reauth_required:";
+/// The BFF's HTTP error surface. Renders as `{ "error": <message>, "code": <code> }` with a
+/// status mapped from the upstream gRPC code. `error` is prose and may change; `code` is the
+/// contract, one of [`CODES`].
 #[derive(Debug)]
 pub enum ApiError {
 	/// No valid session (401).
 	Unauthenticated,
 	/// CSRF double-submit or `Origin` check failed (403).
 	Csrf,
+	/// The page acts for another user than the session's (409): another tab changed the
+	/// account. Nothing was sent.
+	UserMismatch,
 	/// Client input rejected before any upstream call (400).
 	BadRequest(String),
 	/// The caller holds as many of a bounded resource as one session may — book sockets (429).
@@ -47,6 +77,20 @@ impl ApiError {
 	}
 }
 
+/// Give an error the router or an extractor answered in plain text, or with no body at all,
+/// the shape of an [`ApiError`]. One that is JSON already is a handler's and stays.
+pub async fn coded(response: Response) -> Response {
+	let status = response.status();
+	let is_json = response.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+	if !(status.is_client_error() || status.is_server_error()) || is_json {
+		return response;
+	}
+	let (mut parts, _) = response.into_parts();
+	parts.headers.remove(header::CONTENT_LENGTH);
+	parts.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+	let message = status.canonical_reason().unwrap_or("request failed").to_lowercase();
+	Response::from_parts(parts, Body::from(json!({ "error": message, "code": code_for(status) }).to_string()))
+}
 /// Codes invest-core uses for client-correctable conditions, whose `message()` is safe to
 /// relay verbatim to the browser. Everything else (Internal/Unknown/Unavailable/DataLoss
 /// and transport errors) is replaced with a generic string so internal detail never leaks.
@@ -55,6 +99,27 @@ fn client_safe(code: Code) -> bool {
 		code,
 		Code::InvalidArgument | Code::FailedPrecondition | Code::AlreadyExists | Code::NotFound | Code::PermissionDenied | Code::ResourceExhausted
 	)
+}
+
+/// The code of an error known only by its status: an upstream refusal, or an answer of the
+/// router's own (an unknown path, a deadline, a query that does not parse).
+fn code_for(status: StatusCode) -> &'static str {
+	match status {
+		StatusCode::UNAUTHORIZED => "unauthenticated",
+		StatusCode::FORBIDDEN => "forbidden",
+		StatusCode::NOT_FOUND => "not_found",
+		StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+		StatusCode::CONFLICT => "conflict",
+		StatusCode::PRECONDITION_FAILED => "failed_precondition",
+		StatusCode::PAYLOAD_TOO_LARGE => "payload_too_large",
+		StatusCode::TOO_MANY_REQUESTS => "rate_limited",
+		StatusCode::NOT_IMPLEMENTED => "not_implemented",
+		StatusCode::BAD_GATEWAY => "upstream_failed",
+		StatusCode::SERVICE_UNAVAILABLE => "unavailable",
+		StatusCode::GATEWAY_TIMEOUT => "timeout",
+		status if status.is_client_error() => "bad_request",
+		_ => "internal",
+	}
 }
 
 /// gRPC status code → HTTP status (mirrors `httpStatusFor` in the old TS BFF).
@@ -87,10 +152,6 @@ impl From<SessionError> for ApiError {
 	}
 }
 
-/// How invest-core starts the message of a refusal only a confirmed sign-in cures
-/// (`fee_approvals::REAUTH_REQUIRED` in invest-core).
-const REAUTH_REQUIRED: &str = "reauth_required:";
-
 impl From<Status> for ApiError {
 	fn from(s: Status) -> Self {
 		if s.code() == Code::FailedPrecondition && s.message().starts_with(REAUTH_REQUIRED) {
@@ -102,18 +163,22 @@ impl From<Status> for ApiError {
 
 impl IntoResponse for ApiError {
 	fn into_response(self) -> Response {
-		let (status, message) = match self {
-			ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated".to_string()),
-			ApiError::Csrf => (StatusCode::FORBIDDEN, "csrf".to_string()),
-			ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
-			ApiError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too many open book feeds".to_string()),
-			ApiError::ReauthRequired => (StatusCode::FORBIDDEN, "reauth_required".to_string()),
-			ApiError::SessionUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "sign-in is unavailable, try again".to_string()),
+		let (status, code, message) = match self {
+			ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated", "unauthenticated".to_string()),
+			ApiError::Csrf => (StatusCode::FORBIDDEN, "csrf", "csrf".to_string()),
+			ApiError::UserMismatch => (StatusCode::CONFLICT, "user_mismatch", "another account is signed in now; reload the page".to_string()),
+			ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, "bad_request", m),
+			ApiError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too_many_feeds", "too many open book feeds".to_string()),
+			ApiError::ReauthRequired => (StatusCode::FORBIDDEN, "reauth_required", "reauth_required".to_string()),
+			ApiError::SessionUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "session_unavailable", "sign-in is unavailable, try again".to_string()),
 			ApiError::Internal(report) => {
 				tracing::error!(error = ?report, "internal error behind a cabinet request");
-				(StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+				(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error".to_string())
 			}
-			ApiError::ReadFailed { code, message } => (http_status_for(code), message),
+			ApiError::ReadFailed { code, message } => {
+				let status = http_status_for(code);
+				(status, code_for(status), message)
+			}
 			ApiError::Grpc(s) => {
 				// Only codes invest-core uses to express client-correctable conditions carry their
 				// `message()` through to the browser; the rest (Internal/Unknown/Unavailable/
@@ -126,10 +191,11 @@ impl IntoResponse for ApiError {
 					tracing::warn!(code = ?s.code(), message = %s.message(), "upstream error withheld from client");
 					"request failed".to_string()
 				};
-				(http_status_for(s.code()), detail)
+				let status = http_status_for(s.code());
+				(status, code_for(status), detail)
 			}
 		};
-		(status, Json(json!({ "error": message }))).into_response()
+		(status, Json(json!({ "error": message, "code": code }))).into_response()
 	}
 }
 
@@ -145,6 +211,40 @@ mod tests {
 		let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
 		let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 		(status, body["error"].as_str().unwrap().to_string())
+	}
+
+	/// The frontend acts on `code`, so each error's is pinned and every one is in the contract.
+	#[tokio::test]
+	async fn every_error_carries_its_code() {
+		let grpc = |code| ApiError::Grpc(Status::new(code, "detail"));
+		let cases = [
+			(ApiError::Unauthenticated, 401, "unauthenticated"),
+			(ApiError::Csrf, 403, "csrf"),
+			(ApiError::UserMismatch, 409, "user_mismatch"),
+			(ApiError::BadRequest("size is required".into()), 400, "bad_request"),
+			(ApiError::TooMany, 429, "too_many_feeds"),
+			(ApiError::ReauthRequired, 403, "reauth_required"),
+			(ApiError::SessionUnavailable, 503, "session_unavailable"),
+			(ApiError::Internal(color_eyre::eyre::eyre!("the store")), 500, "internal"),
+			(ApiError::read(Status::not_found("x"), "book unavailable"), 404, "not_found"),
+			(grpc(Code::Unauthenticated), 401, "unauthenticated"),
+			(grpc(Code::PermissionDenied), 403, "forbidden"),
+			(grpc(Code::InvalidArgument), 400, "bad_request"),
+			(grpc(Code::AlreadyExists), 409, "conflict"),
+			(grpc(Code::FailedPrecondition), 412, "failed_precondition"),
+			(grpc(Code::ResourceExhausted), 429, "rate_limited"),
+			(grpc(Code::Unavailable), 503, "unavailable"),
+			(grpc(Code::DeadlineExceeded), 504, "timeout"),
+			(grpc(Code::Unimplemented), 501, "not_implemented"),
+			(grpc(Code::Internal), 502, "upstream_failed"),
+		];
+		for (err, status, code) in cases {
+			let resp = err.into_response();
+			assert_eq!(resp.status().as_u16(), status, "{code}");
+			let body: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+			assert_eq!(body["code"], code);
+			assert!(CODES.contains(&code), "{code} is part of the contract");
+		}
 	}
 
 	#[tokio::test]
