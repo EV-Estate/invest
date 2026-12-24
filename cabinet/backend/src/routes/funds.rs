@@ -8,13 +8,18 @@ use axum::{
 	http::HeaderMap,
 };
 use invest_contracts::invest::v1 as iv;
+use invest_domain::{
+	error::{DomainError, RefusalCode},
+	request_key::RequestKey,
+};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{
 	cookies::Cookies,
 	dto,
 	error::ApiError,
-	routes::{authorize_cancel, authorize_mutation, parse_body, require_token, required},
+	routes::{authorize_cancel, authorize_mutation, book::PageQuery, parse_body, require_token, required},
 	state::AppState,
 };
 
@@ -117,35 +122,66 @@ pub async fn list_positions(State(st): State<AppState>, jar: Cookies) -> Result<
 	Ok(Json(list.into()))
 }
 
-/// `GET /api/funds/redemptions` — the caller's redemptions, newest first.
-pub async fn list_redemptions(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::RedemptionList>, ApiError> {
+/// `GET /api/funds/redemptions?limit=&cursor=` — the caller's redemptions, newest first.
+pub async fn list_redemptions(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::RedemptionList>, ApiError> {
 	let token = require_token(&st, &jar).await?;
-	let list = st.grpc.list_redemptions(&token).await.map_err(|s| ApiError::read(s, "redemptions unavailable"))?;
+	let (limit, cursor) = q.page();
+	let list = st.grpc.list_redemptions(&token, limit, cursor).await.map_err(|s| ApiError::read(s, "redemptions unavailable"))?;
 	Ok(Json(list.into()))
 }
 
-/// `POST /api/funds/subscribe` — a gated mutation: subscribe free balance into a fund (mint units).
+/// `GET /api/funds/subscriptions?limit=&cursor=` — the caller's subscriptions in every state,
+/// newest first. The answer to a subscribe is often `reserved`; this is where its end shows.
+pub async fn list_subscriptions(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::SubscriptionList>, ApiError> {
+	let token = require_token(&st, &jar).await?;
+	let (limit, cursor) = q.page();
+	let list = st
+		.grpc
+		.list_subscriptions(&token, limit, cursor)
+		.await
+		.map_err(|s| ApiError::read(s, "subscriptions unavailable"))?;
+	Ok(Json(list.into()))
+}
+
+/// `GET /api/funds/fees?limit=&cursor=` — the caller's own fee statement, newest first.
+pub async fn list_fees(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::FeeAssessmentList>, ApiError> {
+	let token = require_token(&st, &jar).await?;
+	let (limit, cursor) = q.page();
+	let list = st.grpc.list_fee_assessments(&token, limit, cursor).await.map_err(|s| ApiError::read(s, "fees unavailable"))?;
+	Ok(Json(list.into()))
+}
+
+/// `POST /api/funds/subscribe` — a gated mutation: subscribe free balance into a fund (mint
+/// units). Body `{service, amount, idempotency_key}`; a retry with the same key answers the
+/// subscription the key already names.
 pub async fn subscribe(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Subscription>, ApiError> {
 	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(amount)) = (required(&v, "service"), required(&v, "amount")) else {
 		return Err(ApiError::BadRequest("service and amount are required".into()));
 	};
-	let req = iv::SubscribeRequest { service, amount };
+	let req = iv::SubscribeRequest {
+		service,
+		amount,
+		idempotency_key: idempotency_key(&v)?,
+	};
 	Ok(Json(st.grpc.subscribe(&token, req).await?.into()))
 }
-
 /// `POST /api/funds/redeem` — a gated mutation: redeem units back to cash (accept-and-queue).
+/// Body `{service, units, idempotency_key}`, keyed as [`subscribe`] is.
 pub async fn redeem(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
 	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let v = parse_body(&body);
 	let (Some(service), Some(units)) = (required(&v, "service"), required(&v, "units")) else {
 		return Err(ApiError::BadRequest("service and units are required".into()));
 	};
-	let req = iv::RedeemRequest { service, units };
+	let req = iv::RedeemRequest {
+		service,
+		units,
+		idempotency_key: idempotency_key(&v)?,
+	};
 	Ok(Json(st.grpc.redeem(&token, req).await?.into()))
 }
-
 /// `POST /api/funds/redemptions/cancel` — cancel a still-queued redemption: the units come back.
 /// Behind [`authorize_cancel`], as invest-core admits a suspended caller here too.
 pub async fn cancel_redemption(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Redemption>, ApiError> {
@@ -154,4 +190,13 @@ pub async fn cancel_redemption(State(st): State<AppState>, jar: Cookies, headers
 		return Err(ApiError::BadRequest("redemption_id is required".into()));
 	};
 	Ok(Json(st.grpc.cancel_redemption(&token, &redemption_id).await?.into()))
+}
+/// The key of a money request. Required and checked here: invest-core still takes a request
+/// without one, and its retry would buy or redeem a second time.
+fn idempotency_key(body: &Value) -> Result<String, ApiError> {
+	let Some(key) = required(body, "idempotency_key") else {
+		return Err(DomainError::refused(RefusalCode::InvalidIdempotencyKey, "idempotency_key is required").into());
+	};
+	RequestKey::parse(&key)?;
+	Ok(key)
 }

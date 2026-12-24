@@ -27,7 +27,7 @@ use crate::{
 	dto,
 	error::ApiError,
 	now_secs,
-	routes::{authorize_console_mutation, editable, parse_body, require_permission, required, required_u32},
+	routes::{authorize_console_mutation, book::PageQuery, editable, parse_body, require_permission, required, required_u32},
 	state::AppState,
 };
 
@@ -156,23 +156,30 @@ pub async fn settle_fee_shares(State(st): State<AppState>, jar: Cookies, headers
 	let settlement = st.grpc.settle_fee_shares(&token, &service, &required(&v, "units").unwrap_or_default(), &idempotency_key).await?;
 	Ok(Json(settlement.into()))
 }
-/// `GET /cabinet/api/admin/fees/assessments?service=` — every charge this fund has made.
-pub async fn fund_fee_assessments(State(st): State<AppState>, jar: Cookies, Query(q): Query<FeeServiceQuery>) -> Result<Json<dto::FeeAssessmentList>, ApiError> {
+/// `GET /cabinet/api/admin/fees/assessments?service=&limit=&cursor=` — every charge this fund has made.
+pub async fn fund_fee_assessments(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::FeeAssessmentList>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
+	let (limit, cursor) = q.page();
 	let Some(service) = q.service.filter(|s| !s.trim().is_empty()) else {
 		return Err(ApiError::BadRequest("service is required".into()));
 	};
 	let list = st
 		.grpc
-		.fund_fee_assessments(&token, &service)
+		.fund_fee_assessments(&token, service, limit, cursor)
 		.await
 		.map_err(|s| ApiError::read(s, "fee assessments unavailable"))?;
 	Ok(Json(list.into()))
 }
-/// `GET /cabinet/api/admin/valuation/queue` — the cross-user redemption queue awaiting settle.
-pub async fn redemption_queue(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::RedemptionQueue>, ApiError> {
+/// `GET /cabinet/api/admin/valuation/queue?limit=&cursor=` — the cross-user redemption queue awaiting
+/// settle, oldest first.
+pub async fn redemption_queue(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::RedemptionQueue>, ApiError> {
 	let token = require_permission(&st, &jar, Permission::AllocationManage).await?;
-	let queue = st.grpc.redemption_queue(&token).await.map_err(|s| ApiError::read(s, "redemption queue unavailable"))?;
+	let (limit, cursor) = q.page();
+	let queue = st
+		.grpc
+		.redemption_queue(&token, limit, cursor)
+		.await
+		.map_err(|s| ApiError::read(s, "redemption queue unavailable"))?;
 	Ok(Json(queue.into()))
 }
 /// `GET /cabinet/api/admin/allocations` — the full catalog, drafts and closed included.
@@ -584,6 +591,9 @@ mod admin_route_tests {
 		settle_fees: Option<iv::SettleFeeSharesRequest>,
 		valuation: Option<iv::PostFundValuationRequest>,
 		subscribe: Option<iv::SubscribeRequest>,
+		redeem: Option<iv::RedeemRequest>,
+		/// `(limit, cursor)` of each page asked for, in order.
+		pages: Vec<(u32, String)>,
 		treasury: Option<iv::ListAllocationTreasuryRequest>,
 		calls: usize,
 	}
@@ -855,16 +865,40 @@ mod admin_route_tests {
 			Err(Status::unimplemented(NOT_REACHED))
 		}
 
-		async fn list_fee_assessments(&self, _: GrpcRequest<iv::ListFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_fee_assessments(&self, request: GrpcRequest<iv::ListFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
+			Ok(GrpcResponse::new(iv::FeeAssessmentList {
+				assessments: vec![iv::FeeAssessment {
+					id: "fee-1".into(),
+					service: SERVICE.into(),
+					trigger: "period".into(),
+					assessed_at: 1_750_000_000,
+					..Default::default()
+				}],
+				next_cursor: "fee-1".into(),
+			}))
 		}
 
 		async fn get_accrued_fees(&self, _: GrpcRequest<iv::GetAccruedFeesRequest>) -> Result<GrpcResponse<iv::AccruedFees>, Status> {
 			Err(Status::unimplemented(NOT_REACHED))
 		}
 
-		async fn list_fund_fee_assessments(&self, _: GrpcRequest<iv::ListFundFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_fund_fee_assessments(&self, request: GrpcRequest<iv::ListFundFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
+			Ok(GrpcResponse::new(iv::FeeAssessmentList {
+				assessments: vec![iv::FeeAssessment {
+					id: "fee-1".into(),
+					service: SERVICE.into(),
+					trigger: "period".into(),
+					assessed_at: 1_750_000_000,
+					..Default::default()
+				}],
+				next_cursor: "fee-1".into(),
+			}))
 		}
 
 		async fn get_fee_shares(&self, _: GrpcRequest<iv::GetFeeSharesRequest>) -> Result<GrpcResponse<iv::FeeShares>, Status> {
@@ -899,20 +933,50 @@ mod admin_route_tests {
 			}))
 		}
 
-		async fn list_subscriptions(&self, _: GrpcRequest<iv::ListSubscriptionsRequest>) -> Result<GrpcResponse<iv::SubscriptionList>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_subscriptions(&self, request: GrpcRequest<iv::ListSubscriptionsRequest>) -> Result<GrpcResponse<iv::SubscriptionList>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
+			Ok(GrpcResponse::new(iv::SubscriptionList {
+				subscriptions: vec![iv::Subscription {
+					id: "sub-1".into(),
+					state: "failed".into(),
+					failure_reason: "insufficient_funds".into(),
+					created_at: 1_750_000_000,
+					..Default::default()
+				}],
+				next_cursor: String::new(),
+			}))
 		}
 
-		async fn redeem(&self, _: GrpcRequest<iv::RedeemRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn redeem(&self, request: GrpcRequest<iv::RedeemRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().redeem = Some(req.clone());
+			Ok(GrpcResponse::new(iv::Redemption {
+				id: "red-1".into(),
+				service: req.service,
+				units: req.units,
+				state: "queued".into(),
+				..Default::default()
+			}))
 		}
 
 		async fn cancel_redemption(&self, _: GrpcRequest<iv::CancelRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
 			Err(Status::unimplemented(NOT_REACHED))
 		}
 
-		async fn list_redemptions(&self, _: GrpcRequest<iv::ListRedemptionsRequest>) -> Result<GrpcResponse<iv::RedemptionList>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_redemptions(&self, request: GrpcRequest<iv::ListRedemptionsRequest>) -> Result<GrpcResponse<iv::RedemptionList>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
+			Ok(GrpcResponse::new(iv::RedemptionList {
+				redemptions: vec![iv::Redemption {
+					id: "red-1".into(),
+					..Default::default()
+				}],
+				next_cursor: "red-1".into(),
+			}))
 		}
 
 		async fn settle_redemption(&self, _: GrpcRequest<iv::SettleRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
@@ -927,16 +991,35 @@ mod admin_route_tests {
 			Err(Status::unimplemented(NOT_REACHED))
 		}
 
-		async fn list_redemption_queue(&self, _: GrpcRequest<iv::ListRedemptionQueueRequest>) -> Result<GrpcResponse<iv::RedemptionQueue>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_redemption_queue(&self, request: GrpcRequest<iv::ListRedemptionQueueRequest>) -> Result<GrpcResponse<iv::RedemptionQueue>, Status> {
+			self.guard(&request)?;
+			let req = request.into_inner();
+			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
+			Ok(GrpcResponse::new(iv::RedemptionQueue {
+				items: vec![iv::RedemptionQueueItem {
+					redemption_id: "red-1".into(),
+					..Default::default()
+				}],
+				next_cursor: "red-1".into(),
+			}))
 		}
 
 		async fn get_position(&self, _: GrpcRequest<iv::GetPositionRequest>) -> Result<GrpcResponse<iv::Position>, Status> {
 			Err(Status::unimplemented(NOT_REACHED))
 		}
 
-		async fn list_positions(&self, _: GrpcRequest<iv::ListPositionsRequest>) -> Result<GrpcResponse<iv::PositionList>, Status> {
-			Err(Status::unimplemented(NOT_REACHED))
+		async fn list_positions(&self, request: GrpcRequest<iv::ListPositionsRequest>) -> Result<GrpcResponse<iv::PositionList>, Status> {
+			self.guard(&request)?;
+			Ok(GrpcResponse::new(iv::PositionList {
+				positions: vec![iv::Position {
+					service: SERVICE.into(),
+					units: "100".into(),
+					units_in_orders: "25".into(),
+					units_free: "35".into(),
+					units_committed: "90".into(),
+					..Default::default()
+				}],
+			}))
 		}
 
 		/// The reserved `fee` allocation's price: its cash (`aum`) over its units.
@@ -1102,7 +1185,7 @@ mod admin_route_tests {
 	#[tokio::test]
 	async fn a_mutation_does_not_act_on_the_cached_principal() {
 		const VALUATION: &str = r#"{"service":"quy-nhon","aum":"1"}"#;
-		const SUBSCRIBE: &str = r#"{"service":"quy-nhon","amount":"250"}"#;
+		const SUBSCRIBE: &str = r#"{"service":"quy-nhon","amount":"250","idempotency_key":"0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10"}"#;
 		let cached = |f: Fixture| async move {
 			assert_eq!(f.send("GET", "/cabinet/api/admin/allocations", None, false).await.0, StatusCode::OK);
 			f
@@ -1151,7 +1234,10 @@ mod admin_route_tests {
 		};
 		let own = USER.to_string();
 		for (uri, body) in [
-			("/cabinet/api/funds/subscribe", r#"{"service":"quy-nhon","amount":"250"}"#),
+			(
+				"/cabinet/api/funds/subscribe",
+				r#"{"service":"quy-nhon","amount":"250","idempotency_key":"0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10"}"#,
+			),
 			("/cabinet/api/admin/valuation/post", r#"{"service":"quy-nhon","aum":"1"}"#),
 		] {
 			for users in [&[HOLDER][..], &["not-a-user"], &[""], &[own.as_str(), HOLDER]] {
@@ -1162,7 +1248,16 @@ mod admin_route_tests {
 		}
 		assert_eq!(f.core.calls(), 0);
 		assert_eq!(f.h.session_rows(&f.signed.session).await, 1, "the session is the other user's and stays");
-		assert_eq!(send("/cabinet/api/funds/subscribe", r#"{"service":"quy-nhon","amount":"250"}"#, &[&own]).await.0, StatusCode::OK);
+		assert_eq!(
+			send(
+				"/cabinet/api/funds/subscribe",
+				r#"{"service":"quy-nhon","amount":"250","idempotency_key":"0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10"}"#,
+				&[&own]
+			)
+			.await
+			.0,
+			StatusCode::OK
+		);
 	}
 
 	// ── fees ────────────────────────────────────────────────────────────────────
@@ -1446,8 +1541,90 @@ mod admin_route_tests {
 	#[tokio::test]
 	async fn subscribing_forwards_the_fund_and_the_amount() {
 		let Some(f) = fixture(Core::default(), INVESTOR).await else { return };
-		let (status, body) = f.send("POST", "/cabinet/api/funds/subscribe", Some(r#"{"service":"quy-nhon","amount":"250"}"#), true).await;
+		let (status, body) = f
+			.send(
+				"POST",
+				"/cabinet/api/funds/subscribe",
+				Some(r#"{"service":"quy-nhon","amount":"250","idempotency_key":"0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10"}"#),
+				true,
+			)
+			.await;
 		assert_eq!((status, body["state"].as_str()), (StatusCode::OK, Some("pending")));
 		assert_eq!(f.seen().subscribe.as_ref().map(|r| (r.service.as_str(), r.amount.as_str())), Some((SERVICE, "250")));
+		assert_eq!(f.seen().subscribe.as_ref().map(|r| r.idempotency_key.clone()), Some(KEY.to_owned()));
+	}
+
+	const KEY: &str = "0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10";
+
+	/// A money request invest-core could not tell from a second one never leaves the BFF.
+	#[tokio::test]
+	async fn a_money_request_without_a_well_formed_key_is_not_sent() {
+		let Some(f) = fixture(Core::default(), INVESTOR).await else { return };
+		for (uri, amount) in [("/cabinet/api/funds/subscribe", "amount"), ("/cabinet/api/funds/redeem", "units")] {
+			for key in [
+				"",
+				r#","idempotency_key":"""#,
+				r#","idempotency_key":7"#,
+				r#","idempotency_key":"retry-1""#,
+				r#","idempotency_key":"0f8b6c1e5b0a4c599d570c2f4b1f6f10""#,
+			] {
+				let body = format!(r#"{{"service":"quy-nhon","{amount}":"10"{key}}}"#);
+				let (status, answer) = f.send("POST", uri, Some(&body), true).await;
+				assert_eq!((status, answer["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_idempotency_key")), "{uri} {body}");
+			}
+		}
+		assert_eq!(f.core.calls(), 0, "nothing reached invest-core");
+	}
+
+	#[tokio::test]
+	async fn redeeming_forwards_the_fund_the_units_and_the_key() {
+		let Some(f) = fixture(Core::default(), INVESTOR).await else { return };
+		let body = format!(r#"{{"service":"quy-nhon","units":"40","idempotency_key":"{KEY}"}}"#);
+		let (status, answer) = f.send("POST", "/cabinet/api/funds/redeem", Some(&body), true).await;
+		assert_eq!((status, answer["state"].as_str()), (StatusCode::OK, Some("queued")));
+		let seen = f.seen().redeem.clone().expect("invest-core saw the redeem");
+		assert_eq!((seen.service.as_str(), seen.units.as_str(), seen.idempotency_key.as_str()), (SERVICE, "40", KEY));
+	}
+
+	/// One query and one `next_cursor` on every list that pages: `null` on the last page.
+	#[tokio::test]
+	async fn every_paged_list_forwards_the_page_and_answers_the_next_cursor() {
+		let Some(f) = fixture(Core::default(), MANAGER).await else { return };
+		for (uri, rows, next) in [
+			("/cabinet/api/funds/subscriptions?", "subscriptions", Value::Null),
+			("/cabinet/api/funds/fees?", "assessments", json!("fee-1")),
+			("/cabinet/api/funds/redemptions?", "redemptions", json!("red-1")),
+			("/cabinet/api/admin/valuation/queue?", "items", json!("red-1")),
+			("/cabinet/api/admin/fees/assessments?service=quy-nhon&", "assessments", json!("fee-1")),
+		] {
+			let (status, body) = f.send("GET", &format!("{uri}limit=4000000000&cursor=c-1"), None, false).await;
+			assert_eq!(status, StatusCode::OK, "{uri}");
+			assert_eq!(body[rows].as_array().map(Vec::len), Some(1), "{uri}: {body}");
+			assert_eq!(body.get("next_cursor"), Some(&next), "{uri}: {body}");
+			assert_eq!(f.seen().pages.last(), Some(&(200, "c-1".to_owned())), "{uri}: an oversized page is cut here");
+			assert_eq!(f.send("GET", uri.trim_end_matches(['?', '&']), None, false).await.0, StatusCode::OK, "{uri}");
+			assert_eq!(f.seen().pages.last(), Some(&(0, String::new())), "{uri}: an absent page is invest-core's default");
+			let (status, body) = f.send("GET", &format!("{uri}limit=many"), None, false).await;
+			assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_request")), "{uri}");
+		}
+		let (_, body) = f.send("GET", "/cabinet/api/funds/subscriptions", None, false).await;
+		let row = &body["subscriptions"][0];
+		assert_eq!(
+			(row["state"].as_str(), row["failure_reason"].as_str(), row["created_at"].as_str()),
+			(Some("failed"), Some("insufficient_funds"), Some("1750000000"))
+		);
+	}
+
+	/// The page's `units_in_orders` is everything that is not free, not the book's part alone.
+	#[tokio::test]
+	async fn a_position_says_what_is_free_and_what_is_committed() {
+		let Some(f) = fixture(Core::default(), INVESTOR).await else { return };
+		let (status, body) = f.send("GET", "/cabinet/api/funds/positions", None, false).await;
+		assert_eq!(status, StatusCode::OK);
+		let row = &body["positions"][0];
+		assert_eq!(
+			(row["units"].as_str(), row["units_free"].as_str(), row["units_in_orders"].as_str()),
+			(Some("100"), Some("35"), Some("90"))
+		);
 	}
 }

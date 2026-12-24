@@ -40,12 +40,27 @@ pub struct BookQuery {
 	pub depth: Option<u32>,
 }
 
-/// `?service=&limit=` — a tape or a history page. `service` is optional on the caller's
-/// own lists (absent = every allocation) and required on the public tape.
+/// `?service=&limit=` — the public tape.
 #[derive(Deserialize)]
-pub struct PageQuery {
+pub struct TapeQuery {
 	service: Option<String>,
 	limit: Option<u32>,
+}
+
+/// `?service=&limit=&cursor=` — a page of a list, the same on every route that pages.
+/// `service` narrows the lists that take one; `cursor` is the previous page's `next_cursor`.
+#[derive(Deserialize)]
+pub struct PageQuery {
+	pub service: Option<String>,
+	limit: Option<u32>,
+	cursor: Option<String>,
+}
+
+impl PageQuery {
+	/// `limit` and `cursor` as invest-core takes them: absent is 0 and empty.
+	pub fn page(&self) -> (u32, String) {
+		(bounded(self.limit, MAX_LIST_LIMIT), self.cursor.clone().unwrap_or_default())
+	}
 }
 
 #[derive(Deserialize)]
@@ -87,7 +102,7 @@ pub async fn get_book(State(st): State<AppState>, jar: Cookies, Query(q): Query<
 }
 /// `GET /api/book/trades?service=&limit=` — the public tape, newest first: price, size,
 /// the taker's side and the time. No order ids and no parties.
-pub async fn list_trades(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::TradeList>, ApiError> {
+pub async fn list_trades(State(st): State<AppState>, jar: Cookies, Query(q): Query<TapeQuery>) -> Result<Json<dto::TradeList>, ApiError> {
 	let service = required_service(q.service)?;
 	let token = require_token(&st, &jar).await?;
 	let tape = st
@@ -177,24 +192,26 @@ pub async fn list_open_orders(State(st): State<AppState>, jar: Cookies, Query(q)
 		.map_err(|s| ApiError::read(s, "orders unavailable"))?;
 	Ok(Json(orders.into()))
 }
-/// `GET /api/book/orders/history?service=&limit=` — the caller's orders in every state,
+/// `GET /api/book/orders/history?service=&limit=&cursor=` — the caller's orders in every state,
 /// newest first. An absent `service` is every allocation; an absent `limit` invest-core's page.
-pub async fn list_order_history(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::OrderList>, ApiError> {
+pub async fn list_order_history(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::OrderPage>, ApiError> {
 	let token = require_token(&st, &jar).await?;
+	let (limit, cursor) = q.page();
 	let orders = st
 		.grpc
-		.list_order_history(&token, &q.service.unwrap_or_default(), bounded(q.limit, MAX_LIST_LIMIT))
+		.list_order_history(&token, q.service.unwrap_or_default(), limit, cursor)
 		.await
 		.map_err(|s| ApiError::read(s, "order history unavailable"))?;
 	Ok(Json(orders.into()))
 }
-/// `GET /api/book/fills?service=&limit=` — the caller's own fills, newest first, each with
+/// `GET /api/book/fills?service=&limit=&cursor=` — the caller's own fills, newest first, each with
 /// their side, their order and the fee they paid as taker.
-pub async fn list_fills(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::TradeList>, ApiError> {
+pub async fn list_fills(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::TradePage>, ApiError> {
 	let token = require_token(&st, &jar).await?;
+	let (limit, cursor) = q.page();
 	let fills = st
 		.grpc
-		.list_user_trades(&token, &q.service.unwrap_or_default(), bounded(q.limit, MAX_LIST_LIMIT))
+		.list_user_trades(&token, q.service.unwrap_or_default(), limit, cursor)
 		.await
 		.map_err(|s| ApiError::read(s, "fills unavailable"))?;
 	Ok(Json(fills.into()))
@@ -420,6 +437,7 @@ mod book_route_tests {
 			self.seen.lock().unwrap().open_orders = Some(request.into_inner());
 			Ok(GrpcResponse::new(iv::OrderList {
 				orders: vec![stub_order(ORDER_ID, "partially_filled")],
+				next_cursor: String::new(),
 			}))
 		}
 
@@ -428,13 +446,17 @@ mod book_route_tests {
 			self.seen.lock().unwrap().history = Some(request.into_inner());
 			Ok(GrpcResponse::new(iv::OrderList {
 				orders: vec![stub_order(ORDER_ID, "filled")],
+				next_cursor: ORDER_ID.into(),
 			}))
 		}
 
 		async fn list_user_trades(&self, request: GrpcRequest<iv::ListUserTradesRequest>) -> Result<GrpcResponse<iv::TradeList>, Status> {
 			self.guard(&request)?;
 			self.seen.lock().unwrap().user_trades = Some(request.into_inner());
-			Ok(GrpcResponse::new(iv::TradeList { trades: vec![stub_trade(true)] }))
+			Ok(GrpcResponse::new(iv::TradeList {
+				trades: vec![stub_trade(true)],
+				next_cursor: String::new(),
+			}))
 		}
 
 		async fn get_book(&self, request: GrpcRequest<iv::GetBookRequest>) -> Result<GrpcResponse<iv::BookSnapshot>, Status> {
@@ -447,7 +469,10 @@ mod book_route_tests {
 		async fn list_trades(&self, request: GrpcRequest<iv::ListTradesRequest>) -> Result<GrpcResponse<iv::TradeList>, Status> {
 			self.guard(&request)?;
 			self.seen.lock().unwrap().trades = Some(request.into_inner());
-			Ok(GrpcResponse::new(iv::TradeList { trades: vec![stub_trade(false)] }))
+			Ok(GrpcResponse::new(iv::TradeList {
+				trades: vec![stub_trade(false)],
+				next_cursor: String::new(),
+			}))
 		}
 
 		async fn list_candles(&self, request: GrpcRequest<iv::ListCandlesRequest>) -> Result<GrpcResponse<iv::CandleList>, Status> {
@@ -833,6 +858,23 @@ mod book_route_tests {
 		assert_eq!(seen.open_orders.as_ref().map(|r| r.service.as_str()), Some(SERVICE), "the last call named the allocation");
 		assert_eq!(seen.history.as_ref().map(|r| (r.service.as_str(), r.limit)), Some(("", 10)));
 		assert_eq!(seen.user_trades.as_ref().map(|r| (r.service.as_str(), r.limit)), Some(("", 0)));
+	}
+
+	#[tokio::test]
+	async fn own_history_and_fills_forward_the_page_and_answer_the_next_cursor() {
+		let hub = Hub::new();
+		let seen = hub.seen.clone();
+		let Some(f) = fixture(hub, INVESTOR).await else { return };
+		for (uri, next) in [
+			("/cabinet/api/book/orders/history?limit=1&cursor=c-1", Value::from(ORDER_ID)),
+			("/cabinet/api/book/fills?limit=1&cursor=c-2", Value::Null),
+		] {
+			let (status, body) = send(&f, signed(&f, "GET", uri, None, false)).await;
+			assert_eq!((status, body.get("next_cursor")), (StatusCode::OK, Some(&next)), "{uri}: {body}");
+		}
+		let seen = seen.lock().unwrap();
+		assert_eq!(seen.history.as_ref().map(|r| (r.limit, r.cursor.as_str())), Some((1, "c-1")));
+		assert_eq!(seen.user_trades.as_ref().map(|r| (r.limit, r.cursor.as_str())), Some((1, "c-2")));
 	}
 
 	/// Every per-book read names its allocation in the query string, and a missing one is a

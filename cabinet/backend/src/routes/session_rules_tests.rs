@@ -23,7 +23,7 @@ use crate::{
 
 const DAY: i64 = 86_400;
 const SESSION: &str = "/cabinet/api/auth/session";
-const SUBSCRIBE: &str = r#"{"service":"quy-nhon","amount":"10"}"#;
+const SUBSCRIBE: &str = r#"{"service":"quy-nhon","amount":"10","idempotency_key":"0f8b6c1e-5b0a-4c59-9d57-0c2f4b1f6f10"}"#;
 
 fn location(headers: &HeaderMap) -> &str {
 	headers.get(header::LOCATION).and_then(|v| v.to_str().ok()).expect("a Location")

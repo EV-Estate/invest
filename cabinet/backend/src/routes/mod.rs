@@ -194,6 +194,8 @@ fn requests(state: AppState) -> Router {
 		.route("/funds/fee-policy", get(funds::fee_policy))
 		.route("/funds/accrued-fees", get(funds::accrued_fees))
 		.route("/funds/redemptions", get(funds::list_redemptions))
+		.route("/funds/subscriptions", get(funds::list_subscriptions))
+		.route("/funds/fees", get(funds::list_fees))
 		.route("/funds/redemptions/cancel", post(funds::cancel_redemption))
 		.route("/funds/subscribe", post(funds::subscribe))
 		.route("/funds/redeem", post(funds::redeem))
