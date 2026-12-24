@@ -4,22 +4,19 @@
 // backs it, what it charges, how money comes back out, what it is worth and since when,
 // and how full it is — then the one action this caller can actually take (#384).
 //
-// A card rather than a row because a row at this width left the product's name alone on
-// the left with the figures pushed against the right edge. It carries its own NAV, fee and
+// It carries its own NAV, fee and
 // book reads: the catalog RPC is presentation-only, and all three are cached per fund and
 // shared with the product page, so opening a product from here opens on what the card
 // already showed.
 
 import { useLocale, useT } from "@evinvest/i18n/react";
-import { TrendingDown, TrendingUp } from "lucide-react";
-
-import { Badge, Card, CardContent } from "@evinvest/uikit";
+import { Badge, Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle, KeyValue } from "@evinvest/uikit";
 
 import { bookPolicyResource } from "@/entities/book/model/book-resource";
 import { ownedUnits } from "@/entities/fund/lib/holdings";
 import { feePolicyResource, fundNavResource } from "@/entities/fund/model/fund-resource";
 import { cn } from "@/shared/lib/cn";
-import { type Valence, VALENCE_CLASS } from "@/shared/lib/money";
+import { VALENCE_CLASS } from "@/shared/lib/money";
 import { type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
 import type { FeePolicy, FundNav } from "@/shared/contracts";
 import type { BookPolicy } from "@/shared/contracts/book";
@@ -58,54 +55,42 @@ export function ProductCardBody({ product, nav: navRead, fee, book }: ProductTer
   // One badge slot, so a stale mark takes the place of "Open" rather than joining it: the
   // page's `ProductBadges` has room for both, the card's title row does not.
   const stale = nav?.stale ?? false;
-  const trend = held ? valence(held.pnl) : "flat";
   const cta = cardCta({ product, nav, bookOpen: book.data?.book_open });
 
   return (
-    <Card>
-      <CardContent className="flex h-full flex-col gap-4 py-5">
-        <div className="flex items-center gap-3">
+    <Card className="gap-4 py-4">
+      <CardHeader className="px-4">
+        <CardTitle role="heading" aria-level={2} className="flex min-w-0 items-center gap-3">
           {/* Tinted by service id, not fixed to t1: the card and the products menu's row are the
               same fund seen twice, and a single accent for every card made a catalog of
               them read as one block. */}
           <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", productTone(product.service))}>
             <ProductIcon icon={product.icon} className="size-4.5" />
           </span>
-          <p className="min-w-0 flex-1 truncate text-base font-semibold">{product.title}</p>
-          {/* A non-shrinking sibling of the `min-w-0 flex-1` title column, so a long badge
-              is taken straight out of the fund's name. i18n-max: 12. */}
+          <span className="min-w-0 wrap-anywhere">{product.title}</span>
+        </CardTitle>
+        {/* The strategy in a line. A product registered without a summary holds no blank line open. */}
+        {product.summary && <CardDescription className="line-clamp-2">{product.summary}</CardDescription>}
+        {/* i18n-max: 12 — the badge takes its width out of the fund's name. */}
+        <CardAction>
           <Badge tone={closed || stale ? "warn" : locked ? "neutral" : "positive"} className={cn(!closed && !stale && locked && "text-ink-soft")}>
             {closed ? t("invest.badge.redeemOnly", "Redeem only") : locked ? t("invest.badge.locked", "Locked") : stale ? t("invest.badge.staleNav", "Stale NAV") : t("invest.badge.open", "Open")}
           </Badge>
-        </div>
-
-        {/* The strategy in a line, and what stands behind it. A product registered without
-            a summary shows only the chip rather than a blank line held open for one. */}
-        <div className="space-y-2">
-          {product.summary && <p className="line-clamp-2 text-sm text-ink-soft">{product.summary}</p>}
-          <BackingBadge inKind={isInKind(product)} />
-        </div>
-
-        <div className="flex flex-wrap gap-x-6 gap-y-3 border-y border-border py-3.5">
-          <CardStat label={t("invest.navPerUnit", "NAV / unit")} value={<ReadFigure read={navRead}>{(mark) => formatUsdt(mark.nav, locale)}</ReadFigure>} large>
-            {nav ? <MarkDate nav={nav} /> : navRead.error !== null && t("err.fundRefresh", "Couldn't refresh this fund")}
-          </CardStat>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 px-4">
+        <BackingBadge inKind={isInKind(product)} />
+        <div className="flex flex-col gap-2 tabular-nums wrap-anywhere">
+          <KeyValue label={t("invest.navPerUnit", "NAV / unit")} value={<ReadFigure read={navRead}>{(mark) => `${formatUsdt(mark.nav, locale)} USDT`}</ReadFigure>} />
+          <p className="text-xs text-ink-soft">{nav ? <MarkDate nav={nav} /> : navRead.error !== null && t("err.fundRefresh", "Couldn't refresh this fund")}</p>
           {held ? (
             <>
-              <CardStat label={t("invest.yourUnits", "Your units")} value={formatUnits(ownedUnits(held), locale)} />
-              <CardStat label={t("invest.value", "Value")} value={formatUsdt(held.value, locale)} />
-              <CardStat
-                label={t("invest.pnl", "P&L")}
-                value={formatSignedUsdt(held.pnl, locale)}
-                tone={trend}
-                icon={trend === "loss" ? <TrendingDown className="size-3.5" /> : trend === "gain" ? <TrendingUp className="size-3.5" /> : undefined}
-              />
+              <KeyValue label={t("invest.yourUnits", "Your units")} value={formatUnits(ownedUnits(held), locale)} />
+              <KeyValue label={t("invest.value", "Value")} value={`${formatUsdt(held.value, locale)} USDT`} />
+              <KeyValue label={t("invest.pnl", "P&L")} value={<span className={VALENCE_CLASS[valence(held.pnl)]}>{formatSignedUsdt(held.pnl, locale)} USDT</span>} />
             </>
           ) : (
-            <div className="ml-auto space-y-1 text-right">
-              <p className="text-xs text-ink-soft">{t("invest.yourPosition", "Your position")}</p>
-              <p className="text-sm text-ink-soft">{t("invest.notInvestedYet", "Not invested yet")}</p>
-            </div>
+            <KeyValue label={t("invest.yourPosition", "Your position")} value={t("invest.notInvestedYet", "Not invested yet")} />
           )}
         </div>
 
@@ -116,18 +101,5 @@ export function ProductCardBody({ product, nav: navRead, fee, book }: ProductTer
         <ProductCta cta={cta} service={product.service} title={product.title} />
       </CardContent>
     </Card>
-  );
-}
-
-function CardStat({ label, value, large, tone, icon, children }: { label: string; value: React.ReactNode; large?: boolean; tone?: Valence; icon?: React.ReactNode; children?: React.ReactNode }) {
-  return (
-    <div className="space-y-1">
-      <p className="text-xs text-ink-soft">{label}</p>
-      <p className={cn("flex items-center gap-1 font-semibold tabular-nums", large ? "text-xl" : "text-sm", VALENCE_CLASS[tone ?? "flat"])}>
-        {icon}
-        {value}
-      </p>
-      {children && <p className="text-xs text-ink-soft">{children}</p>}
-    </div>
   );
 }

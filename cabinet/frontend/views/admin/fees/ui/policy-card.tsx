@@ -25,7 +25,7 @@ import { revalidateTag } from "@/shared/lib/resource";
 import { isPendingChange } from "@/views/admin/fees/lib/format";
 import { feeRefusal, isReauthRequired } from "@/views/admin/fees/lib/refusals";
 import { draftBps, draftProblem, draftRequirement, fieldLabel, toRequest, type TermsDraft } from "@/views/admin/fees/lib/schedule";
-import { clearReauthDraft, reauthDraftFor, saveReauthDraft } from "@/views/admin/fees/model/reauth-draft";
+import { clearReauthDraft, isConfirmedReturn, reauthDraftFor, reauthReturnPath, saveReauthDraft, withoutReturnMark } from "@/views/admin/fees/model/reauth-draft";
 import { useTermsDraft } from "@/views/admin/fees/model/use-terms-draft";
 import { ScheduleFields } from "@/views/admin/fees/ui/schedule-fields";
 import { TermsFields } from "@/views/admin/fees/ui/terms-fields";
@@ -51,7 +51,7 @@ export function PolicyCard({
   const current = policy?.configured ? policy : null;
   const { draft, set, reset, replace } = useTermsDraft(current);
   // The sign-in confirmation of an owner-level change (D24(1)): `needed` holds the page that
-  // starts it, `confirmed` that the draft came back from it. Not auto-submitted: the
+  // starts it, `confirmed` that the confirmation passed and came back. Not auto-submitted: the
   // operator sends the terms they see.
   const [reauth, setReauth] = useState<{ kind: "needed"; href: string } | { kind: "confirmed" } | null>(null);
   // sessionStorage exists only in the browser: the draft is restored once, in the first
@@ -64,9 +64,13 @@ export function PolicyCard({
     const restored = reauthDraftFor(service);
     if (restored) {
       replace(restored);
-      setReauth({ kind: "confirmed" });
+      if (isConfirmedReturn(window.location.search)) setReauth({ kind: "confirmed" });
     }
   }
+  useEffect(() => {
+    const { pathname, search } = window.location;
+    if (restoreChecked && isConfirmedReturn(search)) window.history.replaceState(null, "", withoutReturnMark(pathname, search));
+  }, [restoreChecked]);
   const [busy, setBusy] = useState(false);
   // `busy` disables the button, but a state update lands a frame later than the second
   // click of a double-click does; the ref is read in the same tick and closes the gap.
@@ -138,7 +142,7 @@ export function PolicyCard({
         // A full-page trip, not a fetch: concierge's sign-in page has to be shown. The BFF
         // sends the browser back here (303), under `/cabinet`, as `return_to` requires.
         saveReauthDraft(service, draft);
-        const back = `${window.location.pathname}${window.location.search}`;
+        const back = reauthReturnPath(window.location.pathname, window.location.search);
         setReauth({ kind: "needed", href: `${apiPath("/api/auth/reauth")}?return_to=${encodeURIComponent(back)}` });
         return;
       }

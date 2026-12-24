@@ -20,6 +20,32 @@ interface Stored {
   savedAt: number;
 }
 
+// The BFF sends a confirmation that passed back to `return_to` unchanged, and one that did not
+// to the same address with `auth_error`. The mark tells both from Back and Cancel, which
+// reach the page as it was, without it.
+const RETURN_PARAM = "reauth";
+
+/** The `return_to` of a confirmation started on `pathname` + `search`. */
+export function reauthReturnPath(pathname: string, search: string): string {
+  const query = new URLSearchParams(search);
+  query.delete("auth_error");
+  query.set(RETURN_PARAM, "1");
+  return `${pathname}?${query}`;
+}
+
+export function isConfirmedReturn(search: string): boolean {
+  const query = new URLSearchParams(search);
+  return query.has(RETURN_PARAM) && !query.has("auth_error");
+}
+
+/** The address without the mark, so that a reload does not claim the confirmation again. */
+export function withoutReturnMark(pathname: string, search: string): string {
+  const query = new URLSearchParams(search);
+  query.delete(RETURN_PARAM);
+  const rest = query.toString();
+  return rest ? `${pathname}?${rest}` : pathname;
+}
+
 const DRAFT_FIELDS = ["management", "performance", "hurdle", "basis", "crystallization", "effectiveFrom", "reason"] as const satisfies readonly (keyof TermsDraft)[];
 
 // sessionStorage is outside data: another build of this page may have written it.

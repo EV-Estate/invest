@@ -3,7 +3,7 @@ export {
   compactUnits,
   formatExactUsdt,
   formatSignedUsdt,
-  formatUnits,
+  formatExactUnits, formatUnits,
   formatUsdt,
   fractionOfCap,
   pluralCount,

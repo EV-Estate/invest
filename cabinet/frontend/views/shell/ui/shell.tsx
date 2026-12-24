@@ -66,7 +66,7 @@ export function Shell({ banner, onIntent, children }: ShellProps) {
             mainProps={{ id: MAIN_ID, tabIndex: -1, className: "outline-none" }}
             topBar={<ShellTopBar nav={nav} pathname={pathname} />}
             banner={banner}
-            tabBar={<BottomTabBar items={nav.sections} pathname={pathname} linkComponent={WarmLink} onItemIntent={(item) => onIntent(item.href)} labels={{ nav: t("nav.a11y.primary", "Primary") }} />}
+            tabBar={<BottomTabBar items={nav.tabs} pathname={pathname} linkComponent={WarmLink} onItemIntent={(item) => onIntent(item.href)} labels={{ nav: t("nav.a11y.primary", "Primary") }} />}
           >
             {children}
           </AppShell>

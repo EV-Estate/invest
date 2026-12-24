@@ -267,6 +267,11 @@ export function formatExactUsdt(value: Usdt, locale: Locale = DEFAULT_MONEY_LOCA
   return format(value, { min: 2, max: DECIMALS }, locale);
 }
 
+/** Every digit of a unit count, for a figure the reader is authorizing. */
+export function formatExactUnits(value: Units, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  return format(value, { min: 2, max: DECIMALS }, locale);
+}
+
 /** Ledger USDT: "1,234.50", "0.000001". No currency symbol — the unit is spelled out. */
 export function formatUsdt(value: Usdt | Nav | Price, locale: Locale = DEFAULT_MONEY_LOCALE): string {
   return format(value, { min: 2, max: 6 }, locale);

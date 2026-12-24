@@ -24,9 +24,8 @@ import { formatPct, formatUsdt } from "@/views/dashboard/lib/format";
 import { perfView } from "@/views/dashboard/lib/perf-view";
 import { type PerfFormat, usePerfChart, usePerfEngine } from "@/views/dashboard/lib/use-perf-chart";
 
-// The plot's own height: tall enough for a curve to have a shape, and from `xl` whatever
-// the hero has left after its header, so the card fills the side column's two rows.
-const PLOT_BOX = "h-56 w-full lg:h-64 xl:h-full xl:min-h-56";
+// Tall enough for a curve to have a shape.
+const PLOT_BOX = "h-56 w-full lg:h-64";
 
 export interface PerfChartProps {
   /** The allocation whose log is drawn, `""` when there is no product at all. */

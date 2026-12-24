@@ -122,7 +122,8 @@ export function FeesView() {
       ) : (
         <>
           <FundPicker funds={funds.map((f) => ({ service: f.service, title: f.title }))} selected={selected} onSelect={setService} policies={byService} />
-          <StaggerItem className="grid gap-5 lg:grid-cols-2">
+          {/* `grid-cols-1` also below `lg`: an implicit column is as wide as its longest unbroken content. */}
+          <StaggerItem className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div className="space-y-5">
               {receipt && receipt.service === selected && <ScheduledReceipt change={receipt} onDismiss={() => setReceipt(null)} />}
               {pending && (

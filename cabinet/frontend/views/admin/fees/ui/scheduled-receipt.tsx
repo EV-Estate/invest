@@ -49,7 +49,7 @@ export function ScheduledReceipt({ change, onDismiss }: { change: FeePolicyChang
   return (
     <Alert role="status" tone="positive">
       <Icon className="size-4" />
-      <AlertTitle>{titles(t)[kind]}</AlertTitle>
+      <AlertTitle className="line-clamp-none">{titles(t)[kind]}</AlertTitle>
       <AlertDescription className="gap-3">
         <p className="leading-relaxed">{bodies(t, { version: change.version, at: formatMoment(change.effective_from, locale) })[kind]}</p>
         <div className="flex flex-wrap gap-2 text-ink">

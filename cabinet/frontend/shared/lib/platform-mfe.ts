@@ -11,7 +11,7 @@ import { type ConciergeElement, conciergeEntry, fetchConciergeRegistry } from "@
 import type { MfeEntry, ParseResult } from "@evinvest/mfe";
 import { type WalletElement, fetchWalletRegistry, walletEntry } from "@evinvest/banking";
 
-/** `failed` is final for this page: the caller renders its fallback, not a retry loop. */
+/** `failed` stays until the reader asks again: the caller renders its fallback, not a retry loop. */
 export type PlatformElement = { status: "loading" } | { status: "ready"; entry: MfeEntry } | { status: "failed" };
 
 // One registry read per page and producer, shared by every element of it. A failed read
@@ -44,8 +44,9 @@ function settle(registry: ParseResult<MfeEntry[]>, pick: (entries: readonly MfeE
  * A concierge element's registry entry. `enabled: false` skips the read — the sign-in
  * dialog asks only once it is first opened, so a signed-in visitor never fetches it.
  */
-export function useConciergeElement(element: ConciergeElement, enabled = true): PlatformElement {
+export function useConciergeElement(element: ConciergeElement, enabled = true): PlatformElement & { retry: () => void } {
   const [state, setState] = useState<PlatformElement>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -53,19 +54,28 @@ export function useConciergeElement(element: ConciergeElement, enabled = true): 
     return () => {
       active = false;
     };
-  }, [element, enabled]);
-  return state;
+  }, [element, enabled, attempt]);
+  const retry = () => {
+    setState({ status: "loading" });
+    setAttempt((n) => n + 1);
+  };
+  return { ...state, retry };
 }
 
 /** A banking wallet element's registry entry. */
-export function useWalletElement(element: WalletElement): PlatformElement {
+export function useWalletElement(element: WalletElement): PlatformElement & { retry: () => void } {
   const [state, setState] = useState<PlatformElement>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     void readWallet().then((registry) => active && setState(settle(registry, (entries) => walletEntry(entries, element))));
     return () => {
       active = false;
     };
-  }, [element]);
-  return state;
+  }, [element, attempt]);
+  const retry = () => {
+    setState({ status: "loading" });
+    setAttempt((n) => n + 1);
+  };
+  return { ...state, retry };
 }
