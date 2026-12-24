@@ -34,7 +34,7 @@ use invest_domain::{
 	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, Row, postgres::PgArguments, query::Query};
 use uuid::Uuid;
 
 use crate::{
@@ -335,6 +335,29 @@ fn assessment_from_row(row: &sqlx::postgres::PgRow) -> Result<AssessmentRecord, 
 	})
 }
 
+/// A page of assessments, newest first, of the one `$owner` that `$1` names. The cursor counts
+/// only when it is that owner's own row.
+macro_rules! assessment_page_sql {
+	($owner:literal) => {
+		concat!(
+			"SELECT id, user_id, service, trigger_kind, nav, management, performance, debt_opening, \
+			 charged_units, charged_cash, debt_carried, high_water_mark, EXTRACT(EPOCH FROM assessed_at)::bigint AS assessed_at_unix \
+			 FROM fee_assessments WHERE ",
+			$owner,
+			" = $1 AND ($2::uuid IS NULL OR (assessed_at, id) < ((SELECT assessed_at FROM fee_assessments WHERE id = $2 AND ",
+			$owner,
+			" = $1), $2)) ORDER BY assessed_at DESC, id DESC LIMIT $3"
+		)
+	};
+}
+
+/// Run an [`assessment_page_sql`] query whose owner is bound.
+async fn assessment_page(pool: &PgPool, query: Query<'_, Postgres, PgArguments>, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
+	let rows = query.bind(page.cursor()).bind(page.rows()).fetch_all(pool).await.map_err(repo_err)?;
+	let records = rows.iter().map(assessment_from_row).collect::<Result<Vec<_>, _>>()?;
+	page.page(records, |record| record.id)
+}
+
 #[async_trait]
 impl FeeAssessments for PgFeeAssessments {
 	async fn charge(&self, assessment: &mut FeeAssessment, expected_accrued_at_unix: i64, now_unix: i64) -> Result<bool, DomainError> {
@@ -354,39 +377,13 @@ impl FeeAssessments for PgFeeAssessments {
 	}
 
 	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
-		let rows = sqlx::query(
-			"SELECT id, user_id, service, trigger_kind, nav, management, performance, debt_opening, \
-			 charged_units, charged_cash, debt_carried, high_water_mark, EXTRACT(EPOCH FROM assessed_at)::bigint AS assessed_at_unix \
-			 FROM fee_assessments WHERE user_id = $1 \
-			   AND ($2::uuid IS NULL OR (assessed_at, id) < ((SELECT assessed_at FROM fee_assessments WHERE id = $2 AND user_id = $1), $2)) \
-			 ORDER BY assessed_at DESC, id DESC LIMIT $3",
-		)
-		.bind(user.raw())
-		.bind(page.cursor())
-		.bind(page.rows())
-		.fetch_all(&self.pool)
-		.await
-		.map_err(repo_err)?;
-		let records = rows.iter().map(assessment_from_row).collect::<Result<Vec<_>, _>>()?;
-		page.page(records, |record| record.id)
+		let query = sqlx::query(assessment_page_sql!("user_id")).bind(user.raw());
+		assessment_page(&self.pool, query, page).await
 	}
 
 	async fn list_by_service(&self, service: &ServiceId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
-		let rows = sqlx::query(
-			"SELECT id, user_id, service, trigger_kind, nav, management, performance, debt_opening, \
-			 charged_units, charged_cash, debt_carried, high_water_mark, EXTRACT(EPOCH FROM assessed_at)::bigint AS assessed_at_unix \
-			 FROM fee_assessments WHERE service = $1 \
-			   AND ($2::uuid IS NULL OR (assessed_at, id) < ((SELECT assessed_at FROM fee_assessments WHERE id = $2 AND service = $1), $2)) \
-			 ORDER BY assessed_at DESC, id DESC LIMIT $3",
-		)
-		.bind(service.as_str())
-		.bind(page.cursor())
-		.bind(page.rows())
-		.fetch_all(&self.pool)
-		.await
-		.map_err(repo_err)?;
-		let records = rows.iter().map(assessment_from_row).collect::<Result<Vec<_>, _>>()?;
-		page.page(records, |record| record.id)
+		let query = sqlx::query(assessment_page_sql!("service")).bind(service.as_str());
+		assessment_page(&self.pool, query, page).await
 	}
 }
 
