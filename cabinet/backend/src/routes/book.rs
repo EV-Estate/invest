@@ -25,10 +25,14 @@ use crate::{
 	cookies::Cookies,
 	dto,
 	error::ApiError,
-	routes::{editable, parse_body, require_token, required, verify_csrf},
+	routes::{authorize_mutation, editable, parse_body, require_token, required},
 	state::AppState,
 };
 
+/// invest-core's own ceilings (`core/src/services/book.rs`), applied here too so an
+/// oversized `depth` or `limit` is never forwarded at all.
+pub const MAX_DEPTH: u32 = 50;
+pub const MAX_LIST_LIMIT: u32 = 200;
 /// `?service=&depth=` — the book's identity and how many levels a side to render.
 #[derive(Deserialize)]
 pub struct BookQuery {
@@ -57,11 +61,6 @@ pub struct CandlesQuery {
 	to: Option<i64>,
 }
 
-/// invest-core's own ceilings (`core/src/services/book.rs`), applied here too so an
-/// oversized `depth` or `limit` is never forwarded at all.
-pub const MAX_DEPTH: u32 = 50;
-pub const MAX_LIST_LIMIT: u32 = 200;
-
 /// `0` (absent) stays `0`, which invest-core reads as its default.
 pub fn bounded(value: Option<u32>, max: u32) -> u32 {
 	value.unwrap_or(0).min(max)
@@ -72,20 +71,6 @@ pub fn bounded(value: Option<u32>, max: u32) -> u32 {
 pub fn required_service(service: Option<String>) -> Result<String, ApiError> {
 	service.filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::BadRequest("service is required".into()))
 }
-
-/// A word the contract pins: present, and one of `expected`. The refusal names the
-/// vocabulary, so a client that sent `BUY` or `fok` learns what would have worked.
-fn vocabulary(v: &Value, key: &str, expected: &[&str]) -> Result<String, ApiError> {
-	let Some(word) = required(v, key) else {
-		return Err(ApiError::BadRequest(format!("{key} is required — one of {}", expected.join(", "))));
-	};
-	if !expected.contains(&word.as_str()) {
-		return Err(ApiError::BadRequest(format!("unknown {key} '{word}' — expected one of {}", expected.join(", "))));
-	}
-	Ok(word)
-}
-
-// ── the book (readable by anyone who may view the allocation) ────────────────
 
 /// `GET /api/book?service=&depth=` — the aggregated book: the top `depth` levels a side,
 /// the last trade, the 24h figures and NAV for the ticker. A hidden allocation is a 404,
@@ -100,7 +85,6 @@ pub async fn get_book(State(st): State<AppState>, jar: Cookies, Query(q): Query<
 		.map_err(|s| ApiError::read(s, "book unavailable"))?;
 	Ok(Json(book.into()))
 }
-
 /// `GET /api/book/trades?service=&limit=` — the public tape, newest first: price, size,
 /// the taker's side and the time. No order ids and no parties.
 pub async fn list_trades(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::TradeList>, ApiError> {
@@ -113,7 +97,6 @@ pub async fn list_trades(State(st): State<AppState>, jar: Cookies, Query(q): Que
 		.map_err(|s| ApiError::read(s, "trades unavailable"))?;
 	Ok(Json(tape.into()))
 }
-
 /// `GET /api/book/candles?service=&resolution=&from=&to=` — OHLCV buckets over
 /// `[from, to)` in unix seconds; an absent `to` is now. Buckets with no trade are omitted.
 pub async fn list_candles(State(st): State<AppState>, jar: Cookies, Query(q): Query<CandlesQuery>) -> Result<Json<dto::CandleList>, ApiError> {
@@ -133,7 +116,6 @@ pub async fn list_candles(State(st): State<AppState>, jar: Cookies, Query(q): Qu
 	let candles = st.grpc.list_candles(&token, req).await.map_err(|s| ApiError::read(s, "candles unavailable"))?;
 	Ok(Json(candles.into()))
 }
-
 /// `GET /api/book/policy?service=` — the allocation's trading terms: whether the book is
 /// open, the taker fee, tick, lot and market slippage. Part of deciding whether to trade
 /// at all, so not gated on holding a position.
@@ -143,17 +125,12 @@ pub async fn get_policy(State(st): State<AppState>, jar: Cookies, Query(q): Quer
 	let policy = st.grpc.get_book_policy(&token, &service).await.map_err(|s| ApiError::read(s, "book policy unavailable"))?;
 	Ok(Json(policy.into()))
 }
-
-// ── the caller's orders ──────────────────────────────────────────────────────
-
-/// `POST /api/book/orders` — CSRF-checked: place an order. Body
+/// `POST /api/book/orders` — a gated mutation: place an order. Body
 /// `{service, side, kind, tif?, price?, size, client_order_id}`. `tif` may be left out on
 /// a market order (always `ioc`); a limit order has to say. `price` is empty for a market
 /// order. Idempotent by `client_order_id`: a retry returns the order the id already names.
 pub async fn place_order(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Order>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
+	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let v = parse_body(&body);
 	let Some(service) = required(&v, "service") else {
 		return Err(ApiError::BadRequest("service is required".into()));
@@ -168,7 +145,6 @@ pub async fn place_order(State(st): State<AppState>, jar: Cookies, headers: Head
 	let (Some(size), Some(client_order_id)) = (required(&v, "size"), required(&v, "client_order_id")) else {
 		return Err(ApiError::BadRequest("size and client_order_id are required".into()));
 	};
-	let token = require_token(&st, &jar).await?;
 	let req = iv::PlaceOrderRequest {
 		service,
 		side,
@@ -180,20 +156,15 @@ pub async fn place_order(State(st): State<AppState>, jar: Cookies, headers: Head
 	};
 	Ok(Json(st.grpc.place_order(&token, req).await?.into()))
 }
-
-/// `POST /api/book/orders/cancel` — CSRF-checked: take the caller's resting order off the
+/// `POST /api/book/orders/cancel` — a gated mutation: take the caller's resting order off the
 /// book; its unspent escrow is released. Never refused for a frozen caller.
 pub async fn cancel_order(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::Order>, ApiError> {
-	if !verify_csrf(&st, &jar, &headers) {
-		return Err(ApiError::Csrf);
-	}
+	let token = authorize_mutation(&st, &jar, &headers).await?.access_token;
 	let Some(order_id) = required(&parse_body(&body), "order_id") else {
 		return Err(ApiError::BadRequest("order_id is required".into()));
 	};
-	let token = require_token(&st, &jar).await?;
 	Ok(Json(st.grpc.cancel_order(&token, &order_id).await?.into()))
 }
-
 /// `GET /api/book/orders?service=` — the caller's resting orders, oldest first. An absent
 /// `service` is every allocation.
 pub async fn list_open_orders(State(st): State<AppState>, jar: Cookies, Query(q): Query<ServiceQuery>) -> Result<Json<dto::OrderList>, ApiError> {
@@ -205,7 +176,6 @@ pub async fn list_open_orders(State(st): State<AppState>, jar: Cookies, Query(q)
 		.map_err(|s| ApiError::read(s, "orders unavailable"))?;
 	Ok(Json(orders.into()))
 }
-
 /// `GET /api/book/orders/history?service=&limit=` — the caller's orders in every state,
 /// newest first. An absent `service` is every allocation; an absent `limit` invest-core's page.
 pub async fn list_order_history(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::OrderList>, ApiError> {
@@ -217,7 +187,6 @@ pub async fn list_order_history(State(st): State<AppState>, jar: Cookies, Query(
 		.map_err(|s| ApiError::read(s, "order history unavailable"))?;
 	Ok(Json(orders.into()))
 }
-
 /// `GET /api/book/fills?service=&limit=` — the caller's own fills, newest first, each with
 /// their side, their order and the fee they paid as taker.
 pub async fn list_fills(State(st): State<AppState>, jar: Cookies, Query(q): Query<PageQuery>) -> Result<Json<dto::TradeList>, ApiError> {
@@ -229,6 +198,21 @@ pub async fn list_fills(State(st): State<AppState>, jar: Cookies, Query(q): Quer
 		.map_err(|s| ApiError::read(s, "fills unavailable"))?;
 	Ok(Json(fills.into()))
 }
+/// A word the contract pins: present, and one of `expected`. The refusal names the
+/// vocabulary, so a client that sent `BUY` or `fok` learns what would have worked.
+fn vocabulary(v: &Value, key: &str, expected: &[&str]) -> Result<String, ApiError> {
+	let Some(word) = required(v, key) else {
+		return Err(ApiError::BadRequest(format!("{key} is required — one of {}", expected.join(", "))));
+	};
+	if !expected.contains(&word.as_str()) {
+		return Err(ApiError::BadRequest(format!("unknown {key} '{word}' — expected one of {}", expected.join(", "))));
+	}
+	Ok(word)
+}
+
+// ── the book (readable by anyone who may view the allocation) ────────────────
+
+// ── the caller's orders ──────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod book_route_tests {
@@ -254,7 +238,10 @@ mod book_route_tests {
 	use tonic::{Code, Request as GrpcRequest, Response as GrpcResponse, Status, transport::Server};
 
 	use super::*;
-	use crate::routes::test_support::{CSRF, Harness, INVESTOR, MANAGER, ORIGIN, Signed, bearer_ok, request, serve_core};
+	use crate::routes::{
+		EXPECTED_USER,
+		test_support::{CSRF, Harness, INVESTOR, MANAGER, ORIGIN, Signed, bearer_ok, request, serve_core},
+	};
 
 	const SERVICE: &str = "quy-nhon";
 	const ORDER_ID: &str = "3f1c1a52-4b7e-4d0a-9d6c-0f5e2b7a9c11";
@@ -677,6 +664,34 @@ mod book_route_tests {
 			seen.place.is_none() && seen.cancel.is_none() && seen.set_policy.is_none(),
 			"a CSRF failure must be decided before invest-core is called"
 		);
+	}
+
+	/// Orders move money, so both mutations ask concierge who is calling each time, and act for
+	/// nobody but the user the page names.
+	#[tokio::test]
+	async fn an_order_is_not_sent_for_a_caller_concierge_no_longer_vouches_for() {
+		const CANCEL: &str = r#"{"order_id":"x"}"#;
+		let hub = Hub::new();
+		let seen = hub.seen.clone();
+		let Some(f) = fixture(hub, INVESTOR).await else { return };
+		for _ in 0..2 {
+			assert_eq!(send(&f, signed(&f, "POST", "/cabinet/api/book/orders", Some(PLACE), true)).await.0, StatusCode::OK);
+		}
+		assert_eq!(f.h.concierge.me_calls(), 2, "once a mutation, never from the cache");
+		seen.lock().unwrap().place = None;
+
+		for (uri, body) in [("/cabinet/api/book/orders", PLACE), ("/cabinet/api/book/orders/cancel", CANCEL)] {
+			let mut other = signed(&f, "POST", uri, Some(body), true);
+			other.headers_mut().insert(EXPECTED_USER, "6f1c2a3e-0b4d-4c5e-8f9a-1b2c3d4e5f60".parse().unwrap());
+			let (status, answer) = send(&f, other).await;
+			assert_eq!((status, answer["code"].as_str()), (StatusCode::CONFLICT, Some("user_mismatch")), "{uri}");
+		}
+		f.h.concierge.refuse_me();
+		for (uri, body) in [("/cabinet/api/book/orders", PLACE), ("/cabinet/api/book/orders/cancel", CANCEL)] {
+			assert_eq!(send(&f, signed(&f, "POST", uri, Some(body), true)).await.0, StatusCode::UNAUTHORIZED, "{uri}");
+		}
+		let seen = seen.lock().unwrap();
+		assert!(seen.place.is_none() && seen.cancel.is_none(), "nothing reached invest-core");
 	}
 
 	/// The socket's half of CSRF: a handshake from any origin but the cabinet's is refused,

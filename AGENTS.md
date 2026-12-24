@@ -74,9 +74,14 @@ banking's on purpose.
   is the expected answer for it, not an error.
 - **Health stays outside auth.** `grpc.health.v1` is not wrapped in the auth layer.
 - **The browser holds no token.** The cabinet BFF keeps concierge's tokens sealed (key
-  derived from the cookie) in `cabinet.sessions`, keyed by the hash of the session cookie. Every mutating route calls
-  `verify_csrf` (double-submit + `Origin`); the redirect URI is concierge's registered
-  `/cabinet/auth/callback`, byte for byte.
+  derived from the cookie) in `cabinet.sessions`, keyed by the hash of the session cookie. Every mutating route goes
+  through `authorize_mutation` or `authorize_console_mutation` (`routes/mod.rs`: double-submit +
+  `Origin`, the expected user, a `GetMe` never read from the cache); only the logout calls
+  `verify_csrf` alone. The redirect URI is concierge's registered `/cabinet/auth/callback`,
+  byte for byte.
+- **A concierge refresh token is presented once.** So a rotation runs as the session store's own
+  task (`Sessions::resolve`), never inside the request that needed it, and `main` waits for it
+  at shutdown.
 
 ## Database
 
