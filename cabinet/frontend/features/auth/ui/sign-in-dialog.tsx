@@ -6,7 +6,7 @@ import { SignInDialog as ConciergeSignIn } from "@evinvest/concierge/react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent } from "react";
 
-import { buttonVariants } from "@evinvest/uikit";
+import { buttonVariants, Dialog, DialogClose, DialogContent, DialogTitle } from "@evinvest/uikit";
 
 import { loginHref } from "@/features/auth/model/login-href";
 import { forgetReturnPage, rememberReturnPage, returnPageOf } from "@/features/auth/model/return-page";
@@ -50,13 +50,20 @@ export function SignInDialog() {
 
   // Shown while the bundle loads and for good if it fails: the RP login works without
   // the element, it just takes the full concierge page instead of the dialog.
-  const fallback = open ? (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80">
-      <a href={login} onClick={forgetReturnPage} className={buttonVariants()}>
-        {t("auth.continue", "Continue to sign in")}
-      </a>
-    </div>
-  ) : null;
+  const fallback = (
+    <Dialog open={open} onOpenChange={(next) => !next && dialog.hide()}>
+      {/* The kit's own close button is named in English only. */}
+      <DialogContent showCloseButton={false} className="sm:max-w-sm">
+        <DialogTitle>{t("auth.wall.action", "Sign in")}</DialogTitle>
+        <a href={login} onClick={forgetReturnPage} className={buttonVariants()}>
+          {t("auth.continue", "Continue to sign in")}
+        </a>
+        <DialogClose type="button" className={buttonVariants({ variant: "outline" })}>
+          {t("ui.close", "Close")}
+        </DialogClose>
+      </DialogContent>
+    </Dialog>
+  );
 
   // Ready only after the registry read in an effect, so `window` below is the browser's.
   if (element.status !== "ready") return fallback;

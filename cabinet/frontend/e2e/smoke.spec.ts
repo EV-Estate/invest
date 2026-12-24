@@ -82,6 +82,26 @@ test.describe("/login", () => {
     await expect(page).toHaveURL(/\/cabinet\/en\?login=$/);
   });
 
+  test("should hold the keyboard in the dialog and give the focus back", async ({ page }) => {
+    await page.goto("/cabinet/en/invest");
+    const opener = page.getByRole("main").getByRole("button", { name: "Sign in" });
+    await opener.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "Sign in" });
+    const link = dialog.getByRole("link", { name: "Continue to sign in" });
+    const close = dialog.getByRole("button", { name: "Close" });
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest$/);
+  });
+
   test("should open the page to return to, and no dialog, for a live session", async ({ page, context, baseURL }) => {
     await context.addCookies(session("a", baseURL));
     // Drawn even for a moment, the dialog would be a flash at a signed-in reader.
@@ -134,7 +154,7 @@ test.describe("session", () => {
     await expect(one.getByText("another account is signed in now: b@example.com")).toBeVisible();
   });
 
-  test("should say that a sign-out failed, and finish it on the next page load", async ({ page, context, baseURL }) => {
+  test("should say that a sign-out failed, and finish it, evinvest.ltd's too, on the next page load", async ({ page, context, baseURL }) => {
     await context.addCookies(session("a", baseURL));
     await page.goto("/cabinet/en");
     await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 500, body: "" }));
@@ -146,7 +166,17 @@ test.describe("session", () => {
     await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
 
     await page.unroute("**/api/auth/logout");
-    await page.reload();
+    const answers: number[] = [];
+    page.on("response", (response) => {
+      if (response.url().endsWith("/api/auth/logout")) answers.push(response.status());
+    });
+    const confirmPage = page.waitForURL((url) => url.hostname === "evinvest.ltd");
+    // The page may leave for the confirm page before its own load is over.
+    await page.reload({ waitUntil: "commit" });
+    await confirmPage;
+    expect(answers).toEqual([204]);
+
+    await page.goto("/cabinet/en");
     await expect(page.getByText("Sign in to see this")).toBeVisible();
   });
 

@@ -57,11 +57,39 @@ async function logOut(token: string | null, userId: string | null): Promise<LogO
  * pending mark has the next page of this tab repeat one that failed unseen (`finishSignOut`).
  */
 export async function signOut(): Promise<void> {
-  setFailed(false);
   const token = csrfToken();
   const userId = currentUserId();
   if (token !== null) rememberSignOut({ token, userId });
   clearResources();
+  await end(token, userId);
+}
+
+let finishing: Promise<void> | null = null;
+
+/**
+ * Repeats a sign-out an earlier page of this tab could not confirm, if its session is still
+ * here, and ends as that one would have. Callers that overlap share one run: the first POST
+ * clears the CSRF cookie, and the BFF would refuse a second.
+ */
+export function finishSignOut(): Promise<void> {
+  finishing ??= repeatPending().finally(() => {
+    finishing = null;
+  });
+  return finishing;
+}
+
+async function repeatPending(): Promise<void> {
+  const pending = pendingSignOut();
+  if (pending === null) return;
+  if (pending.token !== csrfToken()) {
+    forgetSignOut();
+    return;
+  }
+  await end(pending.token, pending.userId);
+}
+
+async function end(token: string | null, userId: string | null): Promise<void> {
+  setFailed(false);
   const outcome = await logOut(token, userId);
   if (outcome === "someone-else") {
     // The page is A's and the session B's: B stays signed in, and the page becomes theirs.
@@ -82,18 +110,4 @@ export async function signOut(): Promise<void> {
   }
   forgetSignOut();
   window.location.assign(platformSignOutHref(`${window.location.origin}${BASE_PATH}`));
-}
-
-/** Repeats a sign-out an earlier page of this tab could not confirm, if its session is still here. */
-export async function finishSignOut(): Promise<void> {
-  const pending = pendingSignOut();
-  if (pending === null) return;
-  if (pending.token !== csrfToken()) {
-    forgetSignOut();
-    return;
-  }
-  const outcome = await logOut(pending.token, pending.userId);
-  if (outcome === "failed") return;
-  forgetSignOut();
-  if (outcome === "done") expireSession();
 }

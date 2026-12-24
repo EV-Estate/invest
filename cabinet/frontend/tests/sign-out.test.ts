@@ -118,9 +118,11 @@ describe("a sign-out from the page of another user than the session's", () => {
   it("should not be repeated on their session by the next page either", async () => {
     store.set(PENDING, JSON.stringify({ token: "token-a", userId: "someone-else" }));
     logouts = [mismatch];
-    const { finishSignOut, currentSession } = await page();
+    const { finishSignOut, currentSession, refreshSession } = await page();
     await finishSignOut();
+    await refreshSession();
     expect(requests.map(({ expected }) => expected)).toEqual(["someone-else"]);
+    expect(assign).not.toHaveBeenCalled();
     expect(currentSession().status).toBe("active");
     expect(store.has(PENDING)).toBe(false);
   });
@@ -134,6 +136,17 @@ describe("finishSignOut", () => {
     await finishSignOut();
     expect(currentSession().status).toBe("guest");
     expect(store.has(PENDING)).toBe(false);
+    // evinvest.ltd's own session is still there until its confirm page ends it.
+    expect(assign).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^https:\/\/evinvest\.ltd\//));
+  });
+
+  it("should send one request for callers that overlap", async () => {
+    store.set(PENDING, MARK);
+    logouts = [done];
+    const { finishSignOut } = await page();
+    await Promise.all([finishSignOut(), finishSignOut()]);
+    expect(requests).toHaveLength(1);
+    expect(assign).toHaveBeenCalledOnce();
   });
 
   it.each(["token-b", null])("should leave a session with the token %j alone", async (token) => {
@@ -147,13 +160,15 @@ describe("finishSignOut", () => {
     expect(store.has(PENDING)).toBe(false);
   });
 
-  it("should keep the mark while the sign-out keeps failing", async () => {
+  it("should stay, say so and keep the mark while the sign-out keeps failing", async () => {
     store.set(PENDING, MARK);
     logouts = [broken, broken];
-    const { finishSignOut, currentSession } = await page();
+    const { finishSignOut, currentSession, signOutFailed } = await page();
     await finishSignOut();
     expect(currentSession().status).toBe("active");
     expect(store.get(PENDING)).toBe(MARK);
+    expect(signOutFailed()).toBe(true);
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("should end as a guest when the session died by itself and its cookies stayed", async () => {
