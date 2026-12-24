@@ -27,6 +27,7 @@ const sessionOf = (id) => {
 const routes = {
   "GET /cabinet/api/allocations": { allocations: [] },
   "GET /cabinet/api/funds/positions": { positions: [] },
+  "GET /cabinet/api/funds/fees": { assessments: [], next_cursor: null },
 };
 
 const SERVICE = "quy-nhon";
@@ -38,6 +39,7 @@ const holderRoutes = {
     positions: [{ service: SERVICE, units: "100", units_free: "35", units_in_orders: "90", nav: "10.25", value: "1281.25", cost_basis: "1250", pnl: "31.25", nav_as_of: "1790000000" }],
   },
   "GET /cabinet/api/funds/nav": { service: SERVICE, nav: "10.25", aum: "102500", units_outstanding: "10000", posted_at: "1790000000", stale: false, unit_cap: "1000000", remaining_capacity: "990000" },
+  "GET /cabinet/api/funds/property-exposure": { service: SERVICE, items: [{ building_slug: "tms", name: "TMS Luxury Hotel & Residence", weight: "0.2500", value: "320.3125", as_of: "2026-12-24" }] },
   "GET /cabinet/api/funds/nav/history": { allocation: SERVICE, marks: [], participation: [], truncated: false },
   "GET /cabinet/api/funds/fee-policy": { service: SERVICE, configured: false, management_bps: 0, performance_bps: 0, hurdle_bps: 0, basis: "", crystallization: "", updated_at: "0", version: 0, effective_from: "0", pending: null },
   "GET /cabinet/api/funds/accrued-fees": { service: SERVICE, configured: false, management: "0", performance: "0", debt: "0", total: "0", high_water_mark: "0" },
