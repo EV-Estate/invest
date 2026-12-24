@@ -27,6 +27,13 @@ export function csrfToken(): string | null {
   return readCookie("__Host-invest_csrf") ?? readCookie("invest_csrf");
 }
 
+/**
+ * Who the page acts for, so that the BFF refuses a mutation (409 `user_mismatch`) when the
+ * session is someone else's by now. Left out for an unknown user: a value that is no user id
+ * counts as somebody else.
+ */
+export const expectedUserHeader = (userId: string | null): Record<string, string> => (userId ? { "x-ev-expected-user": userId } : {});
+
 export function csrfHeader(token = csrfToken()): Record<string, string> {
   return token ? { [CSRF_HEADER]: token } : {};
 }

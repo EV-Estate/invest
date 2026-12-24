@@ -4,9 +4,10 @@ import { platformSignOutHref } from "@evinvest/concierge";
 
 import { forgetSignOut, pendingSignOut, rememberSignOut } from "@/features/sign-out/model/pending";
 import { BASE_PATH, apiPath } from "@/shared/config/base-path";
-import { csrfHeader, csrfToken } from "@/shared/lib/csrf-client";
+import { parseApiError } from "@/shared/contracts";
+import { csrfHeader, csrfToken, expectedUserHeader } from "@/shared/lib/csrf-client";
 import { clearResources } from "@/shared/lib/resource";
-import { expireSession, refreshSession, verifySession } from "@/shared/lib/session";
+import { currentUserId, expireSession, refreshSession, verifySession } from "@/shared/lib/session";
 
 const ATTEMPTS = 2;
 
@@ -28,13 +29,16 @@ export function onSignOutFailed(listener: () => void): () => void {
   };
 }
 
-/** Whether the BFF confirmed that the session `token` belongs to is closed. */
-async function logOut(token: string | null): Promise<boolean> {
+type LogOut = "done" | "failed" /** The session is another user's by now, and was left alone. */ | "someone-else";
+
+async function logOut(token: string | null, userId: string | null): Promise<LogOut> {
+  const headers = { accept: "application/json", ...csrfHeader(token), ...expectedUserHeader(userId) };
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-    const res = await fetch(apiPath("/api/auth/logout"), { method: "POST", headers: csrfHeader(token), keepalive: true }).catch(() => null);
-    if (res?.ok) return true;
+    const res = await fetch(apiPath("/api/auth/logout"), { method: "POST", headers, keepalive: true }).catch(() => null);
+    if (res?.ok) return "done";
+    if (res?.status === 409 && parseApiError(await res.json().catch(() => null)).code === "user_mismatch") return "someone-else";
   }
-  return false;
+  return "failed";
 }
 
 /**
@@ -55,9 +59,17 @@ async function logOut(token: string | null): Promise<boolean> {
 export async function signOut(): Promise<void> {
   setFailed(false);
   const token = csrfToken();
-  if (token !== null) rememberSignOut(token);
+  const userId = currentUserId();
+  if (token !== null) rememberSignOut({ token, userId });
   clearResources();
-  if (await logOut(token)) {
+  const outcome = await logOut(token, userId);
+  if (outcome === "someone-else") {
+    // The page is A's and the session B's: B stays signed in, and the page becomes theirs.
+    forgetSignOut();
+    verifySession();
+    return;
+  }
+  if (outcome === "done") {
     // After the POST, not before: the other tabs ask the BFF as soon as they hear of it.
     expireSession();
   } else {
@@ -74,14 +86,14 @@ export async function signOut(): Promise<void> {
 
 /** Repeats a sign-out an earlier page of this tab could not confirm, if its session is still here. */
 export async function finishSignOut(): Promise<void> {
-  const token = pendingSignOut();
-  if (token === null) return;
-  if (token !== csrfToken()) {
+  const pending = pendingSignOut();
+  if (pending === null) return;
+  if (pending.token !== csrfToken()) {
     forgetSignOut();
     return;
   }
-  if (await logOut(token)) {
-    forgetSignOut();
-    expireSession();
-  }
+  const outcome = await logOut(pending.token, pending.userId);
+  if (outcome === "failed") return;
+  forgetSignOut();
+  if (outcome === "done") expireSession();
 }

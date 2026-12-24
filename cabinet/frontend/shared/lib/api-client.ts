@@ -35,9 +35,10 @@
 import type { Translate } from "@evinvest/i18n";
 
 import { apiPath } from "@/shared/config/base-path";
-import { csrfHeader } from "@/shared/lib/csrf-client";
+import { parseApiError, type ApiErrorCode } from "@/shared/contracts";
+import { csrfHeader, expectedUserHeader } from "@/shared/lib/csrf-client";
 import { replaying } from "@/shared/lib/replay";
-import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionCookieMoved, sessionGeneration } from "@/shared/lib/session";
+import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionCookieMoved, sessionGeneration, verifySession } from "@/shared/lib/session";
 import { wordFor } from "@/shared/lib/wire-words";
 
 /** The session is provably gone — offer sign-in, not a retry. */
@@ -47,6 +48,16 @@ export class SessionExpiredError extends Error {
   constructor() {
     super("Your session has ended. Sign in again to continue.");
     this.name = "SessionExpiredError";
+  }
+}
+
+/** Somebody else is signed in to this browser now, so the page no longer acts for its user. */
+export class SessionChangedError extends Error {
+  readonly status = 409;
+  readonly code = "err.sessionChanged" satisfies ErrorCode;
+  constructor() {
+    super("Another account is signed in now. Check which account you are in, then try again.");
+    this.name = "SessionChangedError";
   }
 }
 
@@ -75,6 +86,8 @@ export class RequestError extends Error {
      * here and could not be rendered at all. `{}` when the body was absent or not JSON.
      */
     readonly body: unknown = {},
+    /** The BFF's own word for the failure, for a caller that has to act on it. */
+    readonly apiCode: ApiErrorCode | null = null,
   ) {
     super(message);
     this.name = "RequestError";
@@ -90,7 +103,7 @@ export class RequestError extends Error {
  * a bug — degrades to the generic key rather than leaking a stack trace into the UI.
  */
 export function errorMessage(error: unknown, t: Translate): string {
-  if (error instanceof SessionExpiredError) return errorWords(t)[error.code];
+  if (error instanceof SessionExpiredError || error instanceof SessionChangedError) return errorWords(t)[error.code];
   // `wordFor`, not a bare index: `code` is typed, but any caller can cast into the
   // constructor, and an unknown code must still say its English message, never `undefined`.
   if (error instanceof RequestError) return (error.code && wordFor(errorWords(t), error.code)) || error.message;
@@ -116,6 +129,7 @@ export type ErrorCode =
   | "err.rateLimited"
   | "err.requestFailed"
   | "err.serverUnavailable"
+  | "err.sessionChanged"
   | "err.sessionExpired"
   | "err.unauthenticated"
   | "err.unparkDeclined"
@@ -135,6 +149,7 @@ const errorWords = (t: Translate): Record<ErrorCode, string> => ({
   "err.rateLimited": t("err.rateLimited", "Too many requests — give it a moment and try again."),
   "err.requestFailed": t("err.requestFailed", "Something went wrong on our side. Please try again."),
   "err.serverUnavailable": t("err.serverUnavailable", "The service is temporarily unavailable. Please try again."),
+  "err.sessionChanged": t("err.sessionChanged", "Another account is signed in now. Check which account you are in, then try again."),
   "err.sessionExpired": t("err.sessionExpired", "Your session has ended. Sign in again to continue."),
   "err.unauthenticated": t("err.unauthenticated", "We couldn't confirm your session. Reload the page or sign in again."),
   "err.unparkDeclined": t("err.unparkDeclined", "The hub declined the unpark."),
@@ -227,6 +242,23 @@ export function isVerificationRequired(error: unknown): boolean {
   return error instanceof RequestError && error.code === VERIFICATION_REQUIRED;
 }
 
+/**
+ * What the BFF writes for an answer its router gave without a body (`error.rs::coded`): the
+ * status's own name, which tells a reader nothing.
+ */
+const ROUTER_TEXTS: ReadonlySet<string> = new Set([
+  "bad request",
+  "unsupported media type",
+  "unprocessable entity",
+  "payload too large",
+  "not found",
+  "method not allowed",
+  "internal server error",
+  "bad gateway",
+  "service unavailable",
+  "gateway timeout",
+]);
+
 // Fallbacks when the response carries no `{ error }` body at all.
 function statusMessage(status: number): { code: ErrorCode; en: string } {
   if (status === 403) return { code: "err.forbidden", en: "You don't have access to this." };
@@ -245,7 +277,7 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
     headers: {
       accept: "application/json",
       ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...(method === "GET" ? {} : csrfHeader()),
+      ...(method === "GET" ? {} : { ...csrfHeader(), ...expectedUserHeader(sender) }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -275,13 +307,21 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
       throw new SessionExpiredError();
     }
   }
+  const data: unknown = await res.json().catch(() => ({}));
+  const failure = res.ok ? null : parseApiError(data);
+  if (failure?.code === "user_mismatch") {
+    // The BFF has sent nothing on. What this page knows of the session is wrong, so it stops
+    // showing it until the BFF has said whose the session is.
+    verifySession();
+    await refreshSession();
+    throw new SessionChangedError();
+  }
   // An answer that outlived its user reaches no screen and no cache. A read has no CSRF pair
   // to bind it to a session, so its cookie is checked again too.
   if (method === "GET") await holdSession(sender);
   else assertStill(sender);
 
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
+  if (failure) {
     // A BFF string we recognise becomes a key; one we don't stays the backend's own
     // prose, unkeyed. No `{ error }` body at all falls back to the status.
     //
@@ -290,16 +330,18 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
     // truthy, so `??` would not fire, `detail.en` would be `undefined`, and the
     // banner would render empty — a silent blank alert for any BFF error string that
     // happens to name an Object.prototype member.
+    const { error, code } = failure;
     const known =
-      data.error !== undefined
-        ? Object.hasOwn(FRIENDLY, data.error)
-          ? FRIENDLY[data.error]
-          : undefined
-        : statusMessage(res.status);
-    const detail = known ?? { code: null, en: data.error as string };
-    throw new RequestError(detail.en, res.status, detail.code, data);
+      error === undefined || ROUTER_TEXTS.has(error) || code === "session_unavailable" || (code === "unavailable" && method !== "GET")
+        ? statusMessage(res.status)
+        : Object.hasOwn(FRIENDLY, error)
+          ? FRIENDLY[error]
+          : undefined;
+    const detail = known ?? { code: null, en: error ?? "" };
+    throw new RequestError(detail.en, res.status, detail.code, data, code);
   }
-  return data;
+  // The BFF's DTOs are mirrored by hand in `shared/contracts`; no check runs here.
+  return data as T;
 }
 
 /**
@@ -309,13 +351,16 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
 async function holdSession(userId: string | null): Promise<void> {
   if (sessionCookieMoved()) await refreshSession();
   if (sessionCookieMoved()) await refreshSession();
-  if (sessionCookieMoved()) throw new SessionExpiredError();
+  // Nobody can say whose cookie it is.
+  if (sessionCookieMoved()) throw new RequestError(SERVER_UNAVAILABLE_MESSAGE, 503, "err.serverUnavailable", {}, "session_unavailable");
   assertStill(userId);
 }
 
 /** Refuse to go on for a guest, or for anyone but the user the request was made by. */
 function assertStill(userId: string | null): void {
-  if (currentSession().status === "guest" || (userId !== null && currentUserId() !== userId)) throw new SessionExpiredError();
+  const current = currentUserId();
+  if (currentSession().status === "guest" || (userId !== null && current === null)) throw new SessionExpiredError();
+  if (userId !== null && current !== userId) throw new SessionChangedError();
 }
 
 /** Network-level failure → the same friendly surface as an error response. */

@@ -103,7 +103,8 @@ test.describe("session", () => {
 
     await reloaded;
     await one.getByRole("button", { name: "Account" }).click();
-    await expect(one.getByText("b@example.com")).toBeVisible();
+    await expect(one.getByRole("menu").getByText("b@example.com")).toBeVisible();
+    await expect(one.getByText("another account is signed in now: b@example.com")).toBeVisible();
   });
 
   test("should say that a sign-out failed, and finish it on the next page load", async ({ page, context, baseURL }) => {
@@ -160,13 +161,59 @@ test.describe("session", () => {
     await expect(page.getByText("Sign in to see this")).toHaveCount(0);
   });
 
-  test("should reopen the dialog where a failed OAuth round trip started", async ({ page }) => {
+  test("should say why an OAuth round trip failed on the page it started from", async ({ page }) => {
     await page.goto("/cabinet/en/invest?login");
     await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
 
     await page.goto("/cabinet?auth_error=denied");
 
-    await expect(page).toHaveURL(/\/cabinet\/en\/invest\?auth_error=denied&login=$/);
-    await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest\?auth_error=denied$/);
+    await expect(page.getByText("Sign-in was cancelled, or this account is not active.")).toBeVisible();
+  });
+
+  test("should tell a signed-in reader why a confirmation failed, until they close it", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.goto("/cabinet/en/invest?auth_error=not_confirmed");
+    const reason = page.getByText("You did not confirm your sign-in in time");
+    await expect(reason).toBeVisible();
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Close" }).click();
+
+    await expect(reason).toHaveCount(0);
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest$/);
+  });
+
+  test("should not show a word it does not know", async ({ page }) => {
+    await page.goto("/cabinet/api/auth/login?return_to=/cabinet/en/invest&auth_error=evil_word");
+    await expect(page.getByText("Sign-in failed. Please try again.")).toBeVisible();
+    await expect(page.getByText("evil_word")).toHaveCount(0);
+  });
+
+  test("should switch the account and come back to the same page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.goto("/cabinet/en/invest");
+    await page.getByRole("button", { name: "Account" }).click();
+    const asked = page.waitForRequest((request) => request.url().includes("/api/auth/login"));
+    await page.getByRole("menuitem", { name: "Switch account" }).click();
+
+    expect(new URL((await asked).url()).search).toBe("?return_to=%2Fcabinet%2Fen%2Finvest&prompt=select_account");
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest$/);
+    await page.getByRole("button", { name: "Account" }).click();
+    await expect(page.getByText("b@example.com")).toBeVisible();
+  });
+
+  test("should not sign another account out from a page of the previous one", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.goto("/cabinet/en");
+    await page.getByRole("button", { name: "Account" }).click();
+    await expect(page.getByText("a@example.com")).toBeVisible();
+
+    // Another tab signed "b" in, and this page has not heard of it.
+    await context.addCookies(session("b", baseURL));
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+
+    await expect(page.getByText("another account is signed in now: b@example.com")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
   });
 });

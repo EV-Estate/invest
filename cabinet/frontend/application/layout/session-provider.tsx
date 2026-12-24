@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { markSessionChanged } from "@/application/layout/session-changed";
 import { finishSignOut } from "@/features/sign-out";
 import { adoptResources, clearResources } from "@/shared/lib/resource";
 import { currentSession, onSessionChange, refreshIfStale, verifySession } from "@/shared/lib/session";
@@ -47,6 +48,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (page === "reload") {
         // Nothing of the new account is drawn beside what is left of the previous one.
         view.show(LOADING);
+        markSessionChanged();
         window.location.reload();
         return;
       }

@@ -1539,6 +1539,58 @@
     "en": "Continue to sign in",
     "t": "Перейти ко входу"
   },
+  "auth.error.badReturn": {
+    "en": "That link does not lead to a page of the cabinet, so the sign-in was not started.",
+    "t": "Эта ссылка не ведёт на страницу кабинета, поэтому вход не начат."
+  },
+  "auth.error.denied": {
+    "en": "Sign-in was cancelled, or this account is not active.",
+    "t": "Вход отменён, или этот аккаунт не активен."
+  },
+  "auth.error.disabled": {
+    "en": "This account is suspended.",
+    "t": "Этот аккаунт заблокирован."
+  },
+  "auth.error.exchange": {
+    "en": "We couldn't complete the sign-in. Please try again.",
+    "t": "Не удалось завершить вход. Попробуйте ещё раз."
+  },
+  "auth.error.failed": {
+    "en": "Sign-in failed. Please try again.",
+    "t": "Не удалось войти. Попробуйте ещё раз."
+  },
+  "auth.error.internal": {
+    "en": "Something went wrong on our side. Please try again.",
+    "t": "У нас что-то пошло не так. Попробуйте ещё раз."
+  },
+  "auth.error.invalid": {
+    "en": "This sign-in link has expired or was already used. Please sign in again.",
+    "t": "Ссылка для входа устарела или уже использована. Войдите ещё раз."
+  },
+  "auth.error.noAccess": {
+    "en": "This account has no access to EV Invest.",
+    "t": "У этого аккаунта нет доступа к EV Invest."
+  },
+  "auth.error.notConfirmed": {
+    "en": "You did not confirm your sign-in in time, so nothing was sent. Please try again.",
+    "t": "Вы не подтвердили вход вовремя, поэтому ничего не отправлено. Попробуйте ещё раз."
+  },
+  "auth.error.otherAccount": {
+    "en": "You confirmed with another account. Please confirm with the account you are signed in to here.",
+    "t": "Вы подтвердили вход другим аккаунтом. Подтвердите тем, с которым вы вошли здесь."
+  },
+  "auth.error.sessionEnded": {
+    "en": "Your session ended before you confirmed your sign-in. Please sign in and try again.",
+    "t": "Сессия закончилась до того, как вы подтвердили вход. Войдите и попробуйте ещё раз."
+  },
+  "auth.error.unavailable": {
+    "en": "Sign-in is unavailable right now. Please try again in a minute.",
+    "t": "Вход сейчас недоступен. Попробуйте ещё раз через минуту."
+  },
+  "auth.sessionChanged": {
+    "en": "This page was reloaded because another account is signed in now: {account}.",
+    "t": "Страница перезагружена, потому что теперь выполнен вход в другой аккаунт: {account}."
+  },
   "auth.signOutFailed": {
     "en": "We couldn't sign you out. Please try again.",
     "t": "Не удалось выйти из аккаунта. Попробуйте ещё раз."
@@ -1742,6 +1794,10 @@
   "err.serverUnavailable": {
     "en": "The service is temporarily unavailable. Please try again.",
     "t": "Сервис временно недоступен. Попробуйте ещё раз."
+  },
+  "err.sessionChanged": {
+    "en": "Another account is signed in now. Check which account you are in, then try again.",
+    "t": "Теперь выполнен вход в другой аккаунт. Проверьте, в каком вы аккаунте, и попробуйте ещё раз."
   },
   "err.sessionExpired": {
     "en": "Your session has ended. Sign in again to continue.",
@@ -2242,6 +2298,10 @@
   "nav.support": {
     "en": "Support",
     "t": "Поддержка"
+  },
+  "nav.switchAccount": {
+    "en": "Switch account",
+    "t": "Сменить аккаунт"
   },
   "nav.users": {
     "en": "Users",

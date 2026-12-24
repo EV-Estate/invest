@@ -28,6 +28,8 @@ export function useSignInDialog() {
     open: params.has(SIGN_IN_PARAM),
     show() {
       const query = new URLSearchParams(params);
+      // A new attempt: concierge's element would report the last failure as its own.
+      query.delete(AUTH_ERROR_PARAM);
       query.set(SIGN_IN_PARAM, "");
       router.replace(`${pathname}?${query.toString()}`, { scroll: false });
     },

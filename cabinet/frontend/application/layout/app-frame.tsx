@@ -8,8 +8,10 @@ import type { ReactNode } from "react";
 
 import { AppShell, BottomTabBar, type NavGroup, type NavItem, ShellNav, TopBar } from "@evinvest/uikit";
 
+import { SessionChangedNotice } from "@/application/layout/session-changed-notice";
 import { SessionControl } from "@/application/layout/session-control";
 import { prefetchRoute } from "@/application/prefetch";
+import { AuthErrorNotice } from "@/features/auth";
 import { SignOutNotice } from "@/features/sign-out";
 import { allocationsResource } from "@/entities/fund/model/fund-resource";
 import { meets, requirementOf } from "@/shared/config/route-permissions";
@@ -107,7 +109,13 @@ export function AppFrame({ children }: { children: ReactNode }) {
         />
       }
       topBar={<TopBar end={<SessionControl />} />}
-      banner={<SignOutNotice />}
+      banner={
+        <>
+          <SessionChangedNotice />
+          <AuthErrorNotice />
+          <SignOutNotice />
+        </>
+      }
       tabBar={<BottomTabBar items={tabs} pathname={pathname} linkComponent={Link} onItemIntent={warm} labels={{ nav: t("nav.a11y.primary", "Primary") }} />}
     >
       {children}

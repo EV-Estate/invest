@@ -14,7 +14,7 @@ import { useMfeNavigate } from "@/shared/lib/use-mfe-navigate";
  * is signed in, routes the chip's links and owns Sign out. The kit's menu stands in while
  * the bundle loads, and for good when it cannot, so the way out never depends on evinvest.ltd.
  */
-export function AccountChip({ user, onSignOut }: { user: SessionUser; onSignOut: () => Promise<void> }) {
+export function AccountChip({ user, switchHref, onSignOut }: { user: SessionUser; switchHref: string; onSignOut: () => Promise<void> }) {
   const t = useT();
   const locale = useLocale();
   const onNavigate = useMfeNavigate();
@@ -24,15 +24,16 @@ export function AccountChip({ user, onSignOut }: { user: SessionUser; onSignOut:
   const fallback = (
     <AccountMenu
       account={{ kind: "signedIn", name: user.username ?? null, handle: user.email, manage: profileHref, connections: [] }}
+      switchHref={switchHref}
       onSignOut={() => void onSignOut()}
-      labels={{ trigger: t("nav.account", "Account"), manage: t("nav.account", "Account"), signOut: t("nav.signOut", "Sign out") }}
+      labels={{ trigger: t("nav.account", "Account"), manage: t("nav.account", "Account"), switchAccount: t("nav.switchAccount", "Switch account"), signOut: t("nav.signOut", "Sign out") }}
     />
   );
   if (element.status !== "ready") return fallback;
   return (
     <ConciergeChip
       scriptUrl={element.entry.scriptUrl}
-      host={{ name: user.username, email: user.email, profileHref }}
+      host={{ name: user.username, email: user.email, profileHref, switchHref }}
       onNavigate={onNavigate}
       onSignOut={onSignOut}
       // `signOut` goes to concierge's confirm page itself: the wrapper would come back to `/`,

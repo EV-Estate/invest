@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 
-import { BASE_PATH } from "@/shared/config/base-path";
+import { BASE_PATH, isNonPagePath } from "@/shared/config/base-path";
 
 /**
  * `onNavigate` for a platform element: a link into this cabinet goes through the router,
@@ -16,6 +16,8 @@ export function useMfeNavigate(): (href: string) => boolean {
   return useCallback(
     (href: string) => {
       if (href !== BASE_PATH && !href.startsWith(`${BASE_PATH}/`) && !href.startsWith(`${BASE_PATH}?`)) return false;
+      // The BFF's own routes (the login behind "Switch account") are documents, not pages.
+      if (isNonPagePath(href.slice(BASE_PATH.length))) return false;
       router.push(href.slice(BASE_PATH.length) || "/");
       return true;
     },
