@@ -191,6 +191,7 @@ fn requests(state: AppState) -> Router {
 		.route("/funds/nav", get(funds::fund_nav))
 		.route("/funds/nav/history", get(funds::fund_nav_history))
 		.route("/funds/positions", get(funds::list_positions))
+		.route("/funds/property-exposure", get(funds::property_exposure))
 		.route("/funds/fee-policy", get(funds::fee_policy))
 		.route("/funds/accrued-fees", get(funds::accrued_fees))
 		.route("/funds/redemptions", get(funds::list_redemptions))

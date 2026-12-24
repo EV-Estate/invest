@@ -3,7 +3,8 @@
 The invest cabinet's **BFF**: the only server the browser at
 `invest.evinvest.ltd/cabinet` talks to. It signs people in as concierge's relying party
 `invest`, keeps the session server-side, and forwards each request to invest-core over
-gRPC with the user's access token. It holds no money and no units.
+gRPC with the user's access token. Only the buildings behind a fund come from another service,
+analytics. It holds no money and no units.
 
 Cut from banking's `cabinet/backend` at `9ffafce3` (the commit before this crate's first
 change is the verbatim copy): the invest groups of routes, their DTOs and tests, the book
@@ -116,7 +117,7 @@ mutation. invest-core re-checks every act against its own projection. `SessionIn
 | ----- | ------ | ----------- |
 | auth | `auth/login`, `auth/session`, `auth/logout`, `auth/reauth`; `/cabinet/auth/callback` | — (concierge) |
 | catalog | `allocations`, `allocations/detail` | `AllocationsService` |
-| funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscriptions`, `funds/fees`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
+| funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/property-exposure`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscriptions`, `funds/fees`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
 | book | `book`, `book/trades`, `book/candles`, `book/policy`, `book/orders` (GET, POST), `book/orders/cancel`, `book/orders/history`, `book/fills`, `book/ws` | `BookService` |
 | console | `admin/allocations{,/register,/update,/state,/cap,/access,/backing,/holders,/treasury,/book,/issue,/retire,/grants,/grants/grant,/grants/revoke}`, `admin/fees/{policies,policy,policy/cancel,policy/acknowledge-notices,changes,shares,settle,assessments}`, `admin/valuation/{queue,post,settle,fail}`, `admin/revenue` | all four |
 | health | `health/live` (the probe), `health` (deep: invest-core + Postgres) | `grpc.health.v1` |
@@ -130,6 +131,25 @@ and answer `next_cursor`, `null` on the last page.
 one intent and sends again with every retry. invest-core answers a repeat with the record the key
 already names (`contracts/proto/invest/v1/funds.proto`, RETRIES); the BFF refuses a missing or
 malformed one (`invalid_idempotency_key`).
+
+### The buildings behind a fund
+
+`GET funds/property-exposure?service=<service>` answers what part of the caller's position stands
+behind each building:
+
+```json
+{"service":"quy-nhon","items":[{"building_slug":"tms","name":"TMS Luxury Hotel & Residence","weight":"0.2500","value":"320.3125","as_of":"2026-12-24"}]}
+```
+
+`value` is the `value` of `funds/positions` times `weight`, rounded down at 18 decimal places. The
+weights and the names come from the public API of analytics (`/api/analytics/public/allocations/{service}`
+and `/api/analytics/public/buildings`). `items` is empty when the caller holds nothing of the fund or
+the fund has no weights. A building that analytics does not list is left out and logged.
+
+When analytics is down, slower than 2 s, not configured, or answers against the contract, the
+answer is 503 with the code `exposure_unavailable`. A weight that is negative, above 1 or malformed
+refuses the whole answer, and so do weights that add up to more than 1. An answer of analytics is
+kept in memory for 5 minutes and a failure for 15 seconds, per replica; nothing is retried.
 
 Changed against banking: `admin/revenue` is the `fee` line of invest-core's
 `ListAllocationTreasury`, the call behind `admin/allocations/treasury` (invest-core has no
@@ -176,6 +196,7 @@ it on every run.
 | `CONCIERGE_CLIENT_ID` | `invest` | |
 | `CONCIERGE_CLIENT_SECRET` | — | secret; concierge's `RP_CLIENT_SECRET_INVEST` |
 | `CONCIERGE_PUBLIC_ORIGIN` | `https://evinvest.ltd` | where the browser authorizes |
+| `ANALYTICS_BASE_URL` | — | optional; the analytics service inside the cluster, `http://<host>:59079`. Plain http, no path. Unset ⇒ `funds/property-exposure` answers 503, logged once at boot |
 | `CABINET_PUBLIC_ORIGIN` | — | `https://invest.evinvest.ltd`; the redirect URI's origin and the only accepted `Origin` |
 | `AUTH_COOKIE_SECURE` | from the origin's scheme | `__Host-` + `Secure` cookies; must match the frontend's. `false` with an https origin exits 78 |
 | `APP_ENV` | — | `development` / `production` |
@@ -188,6 +209,7 @@ it on every run.
 | `config.rs` | the `ev::settings!` env surface — the deploy contract, pinned by tests |
 | `session/` | sign-in state, sessions, rotation (`mod.rs`); their SQL (`store.rs`) |
 | `concierge.rs` | the port to concierge (`ExchangeCode`, `RefreshClientToken`, `GetMe`); the adapter is `evconcierge_client` |
+| `analytics.rs` | the reads from the analytics service: the weights and names of buildings, their checks, the cache |
 | `state.rs` | `AppState` and `Grpc`, the typed calls into invest-core |
 | `cookies.rs` | cookie names, `Set-Cookie` values, the request's cookies |
 | `dto.rs` | browser-facing JSON (snake_case; 64-bit values as strings) |

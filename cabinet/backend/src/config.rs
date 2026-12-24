@@ -29,6 +29,10 @@ ev::settings! {
 		/// The public origin of concierge's web surface; the browser is sent to
 		/// `<origin>/api/auth/authorize`.
 		concierge_public_origin: String = "https://evinvest.ltd",
+		/// The analytics service inside the cluster (`http://host:59079`): the buildings behind
+		/// a fund. Unset ⇒ `funds/property-exposure` answers 503 and the cabinet hides the
+		/// block; nothing else needs it, so it is optional in production too.
+		analytics_base_url: Option<String>,
 		/// This cabinet's public origin (`https://invest.evinvest.ltd`): the redirect URI is
 		/// `<origin>/cabinet/auth/callback`, byte for byte as concierge registered it, and the
 		/// only `Origin` a mutation or the book socket is accepted from.
@@ -119,6 +123,7 @@ mod tests {
 				"CONCIERGE_CLIENT_ID",
 				"CONCIERGE_CLIENT_SECRET",
 				"CONCIERGE_PUBLIC_ORIGIN",
+				"ANALYTICS_BASE_URL",
 				"CABINET_PUBLIC_ORIGIN",
 				"AUTH_COOKIE_SECURE",
 				"APP_ENV",
@@ -134,6 +139,14 @@ mod tests {
 		assert!(!AppConfig::required_var_names("production").contains(&"SENTRY_DSN".to_string()));
 		let config = load(&[("APP_ENV", "production")]);
 		assert_eq!(config.sentry_dsn, None);
+	}
+
+	/// A cabinet without analytics loses one block, so a deploy must not wait for it.
+	#[test]
+	fn analytics_is_optional_in_production() {
+		assert!(!AppConfig::required_var_names("production").contains(&"ANALYTICS_BASE_URL".to_string()));
+		assert_eq!(load(&[("APP_ENV", "production")]).analytics_base_url, None);
+		assert_eq!(load(&[("ANALYTICS_BASE_URL", "")]).analytics_base_url, None, "empty is unset");
 	}
 
 	fn load(pairs: &[(&str, &str)]) -> AppConfig {
