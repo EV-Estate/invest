@@ -599,7 +599,7 @@ impl BookPolicy {
 /// [`BookPolicy::MAX_TAKER_FEE_BPS`] in a single unannounced step: it waits `delay_secs`
 /// (holders are told in that time) and may add at most `ceiling_bps` to the fee in force.
 /// A cut is not paced — traders only gain by it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TakerFeeRiseTerms {
 	delay_secs: i64 = Self::DEFAULT_DELAY_SECS,
 	ceiling_bps: u32 = Self::DEFAULT_CEILING_BPS,

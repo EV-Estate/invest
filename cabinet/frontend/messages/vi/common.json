@@ -1,11 +1,15 @@
 {
+  "account.loadFailed": {
+    "en": "Your account did not load. Your money is not affected.",
+    "t": "Không tải được tài khoản. Tiền của bạn không bị ảnh hưởng."
+  },
+  "account.subtitle": {
+    "en": "Profile, identity verification and security",
+    "t": "Hồ sơ, xác minh danh tính và bảo mật"
+  },
   "account.title": {
     "en": "Account",
     "t": "Tài khoản"
-  },
-  "account.unavailable": {
-    "en": "Your account settings could not be loaded. Reload the page to try again.",
-    "t": "Không thể tải cài đặt tài khoản. Hãy tải lại trang để thử lại."
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1627,10 +1631,6 @@
     "en": "Sign in to see this",
     "t": "Đăng nhập để xem nội dung này"
   },
-  "dash.activeStrategies": {
-    "en": "Active strategies",
-    "t": "Chiến lược đang hoạt động"
-  },
   "dash.allTimeSuffix": {
     "en": "{pct} all-time",
     "t": "{pct} từ trước đến nay"
@@ -1638,6 +1638,18 @@
   "dash.browseStrategies": {
     "en": "Browse strategies",
     "t": "Xem các chiến lược"
+  },
+  "dash.committedUnits": {
+    "en": "In orders and redemptions",
+    "t": "Trong lệnh và yêu cầu hoàn vốn"
+  },
+  "dash.freeUnits": {
+    "en": "Free units",
+    "t": "Đơn vị khả dụng"
+  },
+  "dash.fund": {
+    "en": "Fund",
+    "t": "Quỹ"
   },
   "dash.fundPerformance": {
     "en": "Fund performance",
@@ -1651,17 +1663,29 @@
     "en": "at cost basis",
     "t": "theo giá gốc"
   },
-  "dash.hintFundPositions": {
-    "en": "fund positions",
-    "t": "vị thế trong quỹ"
+  "dash.historyNeedsHoldings": {
+    "en": "The history shows once your holdings load.",
+    "t": "Lịch sử sẽ hiển thị khi danh mục nắm giữ được tải."
   },
   "dash.historyTruncated": {
     "en": "Only the most recent marks in this range are shown; the fund curve starts from the oldest one shown, not from the start of the range.",
     "t": "Chỉ hiển thị các mốc định giá gần nhất trong khoảng này; đường cong của quỹ bắt đầu từ mốc cũ nhất được hiển thị, không phải từ đầu khoảng."
   },
-  "dash.investedWhatIOwn": {
-    "en": "Invested · what I own",
-    "t": "Đã đầu tư · những gì tôi sở hữu"
+  "dash.holdingUnits": {
+    "en": "{units} units: {free} free, {committed} in orders and redemptions",
+    "t": "{units} đơn vị: {free} khả dụng, {committed} trong lệnh và yêu cầu hoàn vốn"
+  },
+  "dash.holdings": {
+    "en": "Holdings",
+    "t": "Nắm giữ"
+  },
+  "dash.holdingsEmptyHint": {
+    "en": "Units you buy show here.",
+    "t": "Đơn vị bạn mua sẽ hiển thị tại đây."
+  },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Không tải được tên quỹ nên quỹ được hiển thị bằng mã."
   },
   "dash.netContributed": {
     "en": "Net contributed",
@@ -1679,17 +1703,37 @@
     "en": "Nothing invested yet",
     "t": "Chưa đầu tư khoản nào"
   },
-  "dash.nothingInvestedHint": {
-    "en": "Subscribe to a strategy and the split of what you own shows up here.",
-    "t": "Đăng ký một chiến lược và cơ cấu khoản đầu tư của bạn sẽ hiện ở đây."
+  "dash.nothingPending": {
+    "en": "Nothing pending. Subscriptions and redemptions in flight show here.",
+    "t": "Không có giao dịch chờ. Lệnh mua và hoàn vốn đang xử lý sẽ hiển thị tại đây."
+  },
+  "dash.pending": {
+    "en": "Pending operations",
+    "t": "Giao dịch đang chờ"
+  },
+  "dash.pendingRedemption": {
+    "en": "Redemption · {fund}",
+    "t": "Hoàn vốn · {fund}"
+  },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Đơn vị đã được giữ. Số tiền được định giá khi thanh toán."
+  },
+  "dash.pendingSubscription": {
+    "en": "Subscription · {fund}",
+    "t": "Đăng ký mua · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Tiền đang được tạm giữ. Đơn vị quỹ đang được phát hành."
   },
   "dash.portfolio": {
     "en": "Portfolio",
     "t": "Danh mục"
   },
-  "dash.portfolioSub": {
-    "en": "All-time performance and your participation",
-    "t": "Hiệu suất từ trước đến nay và phần tham gia của bạn"
+  "dash.portfolioNav": {
+    "en": "What you own, at the latest NAV.",
+    "t": "Những gì bạn sở hữu, theo NAV mới nhất."
   },
   "dash.portfolioValue": {
     "en": "Portfolio value",
@@ -1715,9 +1759,9 @@
     "en": "Chart range",
     "t": "Khoảng thời gian biểu đồ"
   },
-  "dash.strategyCount": {
-    "en": "{n, plural, one {# strategy} other {# strategies}}",
-    "t": "{n, plural, other {# chiến lược}}"
+  "dash.share": {
+    "en": "Share",
+    "t": "Tỷ trọng"
   },
   "dash.unitsAmount": {
     "en": "{n, plural, one {{units} unit} other {{units} units}}",
@@ -1726,6 +1770,14 @@
   "dash.unrealizedPnl": {
     "en": "Unrealized P&L",
     "t": "Lãi/lỗ chưa thực hiện"
+  },
+  "dash.valueHistory": {
+    "en": "Value history",
+    "t": "Lịch sử giá trị"
+  },
+  "dash.valueUsdt": {
+    "en": "Value, USDT",
+    "t": "Giá trị, USDT"
   },
   "dash.yourParticipation": {
     "en": "Your participation",
@@ -1907,10 +1959,6 @@
     "en": "Accrued on your holding",
     "t": "Tích lũy trên khoản nắm giữ của bạn"
   },
-  "invest.acrossFunds": {
-    "en": "{n, plural, one {Across # fund} other {Across # funds}}",
-    "t": "{n, plural, other {Trên # quỹ}}"
-  },
   "invest.allProducts": {
     "en": "All products",
     "t": "Tất cả sản phẩm"
@@ -1926,10 +1974,6 @@
   "invest.askedToRedeem": {
     "en": "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.",
     "t": "Bạn đã yêu cầu hoàn vốn {n, plural, other {{units} đơn vị quỹ}}."
-  },
-  "invest.awaitingSettlement": {
-    "en": "Awaiting settlement",
-    "t": "Chờ tất toán"
   },
   "invest.backing.cash": {
     "en": "Cash-backed",
@@ -1983,13 +2027,13 @@
     "en": "Carried over",
     "t": "Chuyển sang kỳ sau"
   },
+  "invest.catalogSub": {
+    "en": "Funds you can subscribe to. Units are priced at the current NAV.",
+    "t": "Các quỹ bạn có thể đăng ký mua. Đơn vị quỹ được định giá theo NAV hiện tại."
+  },
   "invest.checkAndRetry": {
     "en": "Check and try again",
     "t": "Kiểm tra và thử lại"
-  },
-  "invest.costBasis": {
-    "en": "Cost basis",
-    "t": "Giá gốc"
   },
   "invest.cta.locked": {
     "en": "Locked: ask for access",
@@ -2095,10 +2139,6 @@
     "en": "Fund AUM",
     "t": "AUM của quỹ"
   },
-  "invest.fundsHeld": {
-    "en": "Funds held",
-    "t": "Số quỹ đang nắm giữ"
-  },
   "invest.hurdleFirst": {
     "en": "{pct} p.a. first",
     "t": "{pct}/năm đầu tiên"
@@ -2106,10 +2146,6 @@
   "invest.investAmount": {
     "en": "Invest {amount} USDT",
     "t": "Đầu tư {amount} USDT"
-  },
-  "invest.investedValue": {
-    "en": "Invested value",
-    "t": "Giá trị đã đầu tư"
   },
   "invest.lockedIn": {
     "en": "Locked in",
@@ -2131,13 +2167,13 @@
     "en": "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.",
     "t": "Một quỹ sẽ xuất hiện ở đây khi được đăng ký và mở cho đăng ký mua. Những gì bạn đang nắm giữ không bị ảnh hưởng."
   },
-  "invest.noUnitsHeld": {
-    "en": "You hold no units yet.",
-    "t": "Bạn chưa nắm giữ đơn vị nào."
-  },
   "invest.noUnitsInFund": {
     "en": "You hold no units in this fund yet.",
     "t": "Bạn chưa nắm giữ đơn vị quỹ nào trong quỹ này."
+  },
+  "invest.noUnitsToRedeem": {
+    "en": "You hold no units to redeem.",
+    "t": "Bạn không có đơn vị nào để hoàn vốn."
   },
   "invest.notInvestedYet": {
     "en": "Not invested yet",
@@ -2187,6 +2223,34 @@
     "en": "Products",
     "t": "Sản phẩm"
   },
+  "invest.receipt.cash": {
+    "en": "Cash",
+    "t": "Số tiền"
+  },
+  "invest.receipt.copied": {
+    "en": "Copied",
+    "t": "Đã sao chép"
+  },
+  "invest.receipt.copyReference": {
+    "en": "Copy the reference",
+    "t": "Sao chép mã tham chiếu"
+  },
+  "invest.receipt.newOrder": {
+    "en": "New order",
+    "t": "Lệnh mới"
+  },
+  "invest.receipt.reference": {
+    "en": "Reference",
+    "t": "Mã tham chiếu"
+  },
+  "invest.receipt.units": {
+    "en": "Units",
+    "t": "Đơn vị quỹ"
+  },
+  "invest.receipt.viewPortfolio": {
+    "en": "View portfolio",
+    "t": "Xem danh mục"
+  },
   "invest.redeem": {
     "en": "Redeem",
     "t": "Hoàn vốn"
@@ -2235,6 +2299,22 @@
     "en": "Remaining capacity",
     "t": "Sức chứa còn lại"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Đã hủy lệnh hoàn vốn."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Yêu cầu cũ hơn nằm trong sao kê"
+  },
+  "invest.request.redemption": {
+    "en": "Redemption",
+    "t": "Hoàn vốn"
+  },
+  "invest.request.subscription": {
+    "en": "Subscription",
+    "t": "Đăng ký mua"
+  },
   "invest.reservedPricedAtSettle": {
     "en": "reserved, priced at settle",
     "t": "đã giữ, định giá khi tất toán"
@@ -2242,6 +2322,54 @@
   "invest.retryIsSafe": {
     "en": "Trying again sends the same request. It can't be counted twice.",
     "t": "Khi thử lại, cùng một yêu cầu sẽ được gửi. Yêu cầu đó không thể bị tính hai lần."
+  },
+  "invest.review.fund": {
+    "en": "Fund",
+    "t": "Quỹ"
+  },
+  "invest.review.payout": {
+    "en": "Estimated payout",
+    "t": "Số tiền dự kiến nhận"
+  },
+  "invest.review.priceMoved": {
+    "en": "The price changed while you were reviewing. Check the figures again.",
+    "t": "Giá đã thay đổi trong lúc bạn xem lại. Hãy kiểm tra lại số liệu."
+  },
+  "invest.review.redeem": {
+    "en": "Review redemption",
+    "t": "Xem lại lệnh hoàn vốn"
+  },
+  "invest.review.redeemBody": {
+    "en": "Units are reserved now. The cash is priced when it settles.",
+    "t": "Đơn vị được giữ ngay. Số tiền được định giá khi thanh toán."
+  },
+  "invest.review.redeemTitle": {
+    "en": "Confirm redemption",
+    "t": "Xác nhận hoàn vốn"
+  },
+  "invest.review.subscribe": {
+    "en": "Review subscription",
+    "t": "Xem lại lệnh mua"
+  },
+  "invest.review.subscribeBody": {
+    "en": "Your cash is put on hold, then units are minted.",
+    "t": "Tiền của bạn được tạm giữ, sau đó đơn vị quỹ được phát hành."
+  },
+  "invest.review.subscribeTitle": {
+    "en": "Confirm subscription",
+    "t": "Xác nhận đăng ký mua"
+  },
+  "invest.review.youGet": {
+    "en": "You get",
+    "t": "Bạn nhận"
+  },
+  "invest.review.youPay": {
+    "en": "You pay",
+    "t": "Bạn trả"
+  },
+  "invest.review.youRedeem": {
+    "en": "You redeem",
+    "t": "Bạn hoàn vốn"
   },
   "invest.subscribe": {
     "en": "Subscribe",
@@ -2260,8 +2388,8 @@
     "t": "Đăng ký đang chờ xử lý"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Tiền của bạn đang được giữ. {n, plural, other {{units} đơn vị}} theo NAV {nav} USDT sẽ được phát hành khi tiền được thu — khi đó vị thế của bạn sẽ cập nhật."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Tiền của bạn đang được giữ. {n, plural, other {{units} đơn vị theo NAV {nav} USDT sẽ được phát hành}} khi tiền được thu — khi đó vị thế của bạn sẽ cập nhật."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2327,6 +2455,10 @@
     "en": "Your position",
     "t": "Vị thế của bạn"
   },
+  "invest.yourRequests": {
+    "en": "Your requests",
+    "t": "Yêu cầu của bạn"
+  },
   "invest.yourUnits": {
     "en": "Your units",
     "t": "Đơn vị của bạn"
@@ -2375,6 +2507,10 @@
     "en": "What you own and what it is worth",
     "t": "Những gì bạn sở hữu và giá trị của chúng"
   },
+  "nav.desc.statement": {
+    "en": "Subscriptions, redemptions and fees",
+    "t": "Đăng ký mua, hoàn vốn và phí"
+  },
   "nav.desc.wallet": {
     "en": "Your cash",
     "t": "Tiền của bạn"
@@ -2410,6 +2546,10 @@
   "nav.signOut": {
     "en": "Sign out",
     "t": "Đăng xuất"
+  },
+  "nav.statement": {
+    "en": "Statement",
+    "t": "Sao kê"
   },
   "nav.support": {
     "en": "Support",
@@ -2547,6 +2687,26 @@
     "en": "Contact {contact}",
     "t": "Liên hệ {contact}"
   },
+  "property.newTab": {
+    "en": "(opens in a new tab)",
+    "t": "(mở trong tab mới)"
+  },
+  "property.sub": {
+    "en": "An indirect share through the fund. You hold units of the fund, not a part of any building.",
+    "t": "Phần gián tiếp thông qua quỹ. Bạn nắm giữ đơn vị quỹ, không sở hữu phần nào của tòa nhà."
+  },
+  "property.title": {
+    "en": "Property behind your units",
+    "t": "Bất động sản đứng sau đơn vị quỹ của bạn"
+  },
+  "property.value": {
+    "en": "your indirect share",
+    "t": "phần gián tiếp của bạn"
+  },
+  "property.weight": {
+    "en": "{pct} of the fund, as of {date}",
+    "t": "{pct} của quỹ, tính đến {date}"
+  },
   "shell.find.actions": {
     "en": "Actions",
     "t": "Thao tác"
@@ -2607,6 +2767,78 @@
     "en": "Keyboard shortcuts",
     "t": "Phím tắt"
   },
+  "statement.carried": {
+    "en": "{amount} USDT carried forward",
+    "t": "Chuyển sang kỳ sau: {amount} USDT"
+  },
+  "statement.date": {
+    "en": "Date",
+    "t": "Ngày"
+  },
+  "statement.empty.fees": {
+    "en": "No fees yet",
+    "t": "Chưa có phí"
+  },
+  "statement.empty.feesHint": {
+    "en": "Fees are taken in units and listed here.",
+    "t": "Phí được thu bằng đơn vị quỹ và liệt kê tại đây."
+  },
+  "statement.empty.redemptions": {
+    "en": "No redemptions yet",
+    "t": "Chưa có lệnh hoàn vốn"
+  },
+  "statement.empty.redemptionsHint": {
+    "en": "What you redeem shows here.",
+    "t": "Các lệnh hoàn vốn của bạn sẽ hiển thị tại đây."
+  },
+  "statement.empty.subscriptions": {
+    "en": "No subscriptions yet",
+    "t": "Chưa có lệnh mua"
+  },
+  "statement.empty.subscriptionsHint": {
+    "en": "What you buy shows here.",
+    "t": "Các lệnh mua của bạn sẽ hiển thị tại đây."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Trị giá {amount} USDT theo NAV lúc thu phí."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "Bằng đơn vị quỹ"
+  },
+  "statement.kind.fees": {
+    "en": "Fees",
+    "t": "Phí"
+  },
+  "statement.kind.redemptions": {
+    "en": "Redemptions",
+    "t": "Hoàn vốn"
+  },
+  "statement.kind.subscriptions": {
+    "en": "Subscriptions",
+    "t": "Đăng ký mua"
+  },
+  "statement.kindLabel": {
+    "en": "Entry type",
+    "t": "Loại giao dịch"
+  },
+  "statement.loadMore": {
+    "en": "Load more",
+    "t": "Tải thêm"
+  },
+  "statement.status": {
+    "en": "Status",
+    "t": "Trạng thái"
+  },
+  "statement.sub": {
+    "en": "Your subscriptions, redemptions and fees, newest first.",
+    "t": "Lệnh mua, hoàn vốn và phí của bạn, mới nhất trước."
+  },
+  "statement.unitsLine": {
+    "en": "Units: {units}",
+    "t": "Đơn vị: {units}"
+  },
   "status.backHome": {
     "en": "Back to home",
     "t": "Về trang chủ"
@@ -2650,6 +2882,38 @@
   "status.notLoaded": {
     "en": "Couldn't load this",
     "t": "Không tải được"
+  },
+  "status.op.awaitingApproval": {
+    "en": "Awaiting approval",
+    "t": "Chờ phê duyệt"
+  },
+  "status.op.cancelled": {
+    "en": "Cancelled",
+    "t": "Đã hủy"
+  },
+  "status.op.failed": {
+    "en": "Failed",
+    "t": "Thất bại"
+  },
+  "status.op.pending": {
+    "en": "Pending",
+    "t": "Đang xử lý"
+  },
+  "status.op.queued": {
+    "en": "Queued",
+    "t": "Đang chờ"
+  },
+  "status.op.requested": {
+    "en": "Requested",
+    "t": "Đã yêu cầu"
+  },
+  "status.op.settled": {
+    "en": "Settled",
+    "t": "Đã thanh toán"
+  },
+  "status.op.settling": {
+    "en": "Settling",
+    "t": "Đang thanh toán"
   },
   "status.requestAccess": {
     "en": "Request access",
@@ -3799,10 +4063,6 @@
     "en": "Max",
     "t": "Tối đa"
   },
-  "ui.none": {
-    "en": "None",
-    "t": "Không có"
-  },
   "ui.reloadPage": {
     "en": "Reload page",
     "t": "Tải lại trang"
@@ -3819,6 +4079,10 @@
     "en": "Total",
     "t": "Tổng"
   },
+  "wallet.loadFailed": {
+    "en": "The wallet did not load. Your money is not affected.",
+    "t": "Không tải được ví. Tiền của bạn không bị ảnh hưởng."
+  },
   "wallet.subtitle": {
     "en": "Your invest balance and the main account behind it",
     "t": "Số dư invest của bạn và tài khoản chính phía sau"
@@ -3826,9 +4090,5 @@
   "wallet.title": {
     "en": "Wallet",
     "t": "Ví"
-  },
-  "wallet.unavailable": {
-    "en": "The wallet could not be loaded. Reload the page to try again.",
-    "t": "Không thể tải ví. Hãy tải lại trang để thử lại."
   }
 }

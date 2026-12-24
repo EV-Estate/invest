@@ -3,8 +3,10 @@
 //! `invest.evinvest.ltd/cabinet/api/*`. It signs people in as concierge's relying party
 //! `invest`, keeps their session server-side (the `cabinet` schema of the `invest`
 //! database), and forwards each request to invest-core over gRPC with the user's access
-//! token. It holds no money and no units: invest-core and banking do.
+//! token. The buildings behind a fund it reads from the analytics service. It holds no money
+//! and no units: invest-core and banking do.
 
+pub mod analytics;
 pub mod concierge;
 pub mod config;
 pub mod cookies;

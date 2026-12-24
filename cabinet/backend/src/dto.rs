@@ -7,6 +7,8 @@
 use invest_contracts::invest::v1 as iv;
 use serde::Serialize;
 
+use crate::analytics;
+
 /// Declares one of the list DTOs: a `Vec` of an already-converted element type, the scalar
 /// fields the wire shape carries alongside it, and the `From` that builds it from the proto
 /// message. Every name is spelled out at the call site rather than derived from the DTO's,
@@ -364,6 +366,37 @@ impl From<iv::Position> for Position {
 }
 
 list_dto! { PositionList from iv::PositionList { positions: Vec<Position> } }
+
+/// The caller's indirect holding of buildings through one fund. Empty when the caller holds
+/// none of it, or analytics has no weights for it.
+#[derive(Serialize)]
+pub struct PropertyExposure {
+	pub service: String,
+	pub items: Vec<BuildingExposure>,
+}
+
+/// `value` is `Position.value × weight`, rounded down at 18 places. `weight` is a fraction of the
+/// fund with 4 places (`"0.2500"`), `as_of` the date of the weight (`"2026-12-24"`).
+#[derive(Serialize)]
+pub struct BuildingExposure {
+	pub building_slug: String,
+	pub name: String,
+	pub weight: String,
+	pub value: String,
+	pub as_of: String,
+}
+
+impl From<analytics::Exposure> for BuildingExposure {
+	fn from(e: analytics::Exposure) -> Self {
+		Self {
+			building_slug: e.building_slug,
+			name: e.name,
+			weight: e.weight,
+			value: e.value.to_decimal_string(),
+			as_of: e.as_of,
+		}
+	}
+}
 
 #[derive(Serialize)]
 pub struct Subscription {

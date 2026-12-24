@@ -343,7 +343,7 @@ Rules:
   allocation side panel (`views/admin/allocations`) is the reference.
 - **Alerts and result cards that replace one another share one
   `PanelPresence`.** A submit that fails should swap review → error in place
-  rather than emptying the column and refilling it. See `views/invest/deal-panels`.
+  rather than emptying the column and refilling it. See `views/invest/ui/deal-outcome`.
 - **Nav markers are the kit's.** The top bar and the tab bar are uikit `NavMenu` and
   `BottomTabBar`; their markers move as the kit decides, not per app.
 - Note the eslint guard on arbitrary Tailwind values applies here too — motion

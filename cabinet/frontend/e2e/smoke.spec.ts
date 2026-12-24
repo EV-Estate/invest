@@ -1,6 +1,6 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 
-const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/wallet", "/cabinet/en/account"];
+const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/statement", "/cabinet/en/wallet", "/cabinet/en/account"];
 
 /** Everything the browser reports as an error while the page runs. */
 function collectErrors(page: Page): string[] {
@@ -308,11 +308,14 @@ test.describe("money", () => {
     return keys;
   };
 
+  /** The subscribe form filled, on its review step. */
   const openSubscribe = async (page: Page) => {
     await page.goto(PRODUCT);
-    await page.getByRole("button", { name: "Subscribe" }).click();
     await page.getByRole("textbox").fill("100");
+    await review(page);
   };
+
+  const review = (page: Page) => page.getByRole("button", { name: "Review subscription" }).click();
 
   /** The stub acts on the next subscribe request, and the page never hears of it. */
   const loseNextAnswer = (page: Page, lose: (route: Route) => Promise<void>) =>
@@ -365,7 +368,6 @@ test.describe("money", () => {
     await expect(page.getByText("We don't know yet if this went through")).toBeVisible();
 
     await page.reload();
-    await page.getByRole("button", { name: "Subscribe" }).click();
     await expect(page.getByText("Your earlier request may have gone through")).toBeVisible();
     await expect(page.getByText("You asked to invest 100.00 USDT.")).toBeVisible();
     await page.getByRole("button", { name: "Check and try again" }).click();
@@ -376,7 +378,6 @@ test.describe("money", () => {
     expect(await recorded(page, "subscriptions")).toBe(before + 1);
 
     await page.reload();
-    await page.getByRole("button", { name: "Subscribe" }).click();
     await expect(page.getByRole("textbox")).toBeVisible();
     await expect(page.getByText("Your earlier request may have gone through")).toHaveCount(0);
   });
@@ -391,7 +392,6 @@ test.describe("money", () => {
     await expect(page.getByText("We don't know yet if this went through")).toBeVisible();
 
     await page.reload();
-    await page.getByRole("button", { name: "Subscribe" }).click();
     await page.route("**/api/funds/subscribe", (route) => route.fulfill({ status: 400, json: { error: "price moved", code: "stale_nav" } }), { times: 1 });
     await page.route("**/api/funds/nav?*", async (route) => {
       const response = await route.fetch();
@@ -405,6 +405,7 @@ test.describe("money", () => {
     expect(keys).toHaveLength(2);
     expect(await recorded(page, "subscriptions")).toBe(before);
 
+    await review(page);
     await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
     await expect(page.getByText("Subscription pending")).toBeVisible();
     expect(keys).toHaveLength(3);
@@ -418,9 +419,9 @@ test.describe("money", () => {
     const before = await recorded(page, "redemptions");
     const keys = sentKeys(page, "redeem");
     await page.goto(PRODUCT);
-    await page.getByRole("button", { name: "Redeem" }).click();
+    await page.getByRole("tab", { name: "Redeem" }).click();
     const units = page.getByRole("textbox");
-    const submit = page.getByRole("button", { name: "Redeem", exact: true }).last();
+    const submit = page.getByRole("button", { name: "Review redemption" });
 
     // 100 are in the holding account and 125 are owned; 35 are free.
     await units.fill("36");
@@ -428,7 +429,8 @@ test.describe("money", () => {
     await expect(submit).toBeDisabled();
     await page.getByRole("button", { name: "Max" }).click();
     await expect(units).toHaveValue("35");
-    await submit.dblclick();
+    await submit.click();
+    await page.getByRole("button", { name: "Redeem", exact: true }).dblclick();
 
     await expect(page.getByText("Redemption queued")).toBeVisible();
     expect(keys).toHaveLength(1);
@@ -443,12 +445,12 @@ test.describe("money", () => {
 
     await expect(retry).toBeVisible();
     await expect(main.getByText("You hold no units")).toHaveCount(0);
-    await expect(main.getByRole("button", { name: "Redeem" })).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Review redemption" })).toHaveCount(0);
 
     await page.route("**/api/funds/positions", (route) => route.fulfill({ json: POSITIONS }));
     await retry.click();
 
-    await main.getByRole("button", { name: "Redeem" }).click();
+    await main.getByRole("tab", { name: "Redeem" }).click();
     await expect(main.getByText("35.00 units are free to redeem.")).toBeVisible();
   });
 
@@ -466,7 +468,7 @@ test.describe("money", () => {
     await page.route("**/api/funds/positions", (route) => route.fulfill({ json: POSITIONS }));
     await retry.click();
 
-    await expect(main.getByText("$1,281.25").first()).toBeVisible();
+    await expect(main.getByText("1,281.25 USDT").first()).toBeVisible();
     await expect(retry).toHaveCount(0);
   });
 
@@ -495,12 +497,12 @@ test.describe("money", () => {
 
       await expect(page.getByText(earlier)).toBeVisible();
       await expect(page.getByText(asked)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Review subscription" })).toBeDisabled();
       await page.getByRole("button", { name: "Check and try again" }).click();
 
       await expect(page.getByText(receipt)).toBeVisible();
       await expect(page.getByText(earlier)).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Review subscription" })).toBeDisabled();
     });
   }
 
@@ -512,7 +514,6 @@ test.describe("money", () => {
       await context.addCookies(session("c", baseURL));
       await leaveIntent(page, "c", "subscribe", "100");
       await page.goto(PRODUCT);
-      await page.getByRole("button", { name: "Subscribe" }).click();
       await page.route("**/api/funds/subscribe", (route) => route.fulfill({ status: 400, json: { error: "refused", code } }));
       await page.route("**/api/funds/nav?*", async (route) => {
         const response = await route.fetch();
@@ -522,7 +523,7 @@ test.describe("money", () => {
 
       await expect(page.getByText(blocked)).toBeVisible();
       await expect(page.getByText(refusal)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Review subscription" })).toBeDisabled();
       await expect(page.getByRole("button", { name: "Check and try again" })).toHaveCount(0);
     });
   }
@@ -531,7 +532,7 @@ test.describe("money", () => {
     await context.addCookies(session("c", baseURL));
     const second = await context.newPage();
     await second.goto(PRODUCT);
-    await expect(second.getByRole("button", { name: "Subscribe" })).toBeEnabled();
+    await expect(second.getByRole("textbox")).toBeEnabled();
     await openSubscribe(page);
     await loseNextAnswer(page, (route) => route.abort());
     await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
@@ -545,9 +546,13 @@ test.describe("money", () => {
   test("should fit a very long amount on a phone", async ({ page, context, baseURL }) => {
     await context.addCookies(session("c", baseURL));
     await page.setViewportSize({ width: 390, height: 844 });
-    await openSubscribe(page);
+    await page.goto(PRODUCT);
     await page.getByRole("textbox").fill("123456789012345678.123456789012345678");
-    await expect(page.getByRole("button", { name: "Invest 123" })).toBeVisible();
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    // The longest the fund still has room for, to the last digit, on the review step.
+    await page.getByRole("textbox").fill("1234567.123456789012345678");
+    await review(page);
+    await expect(page.getByRole("button", { name: "Invest 1,234,567.123456789012345678 USDT" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 
@@ -555,7 +560,7 @@ test.describe("money", () => {
     await context.addCookies(session("c", baseURL));
     const errors = collectErrors(page);
     await page.goto(PRODUCT);
-    await page.getByRole("button", { name: "Redeem" }).click();
+    await page.getByRole("tab", { name: "Redeem" }).click();
     await expect(page.getByRole("textbox")).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -741,5 +746,200 @@ test.describe("access screens", () => {
 
     await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
     await expect(page.getByText(unavailable)).toHaveCount(0);
+  });
+});
+
+test.describe("statement and property", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  test("should page the statement by its cursor", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    const fee = (id: string) => ({ id, service: "quy-nhon", trigger: "period", nav: "10", management: "1", performance: "0", debt_opening: "0", charged_units: "0.1", charged_cash: id, debt_carried: "0", high_water_mark: "10", assessed_at: "1790000000" });
+    await page.route("**/api/funds/fees?*", (route) => {
+      const first = new URL(route.request().url()).searchParams.get("cursor") === null;
+      return route.fulfill({ json: { assessments: [fee(first ? "1" : "2")], next_cursor: first ? "more" : null } });
+    });
+    await page.goto("/cabinet/en/statement");
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Fees" }).click();
+    await expect(main.getByText("1.00 USDT").filter({ visible: true })).toBeVisible();
+
+    await main.getByRole("button", { name: "Load more" }).click();
+
+    // The button is gone with the last page: the focus goes to the first row it brought.
+    await expect(page.locator(":focus")).toContainText("2.00 USDT");
+    await expect(main.getByText("2.00 USDT").filter({ visible: true })).toBeVisible();
+    await expect(main.getByText("1.00 USDT").filter({ visible: true })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Load more" })).toHaveCount(0);
+  });
+
+  test("should show the property behind a holding as a share through the fund", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en/invest/quy-nhon");
+
+    await expect(page.getByRole("heading", { name: "Property behind your units" })).toBeVisible();
+    await expect(page.getByText("An indirect share through the fund.")).toBeVisible();
+    const link = page.getByRole("link", { name: /TMS Luxury Hotel/ });
+    await expect(link).toHaveAttribute("href", "https://estate.evinvest.ltd/buildings/tms");
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener");
+  });
+
+  test("should drop the property once a re-read after a deal fails", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en/invest/quy-nhon");
+    await expect(page.getByRole("heading", { name: "Property behind your units" })).toBeVisible();
+    await page.route("**/api/funds/property-exposure?*", (route) => route.fulfill({ status: 503, json: { error: "analytics is down", code: "unavailable" } }));
+    const asked = page.waitForResponse("**/api/funds/property-exposure?*");
+
+    await subscribeHundred(page);
+    await asked;
+
+    await expect(page.getByText("Property behind your units")).toHaveCount(0);
+  });
+
+  test("should hide the property and keep the position when analytics is down", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.route("**/api/funds/property-exposure?*", (route) => route.fulfill({ status: 503, json: { error: "analytics is down", code: "unavailable" } }));
+    const asked = page.waitForResponse("**/api/funds/property-exposure?*");
+    await page.goto("/cabinet/en/invest/quy-nhon");
+    await asked;
+
+    await expect(page.getByText("Your units").first()).toBeVisible();
+    await expect(page.getByText("Property behind your units")).toHaveCount(0);
+  });
+});
+
+const HOLDER = "c";
+const HELD_PRODUCT = "/cabinet/en/invest/quy-nhon";
+
+/** A subscription of 100 USDT, sent. */
+async function subscribeHundred(page: Page) {
+  await page.getByRole("textbox").fill("100");
+  await page.getByRole("button", { name: "Review subscription" }).click();
+  await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+}
+
+test.describe("keyboard", () => {
+  test.beforeEach(async ({ context, baseURL }) => {
+    await stubExternal(context, new Set());
+    await context.addCookies(session(HOLDER, baseURL));
+  });
+
+  test("should move between the order tabs with the arrows and leave them with Tab", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    const subscribe = page.getByRole("tab", { name: "Subscribe" });
+    const redeem = page.getByRole("tab", { name: "Redeem" });
+    await subscribe.focus();
+
+    await page.keyboard.press("ArrowRight");
+
+    await expect(redeem).toBeFocused();
+    await expect(redeem).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("tabpanel").locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Shift+Tab");
+    await expect(redeem).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(subscribe).toBeFocused();
+    await expect(subscribe).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("should move between the trade terminal's order tabs with the arrows", async ({ page }) => {
+    await page.goto(`${HELD_PRODUCT}/trade`);
+    const open = page.getByRole("tab", { name: "Open orders" });
+    await open.focus();
+
+    await page.keyboard.press("ArrowRight");
+
+    const history = page.getByRole("tab", { name: "Order history" });
+    await expect(history).toBeFocused();
+    await expect(history).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tab", { name: "Fills" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Fills" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("should pick a statement list from the keyboard", async ({ page }) => {
+    await page.goto("/cabinet/en/statement");
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Subscriptions" }).focus();
+
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+
+    await expect(main.getByRole("button", { name: "Redemptions" })).toBeFocused();
+    await expect(main.getByRole("button", { name: "Redemptions" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("should keep the focus through the review step and the receipt", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("textbox").fill("100");
+    await page.getByRole("button", { name: "Review subscription" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("button", { name: "Review subscription" })).toBeFocused();
+
+    await page.getByRole("button", { name: "Review subscription" }).click();
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+
+    await expect(page.getByRole("heading", { name: "Subscription pending" })).toBeFocused();
+    await expect(page.getByText("1.00 unit at 10.25 USDT NAV is minted")).toBeVisible();
+  });
+
+  test("should return the focus to the redeem form after Back", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("tab", { name: "Redeem" }).click();
+    await page.getByRole("textbox").fill("5");
+    await page.getByRole("button", { name: "Review redemption" }).click();
+
+    await page.getByRole("button", { name: "Back" }).click();
+
+    await expect(page.getByRole("button", { name: "Review redemption" })).toBeFocused();
+  });
+
+  test("should announce a cancelled redemption and keep the focus on the outcome", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("tab", { name: "Redeem" }).click();
+    await page.getByRole("textbox").fill("5");
+    await page.getByRole("button", { name: "Review redemption" }).click();
+    await page.getByRole("button", { name: "Redeem", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Redemption queued" })).toBeFocused();
+
+    // The stub's records are shared with the tests that run beside this one, so rows are not counted.
+    await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+
+    await expect(page.getByRole("status").filter({ hasText: "Redemption cancelled." })).toBeFocused();
+  });
+});
+
+test.describe("failed reads and long text", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  test("should say that the fund names did not load", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("3", baseURL));
+    await page.goto("/cabinet/en");
+
+    await expect(page.getByRole("main").getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  test("should wrap a long unbroken reason of a pending fee change", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("1", baseURL));
+    const terms = { management_bps: 200, performance_bps: 2000, hurdle_bps: 0, basis: "nav", crystallization: "monthly" };
+    const reason = `https://example.com/${"a".repeat(160)}`;
+    const change = { ...terms, id: "c1", service: "quy-nhon", version: 1, state: "scheduled", effective_from: "1800000000", requirement: "admin", consilium_id: null, approval_state: null, approval_holders: null, approval_executable_at: null, requested_by: "u", requested_at: "1790000000", scheduled_at: "1790000000", applied_at: "0", reason, notices_waived_by: null, notices_waived_by_email: null, notices_waived_at: "0", notices_waived_users: [], undelivered_notices: 0, notices_given_up: 0, notices_unacknowledged: 0 };
+    const allocation = { service: "quy-nhon", title: "Quy Nhon", summary: "A house by the sea.", icon: "real_estate", state: "open", access: "invest", caller_access: "invest", backing: "cash", unit_cap: "1000000", created_at: "1760000000", updated_at: "1760000000" };
+    const answers: Record<string, unknown> = {
+      "**/api/admin/allocations": { allocations: [allocation] },
+      "**/api/admin/fees/policies": { policies: [{ service: "quy-nhon", configured: false, ...terms, updated_at: "0", version: 0, effective_from: "0", pending: change }] },
+      "**/api/admin/fees/changes*": { changes: [] },
+      "**/api/admin/fees/assessments*": { assessments: [], next_cursor: null },
+      "**/api/admin/fees/shares*": { service: "quy-nhon", units: "0", value: "0" },
+    };
+    for (const [url, json] of Object.entries(answers)) await page.route(url, (route) => route.fulfill({ json }));
+    await page.goto("/cabinet/en/admin/fees");
+
+    await expect(page.getByText(reason)).toBeVisible();
+
+    expect(await horizontalOverflow(page), "horizontal overflow in px").toBeLessThanOrEqual(0);
   });
 });

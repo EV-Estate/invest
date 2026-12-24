@@ -19,7 +19,8 @@
 
 import { adminAllocationsResource, allocationTreasuryResource, fundRevenueResource, redemptionQueueResource } from "@/entities/admin/model/admin-resource";
 import { bookPolicyResource, bookSnapshotResource, bookTradesResource, openOrdersResource } from "@/entities/book/model/book-resource";
-import { allocationsResource, fundNavResource, positionsResource, redemptionsResource } from "@/entities/fund/model/fund-resource";
+import { allocationsResource, fundNavResource, positionsResource, redemptionsResource, subscriptionsResource } from "@/entities/fund/model/fund-resource";
+import { subscriptionPageResource } from "@/entities/fund/model/statement-resource";
 
 // Zone-relative paths, exactly as the navigation writes them (basePath is not part of these).
 // Ordered longest-prefix-first so `/invest/<service>` isn't answered by `/invest`.
@@ -32,6 +33,13 @@ const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = 
     warm: () => {
       adminAllocationsResource.prefetch();
       redemptionQueueResource.prefetch();
+    },
+  },
+  {
+    prefix: "/statement",
+    warm: () => {
+      subscriptionPageResource.prefetch();
+      allocationsResource.prefetch();
     },
   },
   {
@@ -59,13 +67,14 @@ const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = 
     prefix: "/invest",
     warm: () => {
       positionsResource.prefetch();
-      redemptionsResource.prefetch();
       allocationsResource.prefetch();
     },
   },
   {
     prefix: "/",
     warm: () => {
+      subscriptionsResource.prefetch();
+      redemptionsResource.prefetch();
       positionsResource.prefetch();
       allocationsResource.prefetch();
     },

@@ -1,11 +1,15 @@
 {
+  "account.loadFailed": {
+    "en": "Your account did not load. Your money is not affected.",
+    "t": "Аккаунт не загрузился. Ваших денег это не касается."
+  },
+  "account.subtitle": {
+    "en": "Profile, identity verification and security",
+    "t": "Профиль, проверка личности и безопасность"
+  },
   "account.title": {
     "en": "Account",
     "t": "Аккаунт"
-  },
-  "account.unavailable": {
-    "en": "Your account settings could not be loaded. Reload the page to try again.",
-    "t": "Не удалось загрузить настройки аккаунта. Обновите страницу, чтобы попробовать снова."
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1627,10 +1631,6 @@
     "en": "Sign in to see this",
     "t": "Войдите, чтобы увидеть это"
   },
-  "dash.activeStrategies": {
-    "en": "Active strategies",
-    "t": "Активные стратегии"
-  },
   "dash.allTimeSuffix": {
     "en": "{pct} all-time",
     "t": "{pct} за всё время"
@@ -1638,6 +1638,18 @@
   "dash.browseStrategies": {
     "en": "Browse strategies",
     "t": "Смотреть стратегии"
+  },
+  "dash.committedUnits": {
+    "en": "In orders and redemptions",
+    "t": "В заявках и погашениях"
+  },
+  "dash.freeUnits": {
+    "en": "Free units",
+    "t": "Свободные паи"
+  },
+  "dash.fund": {
+    "en": "Fund",
+    "t": "Фонд"
   },
   "dash.fundPerformance": {
     "en": "Fund performance",
@@ -1651,17 +1663,29 @@
     "en": "at cost basis",
     "t": "по цене приобретения"
   },
-  "dash.hintFundPositions": {
-    "en": "fund positions",
-    "t": "позиций в фондах"
+  "dash.historyNeedsHoldings": {
+    "en": "The history shows once your holdings load.",
+    "t": "История появится, когда загрузятся ваши паи."
   },
   "dash.historyTruncated": {
     "en": "Only the most recent marks in this range are shown; the fund curve starts from the oldest one shown, not from the start of the range.",
     "t": "Показаны только последние отметки в этом диапазоне; кривая фонда начинается с самой старой из показанных, а не с начала диапазона."
   },
-  "dash.investedWhatIOwn": {
-    "en": "Invested · what I own",
-    "t": "Инвестировано · что мне принадлежит"
+  "dash.holdingUnits": {
+    "en": "{units} units: {free} free, {committed} in orders and redemptions",
+    "t": "Паёв: {units}; свободно {free}, в заявках и погашениях {committed}"
+  },
+  "dash.holdings": {
+    "en": "Holdings",
+    "t": "Мои паи"
+  },
+  "dash.holdingsEmptyHint": {
+    "en": "Units you buy show here.",
+    "t": "Купленные паи появятся здесь."
+  },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Названия фондов не загрузились, поэтому фонды показаны по кодам."
   },
   "dash.netContributed": {
     "en": "Net contributed",
@@ -1679,17 +1703,37 @@
     "en": "Nothing invested yet",
     "t": "Пока ничего не инвестировано"
   },
-  "dash.nothingInvestedHint": {
-    "en": "Subscribe to a strategy and the split of what you own shows up here.",
-    "t": "Подпишитесь на стратегию — и структура ваших вложений появится здесь."
+  "dash.nothingPending": {
+    "en": "Nothing pending. Subscriptions and redemptions in flight show here.",
+    "t": "Незавершённых операций нет. Здесь видны подписки и погашения в пути."
+  },
+  "dash.pending": {
+    "en": "Pending operations",
+    "t": "Операции в обработке"
+  },
+  "dash.pendingRedemption": {
+    "en": "Redemption · {fund}",
+    "t": "Погашение · {fund}"
+  },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Паи зарезервированы. Сумма считается при расчёте."
+  },
+  "dash.pendingSubscription": {
+    "en": "Subscription · {fund}",
+    "t": "Подписка · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Деньги заморожены. Паи выпускаются."
   },
   "dash.portfolio": {
     "en": "Portfolio",
     "t": "Портфель"
   },
-  "dash.portfolioSub": {
-    "en": "All-time performance and your participation",
-    "t": "Доходность за всё время и ваша доля"
+  "dash.portfolioNav": {
+    "en": "What you own, at the latest NAV.",
+    "t": "Чем вы владеете, по последнему NAV."
   },
   "dash.portfolioValue": {
     "en": "Portfolio value",
@@ -1715,9 +1759,9 @@
     "en": "Chart range",
     "t": "Диапазон графика"
   },
-  "dash.strategyCount": {
-    "en": "{n, plural, one {# strategy} other {# strategies}}",
-    "t": "{n, plural, one {# стратегия} few {# стратегии} many {# стратегий} other {# стратегии}}"
+  "dash.share": {
+    "en": "Share",
+    "t": "Доля"
   },
   "dash.unitsAmount": {
     "en": "{n, plural, one {{units} unit} other {{units} units}}",
@@ -1726,6 +1770,14 @@
   "dash.unrealizedPnl": {
     "en": "Unrealized P&L",
     "t": "Нереализованный P&L"
+  },
+  "dash.valueHistory": {
+    "en": "Value history",
+    "t": "История стоимости"
+  },
+  "dash.valueUsdt": {
+    "en": "Value, USDT",
+    "t": "Стоимость, USDT"
   },
   "dash.yourParticipation": {
     "en": "Your participation",
@@ -1907,10 +1959,6 @@
     "en": "Accrued on your holding",
     "t": "Начислено на вашу позицию"
   },
-  "invest.acrossFunds": {
-    "en": "{n, plural, one {Across # fund} other {Across # funds}}",
-    "t": "{n, plural, one {В # фонде} few {В # фондах} many {В # фондах} other {В # фондах}}"
-  },
   "invest.allProducts": {
     "en": "All products",
     "t": "Все продукты"
@@ -1926,10 +1974,6 @@
   "invest.askedToRedeem": {
     "en": "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.",
     "t": "Вы хотели погасить {n, plural, one {{units} пай} few {{units} пая} many {{units} паёв} other {{units} пая}}."
-  },
-  "invest.awaitingSettlement": {
-    "en": "Awaiting settlement",
-    "t": "Ожидает исполнения"
   },
   "invest.backing.cash": {
     "en": "Cash-backed",
@@ -1983,13 +2027,13 @@
     "en": "Carried over",
     "t": "Перенесено"
   },
+  "invest.catalogSub": {
+    "en": "Funds you can subscribe to. Units are priced at the current NAV.",
+    "t": "Фонды, открытые для подписки. Паи оцениваются по текущему NAV."
+  },
   "invest.checkAndRetry": {
     "en": "Check and try again",
     "t": "Проверить и повторить"
-  },
-  "invest.costBasis": {
-    "en": "Cost basis",
-    "t": "Цена приобретения"
   },
   "invest.cta.locked": {
     "en": "Locked: ask for access",
@@ -2095,10 +2139,6 @@
     "en": "Fund AUM",
     "t": "AUM фонда"
   },
-  "invest.fundsHeld": {
-    "en": "Funds held",
-    "t": "Фондов в портфеле"
-  },
   "invest.hurdleFirst": {
     "en": "{pct} p.a. first",
     "t": "сначала {pct} годовых"
@@ -2106,10 +2146,6 @@
   "invest.investAmount": {
     "en": "Invest {amount} USDT",
     "t": "Инвестировать {amount} USDT"
-  },
-  "invest.investedValue": {
-    "en": "Invested value",
-    "t": "Стоимость вложений"
   },
   "invest.lockedIn": {
     "en": "Locked in",
@@ -2131,13 +2167,13 @@
     "en": "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.",
     "t": "Фонд появится здесь, как только его зарегистрируют и откроют для подписки. На ваши активы это не влияет."
   },
-  "invest.noUnitsHeld": {
-    "en": "You hold no units yet.",
-    "t": "У вас пока нет паёв."
-  },
   "invest.noUnitsInFund": {
     "en": "You hold no units in this fund yet.",
     "t": "У вас пока нет паёв этого фонда."
+  },
+  "invest.noUnitsToRedeem": {
+    "en": "You hold no units to redeem.",
+    "t": "У вас нет паёв для погашения."
   },
   "invest.notInvestedYet": {
     "en": "Not invested yet",
@@ -2187,6 +2223,34 @@
     "en": "Products",
     "t": "Продукты"
   },
+  "invest.receipt.cash": {
+    "en": "Cash",
+    "t": "Сумма"
+  },
+  "invest.receipt.copied": {
+    "en": "Copied",
+    "t": "Скопировано"
+  },
+  "invest.receipt.copyReference": {
+    "en": "Copy the reference",
+    "t": "Скопировать номер"
+  },
+  "invest.receipt.newOrder": {
+    "en": "New order",
+    "t": "Новая заявка"
+  },
+  "invest.receipt.reference": {
+    "en": "Reference",
+    "t": "Номер"
+  },
+  "invest.receipt.units": {
+    "en": "Units",
+    "t": "Паи"
+  },
+  "invest.receipt.viewPortfolio": {
+    "en": "View portfolio",
+    "t": "К портфелю"
+  },
   "invest.redeem": {
     "en": "Redeem",
     "t": "Погасить"
@@ -2235,6 +2299,22 @@
     "en": "Remaining capacity",
     "t": "Остаток лимита"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Погашение отменено."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Более ранние заявки — в выписке"
+  },
+  "invest.request.redemption": {
+    "en": "Redemption",
+    "t": "Погашение"
+  },
+  "invest.request.subscription": {
+    "en": "Subscription",
+    "t": "Подписка"
+  },
   "invest.reservedPricedAtSettle": {
     "en": "reserved, priced at settle",
     "t": "зарезервировано, цена — при исполнении"
@@ -2242,6 +2322,54 @@
   "invest.retryIsSafe": {
     "en": "Trying again sends the same request. It can't be counted twice.",
     "t": "При повторе уйдёт тот же запрос. Дважды он не учтётся."
+  },
+  "invest.review.fund": {
+    "en": "Fund",
+    "t": "Фонд"
+  },
+  "invest.review.payout": {
+    "en": "Estimated payout",
+    "t": "Ожидаемая выплата"
+  },
+  "invest.review.priceMoved": {
+    "en": "The price changed while you were reviewing. Check the figures again.",
+    "t": "Цена изменилась, пока вы проверяли. Проверьте цифры ещё раз."
+  },
+  "invest.review.redeem": {
+    "en": "Review redemption",
+    "t": "Проверить погашение"
+  },
+  "invest.review.redeemBody": {
+    "en": "Units are reserved now. The cash is priced when it settles.",
+    "t": "Паи резервируются сейчас. Сумма считается при расчёте."
+  },
+  "invest.review.redeemTitle": {
+    "en": "Confirm redemption",
+    "t": "Подтвердите погашение"
+  },
+  "invest.review.subscribe": {
+    "en": "Review subscription",
+    "t": "Проверить подписку"
+  },
+  "invest.review.subscribeBody": {
+    "en": "Your cash is put on hold, then units are minted.",
+    "t": "Деньги замораживаются, затем выпускаются паи."
+  },
+  "invest.review.subscribeTitle": {
+    "en": "Confirm subscription",
+    "t": "Подтвердите подписку"
+  },
+  "invest.review.youGet": {
+    "en": "You get",
+    "t": "Вы получите"
+  },
+  "invest.review.youPay": {
+    "en": "You pay",
+    "t": "Вы платите"
+  },
+  "invest.review.youRedeem": {
+    "en": "You redeem",
+    "t": "Вы погашаете"
   },
   "invest.subscribe": {
     "en": "Subscribe",
@@ -2260,8 +2388,8 @@
     "t": "Подписка в обработке"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Ваши деньги заблокированы. {n, plural, one {{units} пай} few {{units} пая} many {{units} паёв} other {{units} пая}} по NAV {nav} USDT будут выпущены после их списания — тогда позиция и обновится."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Ваши деньги заблокированы. {n, plural, one {{units} пай по NAV {nav} USDT будет выпущен} few {{units} пая по NAV {nav} USDT будут выпущены} many {{units} паёв по NAV {nav} USDT будут выпущены} other {{units} пая по NAV {nav} USDT будут выпущены}} после списания — тогда позиция и обновится."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2327,6 +2455,10 @@
     "en": "Your position",
     "t": "Ваша позиция"
   },
+  "invest.yourRequests": {
+    "en": "Your requests",
+    "t": "Ваши заявки"
+  },
   "invest.yourUnits": {
     "en": "Your units",
     "t": "Ваши паи"
@@ -2375,6 +2507,10 @@
     "en": "What you own and what it is worth",
     "t": "Чем вы владеете и сколько это стоит"
   },
+  "nav.desc.statement": {
+    "en": "Subscriptions, redemptions and fees",
+    "t": "Подписки, погашения и комиссии"
+  },
   "nav.desc.wallet": {
     "en": "Your cash",
     "t": "Ваши деньги"
@@ -2410,6 +2546,10 @@
   "nav.signOut": {
     "en": "Sign out",
     "t": "Выйти"
+  },
+  "nav.statement": {
+    "en": "Statement",
+    "t": "Выписка"
   },
   "nav.support": {
     "en": "Support",
@@ -2547,6 +2687,26 @@
     "en": "Contact {contact}",
     "t": "Написать на {contact}"
   },
+  "property.newTab": {
+    "en": "(opens in a new tab)",
+    "t": "(откроется в новой вкладке)"
+  },
+  "property.sub": {
+    "en": "An indirect share through the fund. You hold units of the fund, not a part of any building.",
+    "t": "Косвенная доля через фонд. Вам принадлежат паи фонда, а не часть какого-либо здания."
+  },
+  "property.title": {
+    "en": "Property behind your units",
+    "t": "Недвижимость за вашими паями"
+  },
+  "property.value": {
+    "en": "your indirect share",
+    "t": "ваша косвенная доля"
+  },
+  "property.weight": {
+    "en": "{pct} of the fund, as of {date}",
+    "t": "{pct} фонда, на {date}"
+  },
   "shell.find.actions": {
     "en": "Actions",
     "t": "Действия"
@@ -2607,6 +2767,78 @@
     "en": "Keyboard shortcuts",
     "t": "Сочетания клавиш"
   },
+  "statement.carried": {
+    "en": "{amount} USDT carried forward",
+    "t": "Перенесено: {amount} USDT"
+  },
+  "statement.date": {
+    "en": "Date",
+    "t": "Дата"
+  },
+  "statement.empty.fees": {
+    "en": "No fees yet",
+    "t": "Комиссий пока нет"
+  },
+  "statement.empty.feesHint": {
+    "en": "Fees are taken in units and listed here.",
+    "t": "Комиссии удерживаются паями и показываются здесь."
+  },
+  "statement.empty.redemptions": {
+    "en": "No redemptions yet",
+    "t": "Погашений пока нет"
+  },
+  "statement.empty.redemptionsHint": {
+    "en": "What you redeem shows here.",
+    "t": "Здесь появятся ваши погашения."
+  },
+  "statement.empty.subscriptions": {
+    "en": "No subscriptions yet",
+    "t": "Подписок пока нет"
+  },
+  "statement.empty.subscriptionsHint": {
+    "en": "What you buy shows here.",
+    "t": "Здесь появятся ваши покупки."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Это {amount} USDT по NAV на момент списания."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "Паями"
+  },
+  "statement.kind.fees": {
+    "en": "Fees",
+    "t": "Комиссии"
+  },
+  "statement.kind.redemptions": {
+    "en": "Redemptions",
+    "t": "Погашения"
+  },
+  "statement.kind.subscriptions": {
+    "en": "Subscriptions",
+    "t": "Подписки"
+  },
+  "statement.kindLabel": {
+    "en": "Entry type",
+    "t": "Тип записи"
+  },
+  "statement.loadMore": {
+    "en": "Load more",
+    "t": "Загрузить ещё"
+  },
+  "statement.status": {
+    "en": "Status",
+    "t": "Статус"
+  },
+  "statement.sub": {
+    "en": "Your subscriptions, redemptions and fees, newest first.",
+    "t": "Ваши подписки, погашения и комиссии, сначала новые."
+  },
+  "statement.unitsLine": {
+    "en": "Units: {units}",
+    "t": "Паи: {units}"
+  },
   "status.backHome": {
     "en": "Back to home",
     "t": "На главную"
@@ -2650,6 +2882,38 @@
   "status.notLoaded": {
     "en": "Couldn't load this",
     "t": "Не удалось загрузить"
+  },
+  "status.op.awaitingApproval": {
+    "en": "Awaiting approval",
+    "t": "Ждёт одобрения"
+  },
+  "status.op.cancelled": {
+    "en": "Cancelled",
+    "t": "Отменено"
+  },
+  "status.op.failed": {
+    "en": "Failed",
+    "t": "Не выполнено"
+  },
+  "status.op.pending": {
+    "en": "Pending",
+    "t": "В обработке"
+  },
+  "status.op.queued": {
+    "en": "Queued",
+    "t": "В очереди"
+  },
+  "status.op.requested": {
+    "en": "Requested",
+    "t": "Отправлено"
+  },
+  "status.op.settled": {
+    "en": "Settled",
+    "t": "Исполнено"
+  },
+  "status.op.settling": {
+    "en": "Settling",
+    "t": "Расчёт"
   },
   "status.requestAccess": {
     "en": "Request access",
@@ -3799,10 +4063,6 @@
     "en": "Max",
     "t": "Макс."
   },
-  "ui.none": {
-    "en": "None",
-    "t": "Нет"
-  },
   "ui.reloadPage": {
     "en": "Reload page",
     "t": "Обновить страницу"
@@ -3819,6 +4079,10 @@
     "en": "Total",
     "t": "Всего"
   },
+  "wallet.loadFailed": {
+    "en": "The wallet did not load. Your money is not affected.",
+    "t": "Кошелёк не загрузился. Ваших денег это не касается."
+  },
   "wallet.subtitle": {
     "en": "Your invest balance and the main account behind it",
     "t": "Ваш баланс invest и основной счёт за ним"
@@ -3826,9 +4090,5 @@
   "wallet.title": {
     "en": "Wallet",
     "t": "Кошелёк"
-  },
-  "wallet.unavailable": {
-    "en": "The wallet could not be loaded. Reload the page to try again.",
-    "t": "Не удалось загрузить кошелёк. Обновите страницу, чтобы попробовать снова."
   }
 }

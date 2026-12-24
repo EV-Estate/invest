@@ -120,6 +120,11 @@
   }
 }
 
+/* The kit sets badges at 11px; nothing here is below 12px. Unlayered, to beat the utility. */
+[data-slot="badge"] {
+  font-size: var(--text-xs);
+}
+
 /* Onboarding stage: which placeholder shape Home's server HTML keeps.
    The server renders the candidates (features/onboarding/ui/checklist-skeleton)
    and an inline script copies this browser's stage onto <html> before the first

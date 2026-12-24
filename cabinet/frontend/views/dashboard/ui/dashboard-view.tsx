@@ -1,31 +1,25 @@
 "use client";
 
-import { useLocale, useT } from "@evinvest/i18n/react";
-import { type CSSProperties, useCallback } from "react";
-
-import { Card } from "@evinvest/uikit";
+import { useT } from "@evinvest/i18n/react";
+import type { CSSProperties } from "react";
 
 import { allocationsResource, positionsResource } from "@/entities/fund/model/fund-resource";
-import { cn } from "@/shared/lib/cn";
-import type { Usdt } from "@/shared/lib/money";
 import { useHydrated } from "@/shared/lib/use-hydrated";
 import { type Read, type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
 import type { AllocationList, PositionList } from "@/shared/contracts";
 import { StaggerItem } from "@/shared/ui/motion";
 import { PageFrame } from "@/shared/ui/page-frame";
-import { formatCount, STAT_STRIP, StatDivider, StatTile } from "@/shared/ui/stat-tile";
-import { CARD_FROM_LG } from "@/views/dashboard/lib/chrome";
-import { formatSignedUsd, formatUsd, valence } from "@/views/dashboard/lib/format";
-import { summariseHoldings } from "@/entities/fund/lib/holdings";
+import { ResourceError } from "@/shared/ui/resource-error";
+import { HoldingsPanel } from "@/views/dashboard/ui/holdings-panel";
+import { PendingPanel } from "@/views/dashboard/ui/pending-panel";
 import { PerfCard } from "@/views/dashboard/ui/perf-card";
-import { WhatIOwnCard } from "@/views/dashboard/ui/what-i-own-card";
+import { Totals } from "@/views/dashboard/ui/totals";
 
-// The portfolio (Figma `cabinet/home`, without its money cards): what the caller holds
-// across allocations and how it has done. Cash, deposits and the activity timeline are the
-// wallet's — banking's element on `/wallet` — so nothing here reads the balance.
+// The portfolio: what the caller holds across allocations, how it has done, and what is in
+// flight. Cash is the wallet's — banking's element on `/wallet` — so nothing here reads a balance.
 //
 // `initial` is the server's read of the same two (see the route) — absent while it streams,
-// and per read: one that failed or timed out is simply missing, and that card makes the
+// and per read: one that failed or timed out is simply missing, and that block makes the
 // browser read it always made.
 export interface DashboardSeed {
   positions?: ResourceSeed<PositionList>;
@@ -34,25 +28,15 @@ export interface DashboardSeed {
 
 export function DashboardView({ initial }: { initial?: DashboardSeed }) {
   const t = useT();
-  const locale = useLocale();
-  // Bound once per locale, not inline: AnimatedNumber restarts its count whenever the
-  // identity of `format` changes, and a fresh closure every render would restart it every
-  // render.
-  const usd = useCallback((value: Usdt) => formatUsd(value, locale), [locale]);
-  const signedUsd = useCallback((value: Usdt) => formatSignedUsd(value, locale), [locale]);
   // Both reads are shared with other screens and cached, so a return paints the holdings on
-  // the first frame. The catalog is the same registry the shell lists products from: a fund
-  // row should name the product, not the slug that keys it.
+  // the first frame. The catalog is the same registry the shell lists products from: a row
+  // should name the product, not the slug that keys it.
   const positions = useSeededResource(positionsResource, initial?.positions);
   const catalogRead = useSeededResource(allocationsResource, initial?.catalog);
   // The arrival is for a screen the browser draws, not for figures already in the HTML.
   const entrance = useHydrated() && !initial?.positions;
   const catalog = catalogRead.data?.allocations;
-
   const held = positions.data?.positions;
-  const summary = held && summariseHoldings(held);
-  // The two cards carry the message and the retry; a tile only declines to name a figure.
-  const unavailable = held === undefined && positions.error !== null;
 
   const titleOf = (service: string) => catalog?.find((a) => a.service === service)?.title ?? service;
   // The chart is per allocation, never "the fund" (#245): the first one the caller holds,
@@ -68,29 +52,20 @@ export function DashboardView({ initial }: { initial?: DashboardSeed }) {
     refresh: (held ? catalogRead : positions).refresh,
   };
 
-  // One DOM order, two layouts: mobile stacks in reading order (hero → figures → what I
-  // own); from `xl` the same children sit on a two-column grid. The side track is a fixed
-  // 360px with no matching step on the spacing scale, so it rides in as a custom property.
   return (
-    <PageFrame
-      entrance={entrance}
-      title={t("dash.portfolio", "Portfolio")}
-      description={t("dash.portfolioSub", "All-time performance and your participation")}
-      // Desktop only: on mobile the hero label carries the page.
-      headingClassName="hidden lg:flex xl:col-span-2 xl:row-start-1"
-      className="grid grid-cols-1 xl:grid-cols-(--dash-columns) xl:items-start"
-      style={{ "--dash-columns": "minmax(0, 1fr) 360px" } as CSSProperties}
-    >
-      <PerfCard holdings={positions} allocation={charted} className="lg:order-1 xl:col-start-1 xl:row-start-2" />
-      <WhatIOwnCard holdings={positions} titleOf={titleOf} className="lg:order-2 xl:col-start-2 xl:row-start-2" />
-      {/* stat strip — a card grid on mobile, one divided strip from `lg` */}
-      <StaggerItem as={Card} className={cn(STAT_STRIP, CARD_FROM_LG, "lg:order-3 xl:col-span-2 xl:col-start-1 xl:row-start-3")}>
-        <StatTile label={t("dash.unrealizedPnl", "Unrealized P&L")} value={summary?.pnl ?? null} unavailable={unavailable} format={signedUsd} tone={valence(summary?.pnl ?? 0n)} hint={t("dash.hintAcrossPositions", "across all positions")} tip="dashboard.stats.unrealized-pnl" />
-        <StatDivider />
-        <StatTile label={t("dash.activeStrategies", "Active strategies")} value={held?.length ?? null} unavailable={unavailable} format={formatCount} hint={t("dash.hintFundPositions", "fund positions")} />
-        <StatDivider />
-        <StatTile label={t("dash.netContributed", "Net contributed")} value={summary?.netContributed ?? null} unavailable={unavailable} format={usd} hint={t("dash.hintAtCostBasis", "at cost basis")} tip="dashboard.stats.net-invested" />
-      </StaggerItem>
+    <PageFrame entrance={entrance} title={t("dash.portfolio", "Portfolio")} description={t("dash.portfolioNav", "What you own, at the latest NAV.")}>
+      {/* The DOM order is the reading order: the figures, then their history. */}
+      <div className="grid gap-4 lg:grid-cols-(--dash-columns) lg:gap-6" style={{ "--dash-columns": "18rem minmax(0, 1fr)" } as CSSProperties}>
+        <Totals holdings={positions} />
+        <PerfCard holdings={positions} allocation={charted} />
+      </div>
+      {!catalog && catalogRead.error !== null && (
+        <StaggerItem>
+          <ResourceError message={t("dash.namesUnread", "The fund names did not load, so funds are shown by their codes.")} onRetry={() => void catalogRead.refresh()} retrying={catalogRead.isValidating} />
+        </StaggerItem>
+      )}
+      <PendingPanel titleOf={titleOf} />
+      <HoldingsPanel holdings={positions} titleOf={titleOf} />
     </PageFrame>
   );
 }

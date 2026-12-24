@@ -619,6 +619,21 @@ mod admin_route_tests {
 			}
 		}
 
+		/// The one page both fee-assessment lists answer, recording the page asked for.
+		fn assessments(&self, limit: u32, cursor: String) -> GrpcResponse<iv::FeeAssessmentList> {
+			self.seen.lock().unwrap().pages.push((limit, cursor));
+			GrpcResponse::new(iv::FeeAssessmentList {
+				assessments: vec![iv::FeeAssessment {
+					id: "fee-1".into(),
+					service: SERVICE.into(),
+					trigger: "period".into(),
+					assessed_at: 1_750_000_000,
+					..Default::default()
+				}],
+				next_cursor: "fee-1".into(),
+			})
+		}
+
 		fn calls(&self) -> usize {
 			self.seen.lock().unwrap().calls
 		}
@@ -868,17 +883,7 @@ mod admin_route_tests {
 		async fn list_fee_assessments(&self, request: GrpcRequest<iv::ListFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
 			self.guard(&request)?;
 			let req = request.into_inner();
-			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
-			Ok(GrpcResponse::new(iv::FeeAssessmentList {
-				assessments: vec![iv::FeeAssessment {
-					id: "fee-1".into(),
-					service: SERVICE.into(),
-					trigger: "period".into(),
-					assessed_at: 1_750_000_000,
-					..Default::default()
-				}],
-				next_cursor: "fee-1".into(),
-			}))
+			Ok(self.assessments(req.limit, req.cursor))
 		}
 
 		async fn get_accrued_fees(&self, _: GrpcRequest<iv::GetAccruedFeesRequest>) -> Result<GrpcResponse<iv::AccruedFees>, Status> {
@@ -888,17 +893,7 @@ mod admin_route_tests {
 		async fn list_fund_fee_assessments(&self, request: GrpcRequest<iv::ListFundFeeAssessmentsRequest>) -> Result<GrpcResponse<iv::FeeAssessmentList>, Status> {
 			self.guard(&request)?;
 			let req = request.into_inner();
-			self.seen.lock().unwrap().pages.push((req.limit, req.cursor));
-			Ok(GrpcResponse::new(iv::FeeAssessmentList {
-				assessments: vec![iv::FeeAssessment {
-					id: "fee-1".into(),
-					service: SERVICE.into(),
-					trigger: "period".into(),
-					assessed_at: 1_750_000_000,
-					..Default::default()
-				}],
-				next_cursor: "fee-1".into(),
-			}))
+			Ok(self.assessments(req.limit, req.cursor))
 		}
 
 		async fn get_fee_shares(&self, _: GrpcRequest<iv::GetFeeSharesRequest>) -> Result<GrpcResponse<iv::FeeShares>, Status> {

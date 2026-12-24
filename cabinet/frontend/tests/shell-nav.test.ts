@@ -15,7 +15,9 @@ const nav = (session: SessionState, allocations: Parameters<typeof shellNav>[2] 
 const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id);
 const hrefs = (items: readonly { href?: string }[]) => items.map(({ href }) => href);
 
-const INVESTOR_TABS = ["portfolio", "invest", "wallet", "account"];
+const INVESTOR_TABS = ["portfolio", "invest", "statement", "wallet", "account"];
+const ADMIN_TABS = ["portfolio", "invest", "wallet", "admin", "account"];
+const ADMIN_SECTIONS = ["portfolio", "invest", "statement", "wallet", "admin", "account"];
 
 describe("shellNav", () => {
   it.each<[string, SessionState]>([
@@ -37,6 +39,7 @@ describe("shellNav", () => {
     expect(screens.map(({ id, href, key }) => [id, href, key])).toEqual([
       ["portfolio", "/", "p"],
       ["invest", "/invest", "i"],
+      ["statement", "/statement", "s"],
       ["wallet", "/wallet", "w"],
       ["account", "/account", "a"],
     ]);
@@ -45,8 +48,9 @@ describe("shellNav", () => {
   it("should put one Admin tab before Account and list every console row for an admin", () => {
     const model = nav({ status: "active", user: admin, permissions: [PERMISSION.allocationManage] });
 
-    expect(ids(model.sections)).toEqual(["portfolio", "invest", "wallet", "admin", "account"]);
-    expect(model.sections[3]).toMatchObject({ href: "/admin/allocations", label: "Admin", also: ["/admin"] });
+    expect(ids(model.sections)).toEqual(ADMIN_SECTIONS);
+    expect(ids(model.tabs)).toEqual(ADMIN_TABS);
+    expect(model.sections[4]).toMatchObject({ href: "/admin/allocations", label: "Admin", also: ["/admin"] });
     expect(ids(model.screens)).toEqual(INVESTOR_TABS);
     expect(model.admin.map(({ href, key }) => [href, key])).toEqual([
       ["/admin/allocations", "l"],
@@ -61,8 +65,8 @@ describe("shellNav", () => {
     const model = nav({ status: "active", user: admin, permissions: [PERMISSION.valuationPost] });
 
     expect(hrefs(model.admin)).toEqual(["/admin/valuation"]);
-    expect(ids(model.sections)).toEqual(["portfolio", "invest", "wallet", "admin", "account"]);
-    expect(model.sections[3]?.href).toBe("/admin/valuation");
+    expect(ids(model.sections)).toEqual(ADMIN_SECTIONS);
+    expect(model.sections[4]?.href).toBe("/admin/valuation");
   });
 
   it("should show no Admin tab to an admin seat that no console row admits", () => {

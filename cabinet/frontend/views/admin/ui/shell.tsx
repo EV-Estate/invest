@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/shared/lib/cn";
 import { SECTION_STAGGER, Stagger, StaggerItem } from "@/shared/ui/motion";
+import { PAGE_DESCRIPTION, PAGE_PAD, PAGE_TITLE, SectionLabel } from "@/shared/ui/page-frame";
 import { statusTone } from "@/views/admin/lib/format";
 
 /**
@@ -20,7 +21,7 @@ import { statusTone } from "@/views/admin/lib/format";
  */
 export function AdminScreen({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <Stagger step={SECTION_STAGGER} className={cn("px-8 pb-10 pt-6", className)}>
+    <Stagger step={SECTION_STAGGER} className={cn(PAGE_PAD, className)}>
       {children}
     </Stagger>
   );
@@ -29,10 +30,10 @@ export function AdminScreen({ className, children }: { className?: string; child
 export function AdminHeader({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: ReactNode }) {
   return (
     <StaggerItem as="header" className="flex flex-wrap items-start justify-between gap-4">
-      <div className="space-y-1">
-        <p className="font-mono-tech text-xs uppercase tracking-widest text-primary-ink">{eyebrow}</p>
-        <h1 className="text-2xl font-semibold text-ink">{title}</h1>
-        <p className="text-sm text-ink-soft">{subtitle}</p>
+      <div className="flex min-w-0 flex-col gap-1">
+        <SectionLabel tone="accent">{eyebrow}</SectionLabel>
+        <h1 className={PAGE_TITLE}>{title}</h1>
+        <p className={PAGE_DESCRIPTION}>{subtitle}</p>
       </div>
       {action && <div className="flex items-center gap-3">{action}</div>}
     </StaggerItem>

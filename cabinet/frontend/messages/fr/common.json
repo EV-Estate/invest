@@ -1,11 +1,15 @@
 {
+  "account.loadFailed": {
+    "en": "Your account did not load. Your money is not affected.",
+    "t": "Votre compte ne s’est pas chargé. Votre argent n’est pas concerné."
+  },
+  "account.subtitle": {
+    "en": "Profile, identity verification and security",
+    "t": "Profil, vérification d’identité et sécurité"
+  },
   "account.title": {
     "en": "Account",
     "t": "Compte"
-  },
-  "account.unavailable": {
-    "en": "Your account settings could not be loaded. Reload the page to try again.",
-    "t": "Impossible de charger les paramètres de votre compte. Rechargez la page pour réessayer."
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -337,7 +341,7 @@
   },
   "admin.alloc.issue.costBasisHint": {
     "en": "Optional — defaults to units × NAV at the current mark. Zero is allowed: a stake in an asset the holder already owned cost them no cash.",
-    "t": "Facultatif — par défaut parts × NAV à l'évaluation actuelle. Zéro est autorisé : une part d'un actif que le détenteur possédait déjà ne lui a rien coûté."
+    "t": "Facultatif — par défaut parts × VL à l'évaluation actuelle. Zéro est autorisé : une part d'un actif que le détenteur possédait déjà ne lui a rien coûté."
   },
   "admin.alloc.issue.field.costBasis": {
     "en": "Cost basis (USDT)",
@@ -1233,7 +1237,7 @@
   },
   "admin.revenue.toHeldThrough": {
     "en": "The fee allocation beside every other allocation: its cash, units, NAV and holders. The bank's own treasury stays in the central admin.",
-    "t": "L'allocation des frais à côté de toutes les autres : sa trésorerie, ses parts, sa NAV et ses détenteurs. La trésorerie propre de la banque reste dans l'administration centrale."
+    "t": "L'allocation des frais à côté de toutes les autres : sa trésorerie, ses parts, sa VL et ses détenteurs. La trésorerie propre de la banque reste dans l'administration centrale."
   },
   "admin.revenue.toPayments": {
     "en": "Moving the platform's earnings — into a product, or to an investor — is a payment order the owners authorise. Open one there. Cash reaches the chain only through a holder's redemption and their own withdrawal.",
@@ -1377,7 +1381,7 @@
   },
   "admin.treasury.allocations.unmarkedHint": {
     "en": "No mark posted yet: priced at the seed NAV",
-    "t": "Aucune évaluation publiée : valorisée à la NAV initiale"
+    "t": "Aucune évaluation publiée : valorisée à la VL initiale"
   },
   "admin.treasury.subtitle": {
     "en": "Every allocation's cash, units, price and largest holders — the hidden fee and fund allocations included",
@@ -1627,10 +1631,6 @@
     "en": "Sign in to see this",
     "t": "Connectez-vous pour voir ceci"
   },
-  "dash.activeStrategies": {
-    "en": "Active strategies",
-    "t": "Stratégies actives"
-  },
   "dash.allTimeSuffix": {
     "en": "{pct} all-time",
     "t": "{pct} depuis l’origine"
@@ -1638,6 +1638,18 @@
   "dash.browseStrategies": {
     "en": "Browse strategies",
     "t": "Parcourir les stratégies"
+  },
+  "dash.committedUnits": {
+    "en": "In orders and redemptions",
+    "t": "Dans les ordres et rachats"
+  },
+  "dash.freeUnits": {
+    "en": "Free units",
+    "t": "Parts libres"
+  },
+  "dash.fund": {
+    "en": "Fund",
+    "t": "Fonds"
   },
   "dash.fundPerformance": {
     "en": "Fund performance",
@@ -1651,17 +1663,29 @@
     "en": "at cost basis",
     "t": "au prix de revient"
   },
-  "dash.hintFundPositions": {
-    "en": "fund positions",
-    "t": "positions en fonds"
+  "dash.historyNeedsHoldings": {
+    "en": "The history shows once your holdings load.",
+    "t": "L’historique s’affiche une fois vos positions chargées."
   },
   "dash.historyTruncated": {
     "en": "Only the most recent marks in this range are shown; the fund curve starts from the oldest one shown, not from the start of the range.",
     "t": "Seules les valorisations les plus récentes de cette période sont affichées ; la courbe du fonds part de la plus ancienne affichée, pas du début de la période."
   },
-  "dash.investedWhatIOwn": {
-    "en": "Invested · what I own",
-    "t": "Investi · mes avoirs"
+  "dash.holdingUnits": {
+    "en": "{units} units: {free} free, {committed} in orders and redemptions",
+    "t": "Parts : {units} ; libres {free}, dans les ordres et rachats {committed}"
+  },
+  "dash.holdings": {
+    "en": "Holdings",
+    "t": "Positions"
+  },
+  "dash.holdingsEmptyHint": {
+    "en": "Units you buy show here.",
+    "t": "Les parts achetées s’affichent ici."
+  },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Les noms des fonds ne se sont pas chargés : les fonds sont désignés par leur code."
   },
   "dash.netContributed": {
     "en": "Net contributed",
@@ -1679,17 +1703,37 @@
     "en": "Nothing invested yet",
     "t": "Rien d’investi pour l’instant"
   },
-  "dash.nothingInvestedHint": {
-    "en": "Subscribe to a strategy and the split of what you own shows up here.",
-    "t": "Souscrivez à une stratégie et la répartition de vos avoirs s’affichera ici."
+  "dash.nothingPending": {
+    "en": "Nothing pending. Subscriptions and redemptions in flight show here.",
+    "t": "Rien en attente. Les souscriptions et rachats en cours s’affichent ici."
+  },
+  "dash.pending": {
+    "en": "Pending operations",
+    "t": "Opérations en cours"
+  },
+  "dash.pendingRedemption": {
+    "en": "Redemption · {fund}",
+    "t": "Rachat · {fund}"
+  },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Les parts sont réservées. Le montant est fixé au règlement."
+  },
+  "dash.pendingSubscription": {
+    "en": "Subscription · {fund}",
+    "t": "Souscription · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Les fonds sont bloqués. Les parts sont en cours d’émission."
   },
   "dash.portfolio": {
     "en": "Portfolio",
     "t": "Portefeuille"
   },
-  "dash.portfolioSub": {
-    "en": "All-time performance and your participation",
-    "t": "Performance depuis l’origine et votre participation"
+  "dash.portfolioNav": {
+    "en": "What you own, at the latest NAV.",
+    "t": "Ce que vous détenez, à la dernière VL."
   },
   "dash.portfolioValue": {
     "en": "Portfolio value",
@@ -1715,9 +1759,9 @@
     "en": "Chart range",
     "t": "Période du graphique"
   },
-  "dash.strategyCount": {
-    "en": "{n, plural, one {# strategy} other {# strategies}}",
-    "t": "{n, plural, one {# stratégie} many {# stratégies} other {# stratégies}}"
+  "dash.share": {
+    "en": "Share",
+    "t": "Poids"
   },
   "dash.unitsAmount": {
     "en": "{n, plural, one {{units} unit} other {{units} units}}",
@@ -1726,6 +1770,14 @@
   "dash.unrealizedPnl": {
     "en": "Unrealized P&L",
     "t": "P&L latent"
+  },
+  "dash.valueHistory": {
+    "en": "Value history",
+    "t": "Historique de la valeur"
+  },
+  "dash.valueUsdt": {
+    "en": "Value, USDT",
+    "t": "Valeur, USDT"
   },
   "dash.yourParticipation": {
     "en": "Your participation",
@@ -1907,10 +1959,6 @@
     "en": "Accrued on your holding",
     "t": "Couru sur votre position"
   },
-  "invest.acrossFunds": {
-    "en": "{n, plural, one {Across # fund} other {Across # funds}}",
-    "t": "{n, plural, one {Sur # fonds} many {Sur # fonds} other {Sur # fonds}}"
-  },
   "invest.allProducts": {
     "en": "All products",
     "t": "Tous les produits"
@@ -1926,10 +1974,6 @@
   "invest.askedToRedeem": {
     "en": "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.",
     "t": "Vous avez demandé le rachat de {n, plural, one {{units} part} many {{units} parts} other {{units} parts}}."
-  },
-  "invest.awaitingSettlement": {
-    "en": "Awaiting settlement",
-    "t": "En attente de règlement"
   },
   "invest.backing.cash": {
     "en": "Cash-backed",
@@ -1983,13 +2027,13 @@
     "en": "Carried over",
     "t": "Reporté"
   },
+  "invest.catalogSub": {
+    "en": "Funds you can subscribe to. Units are priced at the current NAV.",
+    "t": "Les fonds ouverts à la souscription. Les parts sont valorisées à la VL actuelle."
+  },
   "invest.checkAndRetry": {
     "en": "Check and try again",
     "t": "Vérifier et réessayer"
-  },
-  "invest.costBasis": {
-    "en": "Cost basis",
-    "t": "Prix de revient"
   },
   "invest.cta.locked": {
     "en": "Locked: ask for access",
@@ -2095,10 +2139,6 @@
     "en": "Fund AUM",
     "t": "AUM du fonds"
   },
-  "invest.fundsHeld": {
-    "en": "Funds held",
-    "t": "Fonds détenus"
-  },
   "invest.hurdleFirst": {
     "en": "{pct} p.a. first",
     "t": "d’abord {pct} par an"
@@ -2106,10 +2146,6 @@
   "invest.investAmount": {
     "en": "Invest {amount} USDT",
     "t": "Investir {amount} USDT"
-  },
-  "invest.investedValue": {
-    "en": "Invested value",
-    "t": "Valeur investie"
   },
   "invest.lockedIn": {
     "en": "Locked in",
@@ -2131,13 +2167,13 @@
     "en": "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.",
     "t": "Un fonds apparaît ici une fois inscrit et ouvert à la souscription. Rien de ce que vous détenez n’est affecté."
   },
-  "invest.noUnitsHeld": {
-    "en": "You hold no units yet.",
-    "t": "Vous ne détenez encore aucune part."
-  },
   "invest.noUnitsInFund": {
     "en": "You hold no units in this fund yet.",
     "t": "Vous ne détenez encore aucune part dans ce fonds."
+  },
+  "invest.noUnitsToRedeem": {
+    "en": "You hold no units to redeem.",
+    "t": "Vous n’avez aucune part à racheter."
   },
   "invest.notInvestedYet": {
     "en": "Not invested yet",
@@ -2187,6 +2223,34 @@
     "en": "Products",
     "t": "Produits"
   },
+  "invest.receipt.cash": {
+    "en": "Cash",
+    "t": "Montant"
+  },
+  "invest.receipt.copied": {
+    "en": "Copied",
+    "t": "Copié"
+  },
+  "invest.receipt.copyReference": {
+    "en": "Copy the reference",
+    "t": "Copier la référence"
+  },
+  "invest.receipt.newOrder": {
+    "en": "New order",
+    "t": "Nouvel ordre"
+  },
+  "invest.receipt.reference": {
+    "en": "Reference",
+    "t": "Référence"
+  },
+  "invest.receipt.units": {
+    "en": "Units",
+    "t": "Parts"
+  },
+  "invest.receipt.viewPortfolio": {
+    "en": "View portfolio",
+    "t": "Voir le portefeuille"
+  },
   "invest.redeem": {
     "en": "Redeem",
     "t": "Racheter"
@@ -2235,6 +2299,22 @@
     "en": "Remaining capacity",
     "t": "Capacité restante"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Rachat annulé."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Les demandes plus anciennes sont dans le relevé"
+  },
+  "invest.request.redemption": {
+    "en": "Redemption",
+    "t": "Rachat"
+  },
+  "invest.request.subscription": {
+    "en": "Subscription",
+    "t": "Souscription"
+  },
   "invest.reservedPricedAtSettle": {
     "en": "reserved, priced at settle",
     "t": "réservé, valorisé au règlement"
@@ -2242,6 +2322,54 @@
   "invest.retryIsSafe": {
     "en": "Trying again sends the same request. It can't be counted twice.",
     "t": "Un nouvel essai envoie la même demande. Elle ne peut pas être comptée deux fois."
+  },
+  "invest.review.fund": {
+    "en": "Fund",
+    "t": "Fonds"
+  },
+  "invest.review.payout": {
+    "en": "Estimated payout",
+    "t": "Montant estimé"
+  },
+  "invest.review.priceMoved": {
+    "en": "The price changed while you were reviewing. Check the figures again.",
+    "t": "Le prix a changé pendant votre vérification. Revérifiez les montants."
+  },
+  "invest.review.redeem": {
+    "en": "Review redemption",
+    "t": "Vérifier le rachat"
+  },
+  "invest.review.redeemBody": {
+    "en": "Units are reserved now. The cash is priced when it settles.",
+    "t": "Les parts sont réservées maintenant. Le montant est fixé au règlement."
+  },
+  "invest.review.redeemTitle": {
+    "en": "Confirm redemption",
+    "t": "Confirmer le rachat"
+  },
+  "invest.review.subscribe": {
+    "en": "Review subscription",
+    "t": "Vérifier la souscription"
+  },
+  "invest.review.subscribeBody": {
+    "en": "Your cash is put on hold, then units are minted.",
+    "t": "Vos fonds sont bloqués, puis les parts sont émises."
+  },
+  "invest.review.subscribeTitle": {
+    "en": "Confirm subscription",
+    "t": "Confirmer la souscription"
+  },
+  "invest.review.youGet": {
+    "en": "You get",
+    "t": "Vous recevez"
+  },
+  "invest.review.youPay": {
+    "en": "You pay",
+    "t": "Vous payez"
+  },
+  "invest.review.youRedeem": {
+    "en": "You redeem",
+    "t": "Vous rachetez"
   },
   "invest.subscribe": {
     "en": "Subscribe",
@@ -2260,8 +2388,8 @@
     "t": "Souscription en cours"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Vos fonds sont bloqués. {n, plural, one {{units} part} many {{units} parts} other {{units} parts}} à la VL de {nav} USDT seront émises une fois les fonds prélevés — votre position sera alors mise à jour."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Vos fonds sont bloqués. {n, plural, one {{units} part à la VL de {nav} USDT sera émise} many {{units} parts à la VL de {nav} USDT seront émises} other {{units} parts à la VL de {nav} USDT seront émises}} une fois les fonds prélevés — votre position sera alors mise à jour."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2327,6 +2455,10 @@
     "en": "Your position",
     "t": "Votre position"
   },
+  "invest.yourRequests": {
+    "en": "Your requests",
+    "t": "Vos demandes"
+  },
   "invest.yourUnits": {
     "en": "Your units",
     "t": "Vos parts"
@@ -2375,6 +2507,10 @@
     "en": "What you own and what it is worth",
     "t": "Ce que vous détenez et sa valeur"
   },
+  "nav.desc.statement": {
+    "en": "Subscriptions, redemptions and fees",
+    "t": "Souscriptions, rachats et frais"
+  },
   "nav.desc.wallet": {
     "en": "Your cash",
     "t": "Vos liquidités"
@@ -2410,6 +2546,10 @@
   "nav.signOut": {
     "en": "Sign out",
     "t": "Se déconnecter"
+  },
+  "nav.statement": {
+    "en": "Statement",
+    "t": "Relevé"
   },
   "nav.support": {
     "en": "Support",
@@ -2547,6 +2687,26 @@
     "en": "Contact {contact}",
     "t": "Contacter {contact}"
   },
+  "property.newTab": {
+    "en": "(opens in a new tab)",
+    "t": "(s’ouvre dans un nouvel onglet)"
+  },
+  "property.sub": {
+    "en": "An indirect share through the fund. You hold units of the fund, not a part of any building.",
+    "t": "Une participation indirecte via le fonds. Vous détenez des parts du fonds, pas une partie d’un immeuble."
+  },
+  "property.title": {
+    "en": "Property behind your units",
+    "t": "L’immobilier derrière vos parts"
+  },
+  "property.value": {
+    "en": "your indirect share",
+    "t": "votre part indirecte"
+  },
+  "property.weight": {
+    "en": "{pct} of the fund, as of {date}",
+    "t": "{pct} du fonds, au {date}"
+  },
   "shell.find.actions": {
     "en": "Actions",
     "t": "Commandes"
@@ -2607,6 +2767,78 @@
     "en": "Keyboard shortcuts",
     "t": "Raccourcis clavier"
   },
+  "statement.carried": {
+    "en": "{amount} USDT carried forward",
+    "t": "{amount} USDT reportés"
+  },
+  "statement.date": {
+    "en": "Date",
+    "t": "Date"
+  },
+  "statement.empty.fees": {
+    "en": "No fees yet",
+    "t": "Aucuns frais pour l’instant"
+  },
+  "statement.empty.feesHint": {
+    "en": "Fees are taken in units and listed here.",
+    "t": "Les frais sont prélevés en parts et listés ici."
+  },
+  "statement.empty.redemptions": {
+    "en": "No redemptions yet",
+    "t": "Aucun rachat pour l’instant"
+  },
+  "statement.empty.redemptionsHint": {
+    "en": "What you redeem shows here.",
+    "t": "Vos rachats s’affichent ici."
+  },
+  "statement.empty.subscriptions": {
+    "en": "No subscriptions yet",
+    "t": "Aucune souscription pour l’instant"
+  },
+  "statement.empty.subscriptionsHint": {
+    "en": "What you buy shows here.",
+    "t": "Vos achats s’affichent ici."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Soit {amount} USDT à la VL du prélèvement."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "En parts"
+  },
+  "statement.kind.fees": {
+    "en": "Fees",
+    "t": "Frais"
+  },
+  "statement.kind.redemptions": {
+    "en": "Redemptions",
+    "t": "Rachats"
+  },
+  "statement.kind.subscriptions": {
+    "en": "Subscriptions",
+    "t": "Souscriptions"
+  },
+  "statement.kindLabel": {
+    "en": "Entry type",
+    "t": "Type d’écriture"
+  },
+  "statement.loadMore": {
+    "en": "Load more",
+    "t": "Charger plus"
+  },
+  "statement.status": {
+    "en": "Status",
+    "t": "Statut"
+  },
+  "statement.sub": {
+    "en": "Your subscriptions, redemptions and fees, newest first.",
+    "t": "Vos souscriptions, rachats et frais, les plus récents en premier."
+  },
+  "statement.unitsLine": {
+    "en": "Units: {units}",
+    "t": "Parts : {units}"
+  },
   "status.backHome": {
     "en": "Back to home",
     "t": "Retour à l’accueil"
@@ -2650,6 +2882,38 @@
   "status.notLoaded": {
     "en": "Couldn't load this",
     "t": "Chargement impossible"
+  },
+  "status.op.awaitingApproval": {
+    "en": "Awaiting approval",
+    "t": "En attente d’approbation"
+  },
+  "status.op.cancelled": {
+    "en": "Cancelled",
+    "t": "Annulé"
+  },
+  "status.op.failed": {
+    "en": "Failed",
+    "t": "Échoué"
+  },
+  "status.op.pending": {
+    "en": "Pending",
+    "t": "En cours"
+  },
+  "status.op.queued": {
+    "en": "Queued",
+    "t": "En file"
+  },
+  "status.op.requested": {
+    "en": "Requested",
+    "t": "Demandé"
+  },
+  "status.op.settled": {
+    "en": "Settled",
+    "t": "Réglé"
+  },
+  "status.op.settling": {
+    "en": "Settling",
+    "t": "Règlement en cours"
   },
   "status.requestAccess": {
     "en": "Request access",
@@ -3799,10 +4063,6 @@
     "en": "Max",
     "t": "Max"
   },
-  "ui.none": {
-    "en": "None",
-    "t": "Aucun"
-  },
   "ui.reloadPage": {
     "en": "Reload page",
     "t": "Recharger la page"
@@ -3819,6 +4079,10 @@
     "en": "Total",
     "t": "Total"
   },
+  "wallet.loadFailed": {
+    "en": "The wallet did not load. Your money is not affected.",
+    "t": "Le wallet ne s’est pas chargé. Votre argent n’est pas concerné."
+  },
   "wallet.subtitle": {
     "en": "Your invest balance and the main account behind it",
     "t": "Votre solde invest et le compte principal derrière lui"
@@ -3826,9 +4090,5 @@
   "wallet.title": {
     "en": "Wallet",
     "t": "Wallet"
-  },
-  "wallet.unavailable": {
-    "en": "The wallet could not be loaded. Reload the page to try again.",
-    "t": "Impossible de charger le wallet. Rechargez la page pour réessayer."
   }
 }

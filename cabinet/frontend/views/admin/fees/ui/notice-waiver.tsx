@@ -141,7 +141,7 @@ function GivenUpNotices({ change, givenUp, queued, waiver }: { change: FeePolicy
           <p className="text-xs">{t("admin.fees.err.ownersNoWaiver", "The owners decided this change, so its holders' notices cannot be waived. Withdraw the change instead.")}</p>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button ref={openRef} variant="outline" size="sm" onClick={() => setConfirming(true)}>
+            <Button ref={openRef} variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal py-1 max-md:min-h-11" onClick={() => setConfirming(true)}>
               {t("admin.fees.notices.acknowledge", "Take responsibility and bind anyway")}
             </Button>
           </div>

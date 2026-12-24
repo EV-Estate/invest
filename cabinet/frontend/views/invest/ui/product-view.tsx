@@ -23,10 +23,10 @@ import { bookPolicyResource } from "@/entities/book/model/book-resource";
 import { accruedFeesResource, allocationDetailResource, allocationsResource, feePolicyResource, fundNavResource, positionsResource, redemptionsResource } from "@/entities/fund/model/fund-resource";
 import type { AccruedFees, Allocation, FeePolicy, FundNav, PositionList, RedemptionList } from "@/shared/contracts";
 import type { BookPolicy } from "@/shared/contracts/book";
-import { type Read, type ResourceSeed, useResource, useSeededResource } from "@/shared/lib/resource";
+import { type ResourceSeed, useResource, useSeededResource } from "@/shared/lib/resource";
 import { useHydrated } from "@/shared/lib/use-hydrated";
 import { StaggerItem } from "@/shared/ui/motion";
-import { PageFrame, SectionLabel } from "@/shared/ui/page-frame";
+import { PageFrame } from "@/shared/ui/page-frame";
 import { ReadState } from "@/shared/ui/read-state";
 import { ResourceError } from "@/shared/ui/resource-error";
 import { SupportLink } from "@/shared/ui/support-link";
@@ -35,13 +35,13 @@ import { useRedeemDeal, useSubscribeDeal } from "@/views/invest/lib/use-deal";
 import { AboutProduct, RiskNote } from "@/views/invest/ui/about-product";
 import { Note } from "@/views/invest/ui/atoms";
 import { InKindNote } from "@/views/invest/ui/backing-badge";
-import { QueuedList, RedeemPanel } from "@/views/invest/ui/deal-panels";
 import { RedeemOutcome, SubscribeOutcome } from "@/views/invest/ui/deal-outcome";
-import { DealSlot } from "@/views/invest/ui/deal-slot";
+import { OrderCard, type Side } from "@/views/invest/ui/order-card";
+import { PropertyBlock } from "@/views/invest/ui/property-block";
 import { FeeCard, SupplyCard } from "@/views/invest/ui/product-cards";
-import { type Panel, ProductHeader } from "@/views/invest/ui/product-header";
+import { ProductHeader } from "@/views/invest/ui/product-header";
 import { BackLink, HoldingStats, PriceOnly, ProductLoading, ProductMissing, ProductUnread } from "@/views/invest/ui/product-stats";
-import { SubscribePanel } from "@/views/invest/ui/subscribe-panel";
+import { YourRequests } from "@/views/invest/ui/your-requests";
 
 const blockedWords = (t: Translate): Record<BlockedReason, string> => ({
   "invest.blocked.closed": t("invest.blocked.closed", "This fund is closed to new subscriptions. Your units are unaffected — you can still redeem them in full."),
@@ -65,13 +65,13 @@ export interface ProductSeed {
 
 export function ProductView({ service, initial }: { service: string; initial?: ProductSeed }) {
   const t = useT();
-  const [panel, setPanel] = useState<Panel>(null);
+  const [picked, setPicked] = useState<Side | null>(null);
   const subscribing = useSubscribeDeal(service);
   const redeeming = useRedeemDeal(service);
-  const onPanel = (next: (open: Panel) => Panel) => {
+  const onSide = (next: Side) => {
     subscribing.dismiss();
     redeeming.dismiss();
-    setPanel(next);
+    setPicked(next);
   };
   const hydrated = useHydrated();
 
@@ -119,8 +119,12 @@ export function ProductView({ service, initial }: { service: string; initial?: P
   // still pricing at the bootstrap NAV of 1.0.
   const unmarked = nav !== null && nav.posted_at === "0";
   const blocked = blockedReasonKey(product, nav);
-  const subscribeOpen = panel === "subscribe" && blocked === null && nav !== null;
-  const redeemOpen = panel === "redeem" && held !== null && nav !== null;
+  // A closed product has one door left.
+  const side: Side = closed ? "redeem" : (picked ?? "subscribe");
+  // A receipt takes the form's place until the reader asks for a new order. Under a gate
+  // the form stays: disabled, it says that there is no next one.
+  const receipted = (side === "subscribe" ? subscribing.done : redeeming.done) !== null && blocked === null;
+  const card = nav !== null && !(closed && held === null) && !receipted;
 
   return (
     <PageFrame width="content" entrance={entrance}>
@@ -128,21 +132,15 @@ export function ProductView({ service, initial }: { service: string; initial?: P
         <BackLink />
       </StaggerItem>
 
-      <ProductHeader product={product} nav={nav} held={held !== null} panel={subscribeOpen || redeemOpen ? panel : null} onPanel={onPanel} bookSeed={initial?.book} />
+      <ProductHeader product={product} nav={nav} bookSeed={initial?.book} />
 
       {!detailRead.data && detailRead.error !== null && !isNotFound(detailRead.error) && <ResourceError error={detailRead.error} onRetry={() => void detailRead.refresh()} retrying={detailRead.isValidating} />}
 
-      {/* The two columns are one section. The dealing panels inside open and close under
-          `Panel`, and a stagger that also owned them would be animating the same elements
-          from two directions the first time one is opened. */}
-      <StaggerItem className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="space-y-5">
-          {/* Without the positions "you hold no units" would be a guess. */}
-          <ReadState read={positionList} skeleton={<Skeleton className="h-40 w-full" />}>
-            {() => (held ? <HoldingStats position={held} /> : <PriceOnly nav={navRead} unmarked={unmarked} />)}
-          </ReadState>
-          <RiskNote />
-
+      {/* The two columns are one section: the order column opens and closes its own panels,
+          and a stagger that also owned them would animate them from two directions. On a
+          phone the order comes first. */}
+      <StaggerItem className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-3 lg:order-2">
           {/* The gates, stated before the action rather than after a failed submit. */}
           {blocked && (
             <Note tone="amber">
@@ -159,45 +157,44 @@ export function ProductView({ service, initial }: { service: string; initial?: P
           {unmarked && !closed && <Note tone="muted">{t("invest.unmarkedNote", "No valuation posted yet — units price at the bootstrap NAV of 1.0 until the first mark.")}</Note>}
           {inKind && <InKindNote />}
 
-          {outcomes(subscribeOpen, redeemOpen)}
+          {outcomes(card && side === "subscribe", card && side === "redeem" && held !== null)}
 
-          {subscribeOpen && (
-            <DealSlot key="subscribe">
-              <SubscribePanel deal={subscribing} nav={nav} />
-            </DealSlot>
+          {nav === null ? (
+            <ReadState read={navRead} skeleton={<Skeleton className="h-64 w-full" />}>
+              {() => null}
+            </ReadState>
+          ) : (
+            card && (
+              <OrderCard
+                side={side}
+                onSide={onSide}
+                fund={product.title}
+                nav={nav}
+                held={held}
+                positionsRead={positionList.data !== undefined}
+                closed={closed}
+                inKind={inKind}
+                subscribeBlocked={blocked !== null}
+                subscribing={subscribing}
+                redeeming={redeeming}
+              />
+            )
           )}
-          {/* An in-kind product still opens the panel: the refusal is explained on the
-              form, with the way out beside it, rather than met as a 412 after the click. */}
-          {redeemOpen && (
-            <DealSlot key="redeem">
-              <RedeemPanel deal={redeeming} position={held} nav={nav} inKind={inKind} />
-            </DealSlot>
-          )}
-
-          <AwaitingSettlement service={service} read={redemptionList} />
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5 lg:order-1">
+          {/* Without the positions "you hold no units" would be a guess. */}
+          <ReadState read={positionList} skeleton={<Skeleton className="h-40 w-full" />}>
+            {() => (held ? <HoldingStats position={held} /> : <PriceOnly nav={navRead} unmarked={unmarked} />)}
+          </ReadState>
+          {held && <PropertyBlock service={service} holding={held.value} />}
+          <YourRequests service={service} redemptions={redemptionList} />
+          <RiskNote />
           <AboutProduct product={product} fee={feeRead} nav={navRead} book={bookRead} />
-          <SupplyCard nav={navRead} />
           <FeeCard policy={feeRead} accrued={held ? accruedRead : null} />
+          <SupplyCard nav={navRead} />
         </div>
       </StaggerItem>
     </PageFrame>
   );
-}
-/** Shown for what it finds, and for a read that failed: silence would say that nothing is queued. */
-function AwaitingSettlement({ service, read }: { service: string; read: Read<RedemptionList> }) {
-  const t = useT();
-  if (read.data === undefined) {
-    if (read.error === null) return null;
-    return (
-      <div className="space-y-2">
-        <SectionLabel>{t("invest.awaitingSettlement", "Awaiting settlement")}</SectionLabel>
-        <ResourceError error={read.error} onRetry={() => void read.refresh()} retrying={read.isValidating} />
-      </div>
-    );
-  }
-  const queued = read.data.redemptions.filter((r) => r.service === service && r.state === "queued");
-  return queued.length > 0 ? <QueuedList items={queued} /> : null;
 }

@@ -9,10 +9,10 @@ use invest_domain::error::{DomainError, RefusalClass, RefusalCode};
 use serde_json::json;
 use tonic::{Code, Status};
 
-use crate::session::SessionError;
+use crate::{analytics::Unavailable, session::SessionError};
 
 /// Every `code` an error of this BFF may carry. The frontend's contract: add, never rename.
-pub const CODES: [&str; 40] = [
+pub const CODES: [&str; 41] = [
 	"access_required",
 	"account_pending",
 	"account_suspended",
@@ -21,6 +21,7 @@ pub const CODES: [&str; 40] = [
 	"capacity_exceeded",
 	"conflict",
 	"csrf",
+	"exposure_unavailable",
 	"failed_precondition",
 	"forbidden",
 	"idempotency_conflict",
@@ -82,6 +83,9 @@ pub enum ApiError {
 	/// The session needs concierge and concierge cannot be reached (503). Nothing was
 	/// closed: the next request may succeed.
 	SessionUnavailable,
+	/// Analytics cannot say what a fund holds (503): it is down, not configured, or answered
+	/// against the contract. The cabinet hides the block.
+	ExposureUnavailable,
 	/// A mutation failed upstream — surface invest-core's client-safe detail.
 	Grpc(Status),
 	/// A read failed upstream — map the code, but surface a fixed generic message
@@ -184,6 +188,12 @@ impl From<SessionError> for ApiError {
 	}
 }
 
+impl From<Unavailable> for ApiError {
+	fn from(_: Unavailable) -> Self {
+		ApiError::ExposureUnavailable
+	}
+}
+
 /// For input this BFF checks with invest's own domain types.
 impl From<DomainError> for ApiError {
 	fn from(err: DomainError) -> Self {
@@ -223,6 +233,7 @@ impl IntoResponse for ApiError {
 			ApiError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too_many_feeds", "too many open book feeds".to_string()),
 			ApiError::ReauthRequired => (StatusCode::FORBIDDEN, "reauth_required", "reauth_required".to_string()),
 			ApiError::SessionUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "session_unavailable", "sign-in is unavailable, try again".to_string()),
+			ApiError::ExposureUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "exposure_unavailable", "property exposure unavailable".to_string()),
 			ApiError::Internal(report) => {
 				tracing::error!(error = ?report, "internal error behind a cabinet request");
 				(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error".to_string())
@@ -277,6 +288,7 @@ mod tests {
 			(ApiError::TooMany, 429, "too_many_feeds"),
 			(ApiError::ReauthRequired, 403, "reauth_required"),
 			(ApiError::SessionUnavailable, 503, "session_unavailable"),
+			(ApiError::from(Unavailable), 503, "exposure_unavailable"),
 			(ApiError::Internal(color_eyre::eyre::eyre!("the store")), 500, "internal"),
 			(ApiError::read(Status::not_found("x"), "book unavailable"), 404, "not_found"),
 			(grpc(Code::Unauthenticated), 401, "unauthenticated"),

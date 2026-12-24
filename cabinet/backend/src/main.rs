@@ -7,6 +7,7 @@ use color_eyre::eyre::Context;
 use ev::error_monitoring::{self, Config as SentryConfig};
 use evconcierge_client::{ClientConfig, ConciergeClient};
 use invest_cabinet_backend::{
+	analytics::Analytics,
 	config::AppConfig,
 	cookies::CookieNames,
 	db, routes,
@@ -82,6 +83,7 @@ async fn run(config: AppConfig) -> color_eyre::Result<()> {
 	))
 	.context("invalid CONCIERGE_GRPC_ADDR")?;
 	let grpc = Grpc::connect_lazy(&config.invest_core_grpc_addr).context("invalid INVEST_CORE_GRPC_ADDR")?;
+	let analytics = Analytics::from_base_url(config.analytics_base_url.as_deref()).context("invalid ANALYTICS_BASE_URL")?;
 
 	let bind = config.bind;
 	tracing::info!(
@@ -95,6 +97,7 @@ async fn run(config: AppConfig) -> color_eyre::Result<()> {
 		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
 		sessions: Arc::new(Sessions::new(pool, Arc::new(concierge))),
 		grpc,
+		analytics: Arc::new(analytics),
 		config: Arc::new(config),
 	};
 

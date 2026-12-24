@@ -17,7 +17,7 @@ import { compactUnits, fractionOfCap } from "@/views/invest/lib/format";
 
 /** `amber` warns, `muted` explains, `accent` announces — a change on its way that the
  *  reader should know about but nothing is asked of them. */
-export function Note({ tone, children }: { tone: "amber" | "muted" | "accent"; children: React.ReactNode }) {
+export function Note({ tone, className, children }: { tone: "amber" | "muted" | "accent"; className?: string; children: React.ReactNode }) {
   return (
     <p
       className={cn(
@@ -25,6 +25,7 @@ export function Note({ tone, children }: { tone: "amber" | "muted" | "accent"; c
         tone === "amber" && "border-accent-warn/30 bg-accent-warn/5 text-accent-warn",
         tone === "muted" && "border-border bg-ink/5 text-ink-soft",
         tone === "accent" && "border-primary-ink/40 bg-primary-ink/10 text-ink",
+        className,
       )}
     >
       {children}
@@ -66,13 +67,13 @@ export function SupplyBar({ issued, cap, className }: { issued: Units; cap: Unit
   );
 }
 
-/** The badges that qualify a product: closed to new money, locked below `invest` by an
- *  operator, or priced off a stale mark. `closed` and `locked` are mutually exclusive by
+/** The badges that qualify a product: open when nothing does, else closed to new money,
+ *  locked below `invest` by an operator, or priced off a stale mark. `closed` and `locked` are mutually exclusive by
  *  construction — `isLocked` in `views/invest/lib/product.ts` only ever holds for an open
  *  product — but both may join `stale`. */
 export function ProductBadges({ closed, locked, stale }: { closed: boolean; locked: boolean; stale: boolean }) {
   const t = useT();
-  if (!closed && !locked && !stale) return null;
+  if (!closed && !locked && !stale) return <Badge tone="positive">{t("invest.badge.open", "Open")}</Badge>;
   // Inside a `flex-wrap` row here, so these are safe at any length — the same strings are
   // NOT safe on the list card (see `invest-view`), which sets the cap.
   return (

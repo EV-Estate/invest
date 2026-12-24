@@ -18,14 +18,16 @@ import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { useT } from "@evinvest/i18n/react";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Skeleton } from "@evinvest/uikit";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@evinvest/uikit";
 
 import { bookPolicyResource } from "@/entities/book/model/book-resource";
 import { useBookStream } from "@/entities/book/model/book-socket";
 import { allocationDetailResource, allocationsResource, positionsResource } from "@/entities/fund/model/fund-resource";
 import { useResource } from "@/shared/lib/resource";
+import { StaggerItem } from "@/shared/ui/motion";
+import { PageFrame } from "@/shared/ui/page-frame";
 import { isClosed, isLocked, selectProduct } from "@/views/invest/lib/product";
-import { ProductUnread } from "@/views/invest/ui/product-stats";
+import { BackLink, ProductLoading, ProductUnread } from "@/views/invest/ui/product-stats";
 import { BookPane } from "@/views/trade/ui/book-pane";
 import { ChartPane } from "@/views/trade/ui/chart-pane";
 import { OrderFormPane, type PricePick } from "@/views/trade/ui/order-form-pane";
@@ -53,19 +55,15 @@ export function TradeView({ service }: { service: string }) {
   // subscription does not.
   const stream = useBookStream(service, product !== undefined && product !== null && product !== "unread");
 
-  if (product === undefined) {
-    return (
-      <div className="container space-y-4 py-8">
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-96 w-full" />
-      </div>
-    );
-  }
+  if (product === undefined) return <ProductLoading />;
 
   if (product === null) {
     return (
-      <div className="container max-w-4xl py-12">
-        <Empty className="rounded-xl border border-border bg-card p-6 md:p-8">
+      <PageFrame width="content">
+        <StaggerItem>
+          <BackLink />
+        </StaggerItem>
+        <StaggerItem as={Empty} className="rounded-xl border border-border bg-card p-6 md:p-8">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <TriangleAlert className="size-5" />
@@ -73,8 +71,8 @@ export function TradeView({ service }: { service: string }) {
             <EmptyTitle>{t("invest.notRegistered", "No fund is registered as “{service}”.", { service })}</EmptyTitle>
             <EmptyDescription>{t("invest.notRegisteredHint", "Nothing is registered under this name. If you followed a link here, the product may never have been opened.")}</EmptyDescription>
           </EmptyHeader>
-        </Empty>
-      </div>
+        </StaggerItem>
+      </PageFrame>
     );
   }
 

@@ -9,11 +9,14 @@ use axum::{
 };
 use invest_contracts::invest::v1 as iv;
 use invest_domain::{
+	balance::ServiceId,
 	error::{DomainError, RefusalCode},
+	money::Usdt,
 	request_key::RequestKey,
 };
 use serde::Deserialize;
 use serde_json::Value;
+use tonic::Status;
 
 use crate::{
 	cookies::Cookies,
@@ -22,6 +25,8 @@ use crate::{
 	routes::{authorize_cancel, authorize_mutation, book::PageQuery, parse_body, require_token, required},
 	state::AppState,
 };
+
+const POSITIONS_UNAVAILABLE: &str = "positions unavailable";
 
 #[derive(Deserialize)]
 pub struct ServiceQuery {
@@ -118,8 +123,29 @@ pub async fn accrued_fees(State(st): State<AppState>, jar: Cookies, Query(q): Qu
 /// `GET /api/funds/positions` — the caller's fund positions.
 pub async fn list_positions(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::PositionList>, ApiError> {
 	let token = require_token(&st, &jar).await?;
-	let list = st.grpc.list_positions(&token).await.map_err(|s| ApiError::read(s, "positions unavailable"))?;
+	let list = st.grpc.list_positions(&token).await.map_err(|s| ApiError::read(s, POSITIONS_UNAVAILABLE))?;
 	Ok(Json(list.into()))
+}
+
+/// `GET /api/funds/property-exposure?service=` — the buildings behind the caller's position in
+/// one fund: the `value` [`list_positions`] shows, times the weights analytics publishes. 503
+/// `exposure_unavailable` rather than a figure the weights do not support.
+pub async fn property_exposure(State(st): State<AppState>, jar: Cookies, Query(q): Query<ServiceQuery>) -> Result<Json<dto::PropertyExposure>, ApiError> {
+	let service = ServiceId::parse(&q.service.unwrap_or_default())?;
+	let token = require_token(&st, &jar).await?;
+	let list = st.grpc.list_positions(&token).await.map_err(|s| ApiError::read(s, POSITIONS_UNAVAILABLE))?;
+	let value = match list.positions.iter().find(|p| p.service == service.as_str()) {
+		Some(position) => Usdt::parse_decimal(&position.value).map_err(|err| {
+			tracing::error!(%service, error = %err, "invest-core sent a position value that is not an amount");
+			ApiError::read(Status::internal("a malformed position value"), POSITIONS_UNAVAILABLE)
+		})?,
+		None => Usdt::ZERO,
+	};
+	let items = st.analytics.exposure(&service, value).await?;
+	Ok(Json(dto::PropertyExposure {
+		service: service.to_string(),
+		items: items.into_iter().map(dto::BuildingExposure::from).collect(),
+	}))
 }
 
 /// `GET /api/funds/redemptions?limit=&cursor=` — the caller's redemptions, newest first.
@@ -199,4 +225,323 @@ fn idempotency_key(body: &Value) -> Result<String, ApiError> {
 	};
 	RequestKey::parse(&key)?;
 	Ok(key)
+}
+
+#[cfg(test)]
+mod exposure_route_tests {
+	// `Status` is a large error type tonic mandates in handler signatures.
+	#![allow(clippy::result_large_err)]
+
+	use std::{
+		collections::HashMap,
+		sync::{Arc, Mutex},
+		time::{Duration, Instant},
+	};
+
+	use axum::{Router, extract::Path, http::StatusCode, response::IntoResponse, routing::get};
+	use evconcierge_client::ClientTokens;
+	use invest_contracts::invest::v1::funds_service_server::{FundsService, FundsServiceServer};
+	use serde_json::json;
+	use tonic::{Request as GrpcRequest, Response as GrpcResponse, transport::Server};
+	use uuid::Uuid;
+
+	use super::*;
+	use crate::{
+		now_secs,
+		routes::test_support::{ACCESS_TOKEN, Harness, INVESTOR, Signed, request, serve_core, serve_http},
+	};
+
+	const URI: &str = "/cabinet/api/funds/property-exposure?service=quy-nhon";
+	const OTHER_TOKEN: &str = "another-investors-token";
+	const NOT_REACHED: &str = "the exposure reads positions alone";
+
+	/// invest-core holding, per access token, the positions as (service, value).
+	#[derive(Clone)]
+	struct Positions(HashMap<&'static str, Vec<(&'static str, &'static str)>>);
+
+	#[tonic::async_trait]
+	impl FundsService for Positions {
+		async fn list_positions(&self, request: GrpcRequest<iv::ListPositionsRequest>) -> Result<GrpcResponse<iv::PositionList>, Status> {
+			let bearer = request.metadata().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+			let held = bearer.and_then(|token| self.0.get(token)).ok_or_else(|| Status::unauthenticated("an unknown token"))?;
+			let position = |(service, value): &(&str, &str)| iv::Position {
+				service: (*service).into(),
+				value: (*value).into(),
+				..Default::default()
+			};
+			Ok(GrpcResponse::new(iv::PositionList {
+				positions: held.iter().map(position).collect(),
+			}))
+		}
+
+		async fn subscribe(&self, _: GrpcRequest<iv::SubscribeRequest>) -> Result<GrpcResponse<iv::Subscription>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn list_subscriptions(&self, _: GrpcRequest<iv::ListSubscriptionsRequest>) -> Result<GrpcResponse<iv::SubscriptionList>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn redeem(&self, _: GrpcRequest<iv::RedeemRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn cancel_redemption(&self, _: GrpcRequest<iv::CancelRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn list_redemptions(&self, _: GrpcRequest<iv::ListRedemptionsRequest>) -> Result<GrpcResponse<iv::RedemptionList>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn settle_redemption(&self, _: GrpcRequest<iv::SettleRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn fail_redemption(&self, _: GrpcRequest<iv::FailRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn resolve_awaiting_redemption(&self, _: GrpcRequest<iv::ResolveAwaitingRedemptionRequest>) -> Result<GrpcResponse<iv::Redemption>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn list_redemption_queue(&self, _: GrpcRequest<iv::ListRedemptionQueueRequest>) -> Result<GrpcResponse<iv::RedemptionQueue>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn get_position(&self, _: GrpcRequest<iv::GetPositionRequest>) -> Result<GrpcResponse<iv::Position>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn get_fund_nav(&self, _: GrpcRequest<iv::GetFundNavRequest>) -> Result<GrpcResponse<iv::FundNav>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn list_fund_nav_history(&self, _: GrpcRequest<iv::ListFundNavHistoryRequest>) -> Result<GrpcResponse<iv::FundNavHistory>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+
+		async fn post_fund_valuation(&self, _: GrpcRequest<iv::PostFundValuationRequest>) -> Result<GrpcResponse<iv::FundNav>, Status> {
+			Err(Status::unimplemented(NOT_REACHED))
+		}
+	}
+
+	/// How the fake analytics answers one of its two routes.
+	#[derive(Clone)]
+	enum Answer {
+		Body(Value),
+		Raw(&'static str),
+		Fails,
+		Stalls,
+	}
+	impl Answer {
+		async fn respond(self) -> axum::response::Response {
+			match self {
+				Answer::Body(body) => Json(body).into_response(),
+				Answer::Raw(text) => text.into_response(),
+				Answer::Fails => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "code": "internal_error" }))).into_response(),
+				Answer::Stalls => std::future::pending().await,
+			}
+		}
+	}
+
+	fn weights(rows: &[(&str, &str)]) -> Answer {
+		let rows: Vec<_> = rows
+			.iter()
+			.map(|(slug, weight)| json!({ "building_slug": slug, "weight": weight, "as_of": "2026-12-24" }))
+			.collect();
+		Answer::Body(json!({ "service": "quy-nhon", "allocations": rows }))
+	}
+
+	fn buildings() -> Answer {
+		Answer::Body(json!({ "buildings": [
+			{ "slug": "tms", "name": "TMS Luxury Hotel & Residence", "floors": 42, "images": [] },
+			{ "slug": "q1", "name": "Q1 Tower" },
+		] }))
+	}
+
+	struct Fixture {
+		h: Harness,
+		signed: Signed,
+		/// The paths analytics was asked for, in order.
+		asked: Arc<Mutex<Vec<String>>>,
+	}
+	impl Fixture {
+		async fn get(&self, uri: &str, signed: Option<&Signed>) -> (StatusCode, Value) {
+			let (status, body, _) = self.h.send(request("GET", uri, signed, None, false)).await;
+			(status, body)
+		}
+
+		async fn exposure(&self) -> (StatusCode, Value) {
+			self.get(URI, Some(&self.signed)).await
+		}
+
+		fn asked(&self) -> usize {
+			self.asked.lock().unwrap().len()
+		}
+	}
+
+	/// The signed-in user's quy-nhon is worth `value`; another investor's, a thousand times as much
+	/// as the usual one.
+	async fn fixture(value: &'static str, allocations: Answer, names: Answer) -> Option<Fixture> {
+		let core = Positions(HashMap::from([
+			(ACCESS_TOKEN, vec![("arb", "7"), ("quy-nhon", value)]),
+			(OTHER_TOKEN, vec![("quy-nhon", "1281250")]),
+		]));
+		let core = serve_core(Server::builder().add_service(FundsServiceServer::new(core))).await;
+		let asked = Arc::new(Mutex::new(Vec::new()));
+		let (by_service, by_list) = (asked.clone(), asked.clone());
+		let analytics = Router::new()
+			.route(
+				"/api/analytics/public/allocations/{service}",
+				get(async move |Path(service): Path<String>| {
+					by_service.lock().unwrap().push(service);
+					allocations.respond().await
+				}),
+			)
+			.route(
+				"/api/analytics/public/buildings",
+				get(async move || {
+					by_list.lock().unwrap().push("buildings".into());
+					names.respond().await
+				}),
+			);
+		let h = Harness::new(Some(core)).await?.with_analytics(serve_http(analytics).await);
+		let signed = h.sign_in(INVESTOR).await;
+		Some(Fixture { h, signed, asked })
+	}
+
+	fn unavailable((status, body): &(StatusCode, Value)) -> bool {
+		*status == StatusCode::SERVICE_UNAVAILABLE && body["code"] == "exposure_unavailable" && body["error"].is_string() && body.get("items").is_none()
+	}
+
+	#[tokio::test]
+	async fn the_position_is_split_by_the_weights() {
+		let Some(f) = fixture("1281.250000000000000003", weights(&[("tms", "0.2500"), ("q1", "0.0005")]), buildings()).await else {
+			return;
+		};
+		assert_eq!(
+			f.exposure().await,
+			(
+				StatusCode::OK,
+				json!({ "service": "quy-nhon", "items": [
+					{ "building_slug": "tms", "name": "TMS Luxury Hotel & Residence", "weight": "0.2500", "value": "320.3125", "as_of": "2026-12-24" },
+					{ "building_slug": "q1", "name": "Q1 Tower", "weight": "0.0005", "value": "0.640625", "as_of": "2026-12-24" },
+				] })
+			)
+		);
+	}
+
+	/// The weights are shared between callers; the position never is, and no parameter names one.
+	#[tokio::test]
+	async fn each_caller_sees_their_own_position() {
+		let Some(f) = fixture("1281.25", weights(&[("tms", "0.2500")]), buildings()).await else {
+			return;
+		};
+		let other = ClientTokens {
+			user_id: Uuid::from_u128(2),
+			access_token: OTHER_TOKEN.into(),
+			access_expires_at: now_secs() + 300,
+			refresh_token: format!("refresh-{}", Uuid::new_v4()),
+			refresh_expires_at: now_secs() + 86_400,
+		};
+		let cookie = f.h.state.sessions.open(&other, now_secs()).await.unwrap().cookie;
+		let other = Signed {
+			cookie: format!("invest_session={cookie}"),
+			session: cookie,
+		};
+		for _ in 0..2 {
+			assert_eq!(f.exposure().await.1["items"][0]["value"], "320.3125");
+			assert_eq!(f.get(URI, Some(&other)).await.1["items"][0]["value"], "320312.5");
+		}
+		let named = format!("{URI}&user_id={}", Uuid::from_u128(2));
+		assert_eq!(f.get(&named, Some(&f.signed)).await.1["items"][0]["value"], "320.3125");
+		assert_eq!(f.asked(), 2, "one read of the weights and one of the names serve every request");
+	}
+
+	#[tokio::test]
+	async fn a_guest_and_a_malformed_service_reach_nothing() {
+		let Some(f) = fixture("1", weights(&[("tms", "0.2500")]), buildings()).await else { return };
+		let (status, body) = f.get(URI, None).await;
+		assert_eq!((status, body["code"].as_str()), (StatusCode::UNAUTHORIZED, Some("unauthenticated")));
+		for query in ["", "?service=", "?service=..%2Fbuildings", "?service=a%0d%0ab", "?service=a%20b"] {
+			let (status, body) = f.get(&format!("/cabinet/api/funds/property-exposure{query}"), Some(&f.signed)).await;
+			assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_request")), "{query}");
+		}
+		assert_eq!(f.asked(), 0);
+	}
+
+	#[tokio::test]
+	async fn nothing_held_or_nothing_allocated_is_an_empty_answer() {
+		let empty = |service: &str| (StatusCode::OK, json!({ "service": service, "items": [] }));
+		let Some(f) = fixture("0", Answer::Fails, Answer::Fails).await else { return };
+		assert_eq!(f.exposure().await, empty("quy-nhon"));
+		assert_eq!(f.get("/cabinet/api/funds/property-exposure?service=not-held", Some(&f.signed)).await, empty("not-held"));
+		assert_eq!(f.asked(), 0, "a holding of nothing needs no weights");
+
+		let f = fixture("10", weights(&[]), Answer::Fails).await.unwrap();
+		assert_eq!(f.exposure().await, empty("quy-nhon"), "and no weights need no names");
+	}
+
+	#[tokio::test]
+	async fn a_building_analytics_does_not_list_is_left_out() {
+		let Some(f) = fixture("10", weights(&[("ghost", "0.5000"), ("q1", "0.1000")]), buildings()).await else {
+			return;
+		};
+		let (status, body) = f.exposure().await;
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(body["items"].as_array().unwrap().len(), 1);
+		assert_eq!((&body["items"][0]["building_slug"], &body["items"][0]["value"]), (&json!("q1"), &json!("1")));
+	}
+
+	#[tokio::test]
+	async fn weights_that_cannot_be_right_show_no_money_at_all() {
+		for bad in [
+			weights(&[("q1", "0.1000"), ("tms", "-0.1000")]),
+			weights(&[("q1", "0.1000"), ("tms", "1.0001")]),
+			weights(&[("q1", "0.1000"), ("tms", "a tenth")]),
+			weights(&[("q1", "0.5000"), ("tms", "0.5001")]),
+			Answer::Body(json!({ "service": "arb", "allocations": [] })),
+			Answer::Body(json!({ "allocations": [] })),
+			Answer::Raw("<html>not found</html>"),
+			Answer::Fails,
+		] {
+			let Some(f) = fixture("10", bad, buildings()).await else { return };
+			let answer = f.exposure().await;
+			assert!(unavailable(&answer), "{answer:?}");
+			assert!(unavailable(&f.exposure().await));
+			assert_eq!(f.asked(), 1, "the failure is remembered");
+		}
+		for names in [Answer::Body(json!({ "buildings": [{ "slug": "q1" }] })), Answer::Fails] {
+			let Some(f) = fixture("10", weights(&[("q1", "0.1000")]), names).await else { return };
+			assert!(unavailable(&f.exposure().await));
+		}
+	}
+
+	#[tokio::test]
+	async fn analytics_down_slow_or_not_configured_is_a_503_in_time() {
+		let Some(f) = fixture("10", Answer::Stalls, buildings()).await else { return };
+		let started = Instant::now();
+		assert!(unavailable(&f.exposure().await));
+		assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+
+		let mut f = fixture("10", weights(&[]), buildings()).await.unwrap();
+		f.h = f.h.with_analytics("127.0.0.1:1".parse().unwrap());
+		assert!(unavailable(&f.exposure().await), "refused connection");
+		f.h.state.analytics = Arc::new(crate::analytics::Analytics::from_base_url(None).unwrap());
+		f.h.app = crate::routes::router(f.h.state.clone());
+		assert!(unavailable(&f.exposure().await), "no ANALYTICS_BASE_URL");
+	}
+
+	/// invest-core's failure is the positions' own, not analytics'.
+	#[tokio::test]
+	async fn a_position_that_cannot_be_read_is_not_blamed_on_analytics() {
+		let Some(f) = fixture("a lot", weights(&[("tms", "0.2500")]), buildings()).await else {
+			return;
+		};
+		let (status, body) = f.exposure().await;
+		assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream_failed")));
+		assert_eq!(f.asked(), 0);
+	}
 }

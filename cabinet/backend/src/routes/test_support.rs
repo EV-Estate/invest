@@ -34,6 +34,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::{
+	analytics::Analytics,
 	concierge::IdentityPlane,
 	config::AppConfig,
 	cookies::CookieNames,
@@ -171,12 +172,11 @@ pub async fn database_url() -> Option<String> {
 /// Serve a stub invest-core on an ephemeral port, handing tonic the listener already held
 /// so a sibling test cannot be given the same port.
 pub async fn serve_core(router: tonic::transport::server::Router) -> SocketAddr {
-	let listener = TcpListener::bind("127.0.0.1:0").await.expect("claim an ephemeral port");
-	let addr = listener.local_addr().expect("the listener has an address");
-	tokio::spawn(async move {
-		router.serve_with_incoming(TcpListenerStream::new(listener)).await.expect("the stub invest-core serves");
-	});
-	addr
+	serve(|listener| async move { router.serve_with_incoming(TcpListenerStream::new(listener)).await.expect("the stub invest-core serves") }).await
+}
+/// Serve a stub of an HTTP service on an ephemeral port.
+pub async fn serve_http(router: Router) -> SocketAddr {
+	serve(|listener| async move { axum::serve(listener, router).await.expect("the stub serves") }).await
 }
 pub struct Harness {
 	pub app: Router,
@@ -198,6 +198,13 @@ impl Harness {
 			state,
 			concierge,
 		})
+	}
+
+	/// The same harness reading analytics at `addr`.
+	pub fn with_analytics(mut self, addr: SocketAddr) -> Self {
+		self.state.analytics = Arc::new(Analytics::from_base_url(Some(&format!("http://{addr}"))).expect("a well-formed URL"));
+		self.app = router(self.state.clone());
+		self
 	}
 
 	/// A session for [`USER`] holding `permissions`, opened as the callback would. Its
@@ -304,6 +311,13 @@ pub fn sign_in_cookie(state: &str) -> String {
 pub fn spent_sign_in(headers: &axum::http::HeaderMap) -> bool {
 	set_cookies(headers).iter().any(|(name, value)| name.starts_with(SIGN_IN_PREFIX) && value.is_empty())
 }
+/// Run a stub on a listener of its own for as long as the test's runtime lives.
+async fn serve<F: Future<Output = ()> + Send + 'static>(stub: impl FnOnce(TcpListener) -> F) -> SocketAddr {
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("claim an ephemeral port");
+	let addr = listener.local_addr().expect("the listener has an address");
+	tokio::spawn(stub(listener));
+	addr
+}
 fn env(core: &str, database_url: &str) -> impl Fn(&str) -> Option<String> {
 	let (core, database_url) = (core.to_owned(), database_url.to_owned());
 	move |var: &str| -> Option<String> {
@@ -326,6 +340,7 @@ fn state(core: &str, pool: PgPool, concierge: Arc<FakeConcierge>, database_url: 
 		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
 		sessions: Arc::new(Sessions::new(pool, concierge)),
 		grpc: Grpc::connect_lazy(core).expect("build the lazy channel"),
+		analytics: Arc::new(Analytics::from_base_url(config.analytics_base_url.as_deref()).expect("the test env names no analytics")),
 		config: Arc::new(config),
 	}
 }

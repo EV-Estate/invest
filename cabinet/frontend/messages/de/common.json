@@ -1,11 +1,15 @@
 {
+  "account.loadFailed": {
+    "en": "Your account did not load. Your money is not affected.",
+    "t": "Ihr Konto wurde nicht geladen. Ihr Geld ist nicht betroffen."
+  },
+  "account.subtitle": {
+    "en": "Profile, identity verification and security",
+    "t": "Profil, Identitätsprüfung und Sicherheit"
+  },
   "account.title": {
     "en": "Account",
     "t": "Konto"
-  },
-  "account.unavailable": {
-    "en": "Your account settings could not be loaded. Reload the page to try again.",
-    "t": "Ihre Kontoeinstellungen konnten nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen."
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1627,10 +1631,6 @@
     "en": "Sign in to see this",
     "t": "Melde dich an, um das zu sehen"
   },
-  "dash.activeStrategies": {
-    "en": "Active strategies",
-    "t": "Aktive Strategien"
-  },
   "dash.allTimeSuffix": {
     "en": "{pct} all-time",
     "t": "{pct} seit Auflage"
@@ -1638,6 +1638,18 @@
   "dash.browseStrategies": {
     "en": "Browse strategies",
     "t": "Strategien ansehen"
+  },
+  "dash.committedUnits": {
+    "en": "In orders and redemptions",
+    "t": "In Orders und Rücknahmen"
+  },
+  "dash.freeUnits": {
+    "en": "Free units",
+    "t": "Freie Anteile"
+  },
+  "dash.fund": {
+    "en": "Fund",
+    "t": "Fonds"
   },
   "dash.fundPerformance": {
     "en": "Fund performance",
@@ -1651,17 +1663,29 @@
     "en": "at cost basis",
     "t": "zu Anschaffungskosten"
   },
-  "dash.hintFundPositions": {
-    "en": "fund positions",
-    "t": "Fondspositionen"
+  "dash.historyNeedsHoldings": {
+    "en": "The history shows once your holdings load.",
+    "t": "Der Verlauf erscheint, sobald Ihre Bestände geladen sind."
   },
   "dash.historyTruncated": {
     "en": "Only the most recent marks in this range are shown; the fund curve starts from the oldest one shown, not from the start of the range.",
     "t": "Nur die jüngsten Bewertungen in diesem Zeitraum werden gezeigt; die Fondskurve beginnt bei der ältesten gezeigten, nicht am Anfang des Zeitraums."
   },
-  "dash.investedWhatIOwn": {
-    "en": "Invested · what I own",
-    "t": "Investiert · was ich halte"
+  "dash.holdingUnits": {
+    "en": "{units} units: {free} free, {committed} in orders and redemptions",
+    "t": "Anteile: {units}; frei {free}, in Orders und Rücknahmen {committed}"
+  },
+  "dash.holdings": {
+    "en": "Holdings",
+    "t": "Bestände"
+  },
+  "dash.holdingsEmptyHint": {
+    "en": "Units you buy show here.",
+    "t": "Gekaufte Anteile erscheinen hier."
+  },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Die Fondsnamen wurden nicht geladen, daher werden die Fonds mit ihren Kürzeln angezeigt."
   },
   "dash.netContributed": {
     "en": "Net contributed",
@@ -1679,17 +1703,37 @@
     "en": "Nothing invested yet",
     "t": "Noch nichts investiert"
   },
-  "dash.nothingInvestedHint": {
-    "en": "Subscribe to a strategy and the split of what you own shows up here.",
-    "t": "Zeichnen Sie eine Strategie, und die Aufteilung Ihrer Anlagen erscheint hier."
+  "dash.nothingPending": {
+    "en": "Nothing pending. Subscriptions and redemptions in flight show here.",
+    "t": "Nichts offen. Laufende Zeichnungen und Rücknahmen erscheinen hier."
+  },
+  "dash.pending": {
+    "en": "Pending operations",
+    "t": "Offene Vorgänge"
+  },
+  "dash.pendingRedemption": {
+    "en": "Redemption · {fund}",
+    "t": "Rücknahme · {fund}"
+  },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Die Anteile sind reserviert. Der Betrag wird bei der Abrechnung berechnet."
+  },
+  "dash.pendingSubscription": {
+    "en": "Subscription · {fund}",
+    "t": "Zeichnung · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Das Geld ist gesperrt. Die Anteile werden ausgegeben."
   },
   "dash.portfolio": {
     "en": "Portfolio",
     "t": "Portfolio"
   },
-  "dash.portfolioSub": {
-    "en": "All-time performance and your participation",
-    "t": "Wertentwicklung seit Auflage und Ihr Anteil"
+  "dash.portfolioNav": {
+    "en": "What you own, at the latest NAV.",
+    "t": "Was Ihnen gehört, zum letzten NAV."
   },
   "dash.portfolioValue": {
     "en": "Portfolio value",
@@ -1715,9 +1759,9 @@
     "en": "Chart range",
     "t": "Zeitraum des Diagramms"
   },
-  "dash.strategyCount": {
-    "en": "{n, plural, one {# strategy} other {# strategies}}",
-    "t": "{n, plural, one {# Strategie} other {# Strategien}}"
+  "dash.share": {
+    "en": "Share",
+    "t": "Anteil am Bestand"
   },
   "dash.unitsAmount": {
     "en": "{n, plural, one {{units} unit} other {{units} units}}",
@@ -1726,6 +1770,14 @@
   "dash.unrealizedPnl": {
     "en": "Unrealized P&L",
     "t": "Nicht realisiertes Ergebnis"
+  },
+  "dash.valueHistory": {
+    "en": "Value history",
+    "t": "Wertverlauf"
+  },
+  "dash.valueUsdt": {
+    "en": "Value, USDT",
+    "t": "Wert, USDT"
   },
   "dash.yourParticipation": {
     "en": "Your participation",
@@ -1907,10 +1959,6 @@
     "en": "Accrued on your holding",
     "t": "Auf Ihre Position abgegrenzt"
   },
-  "invest.acrossFunds": {
-    "en": "{n, plural, one {Across # fund} other {Across # funds}}",
-    "t": "{n, plural, one {Über # Fonds} other {Über # Fonds}}"
-  },
   "invest.allProducts": {
     "en": "All products",
     "t": "Alle Produkte"
@@ -1926,10 +1974,6 @@
   "invest.askedToRedeem": {
     "en": "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.",
     "t": "Sie wollten {n, plural, one {{units} Anteil} other {{units} Anteile}} zurückgeben."
-  },
-  "invest.awaitingSettlement": {
-    "en": "Awaiting settlement",
-    "t": "Wartet auf Abrechnung"
   },
   "invest.backing.cash": {
     "en": "Cash-backed",
@@ -1983,13 +2027,13 @@
     "en": "Carried over",
     "t": "Übertragen"
   },
+  "invest.catalogSub": {
+    "en": "Funds you can subscribe to. Units are priced at the current NAV.",
+    "t": "Fonds, die Sie zeichnen können. Anteile werden zum aktuellen NAV bewertet."
+  },
   "invest.checkAndRetry": {
     "en": "Check and try again",
     "t": "Prüfen und erneut versuchen"
-  },
-  "invest.costBasis": {
-    "en": "Cost basis",
-    "t": "Anschaffungskosten"
   },
   "invest.cta.locked": {
     "en": "Locked: ask for access",
@@ -2095,10 +2139,6 @@
     "en": "Fund AUM",
     "t": "Fondsvermögen"
   },
-  "invest.fundsHeld": {
-    "en": "Funds held",
-    "t": "Gehaltene Fonds"
-  },
   "invest.hurdleFirst": {
     "en": "{pct} p.a. first",
     "t": "zuerst {pct} p. a."
@@ -2106,10 +2146,6 @@
   "invest.investAmount": {
     "en": "Invest {amount} USDT",
     "t": "{amount} USDT investieren"
-  },
-  "invest.investedValue": {
-    "en": "Invested value",
-    "t": "Investierter Wert"
   },
   "invest.lockedIn": {
     "en": "Locked in",
@@ -2131,13 +2167,13 @@
     "en": "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.",
     "t": "Ein Fonds erscheint hier, sobald er registriert und für die Zeichnung geöffnet ist. Auf Ihren Bestand hat das keine Auswirkung."
   },
-  "invest.noUnitsHeld": {
-    "en": "You hold no units yet.",
-    "t": "Sie halten noch keine Anteile."
-  },
   "invest.noUnitsInFund": {
     "en": "You hold no units in this fund yet.",
     "t": "Sie halten noch keine Anteile an diesem Fonds."
+  },
+  "invest.noUnitsToRedeem": {
+    "en": "You hold no units to redeem.",
+    "t": "Sie haben keine Anteile zum Zurückgeben."
   },
   "invest.notInvestedYet": {
     "en": "Not invested yet",
@@ -2187,6 +2223,34 @@
     "en": "Products",
     "t": "Produkte"
   },
+  "invest.receipt.cash": {
+    "en": "Cash",
+    "t": "Betrag"
+  },
+  "invest.receipt.copied": {
+    "en": "Copied",
+    "t": "Kopiert"
+  },
+  "invest.receipt.copyReference": {
+    "en": "Copy the reference",
+    "t": "Referenz kopieren"
+  },
+  "invest.receipt.newOrder": {
+    "en": "New order",
+    "t": "Neue Order"
+  },
+  "invest.receipt.reference": {
+    "en": "Reference",
+    "t": "Referenz"
+  },
+  "invest.receipt.units": {
+    "en": "Units",
+    "t": "Anteile"
+  },
+  "invest.receipt.viewPortfolio": {
+    "en": "View portfolio",
+    "t": "Zum Portfolio"
+  },
   "invest.redeem": {
     "en": "Redeem",
     "t": "Zurückgeben"
@@ -2235,6 +2299,22 @@
     "en": "Remaining capacity",
     "t": "Verbleibende Kapazität"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Rücknahme storniert."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Ältere Aufträge stehen in den Umsätzen"
+  },
+  "invest.request.redemption": {
+    "en": "Redemption",
+    "t": "Rücknahme"
+  },
+  "invest.request.subscription": {
+    "en": "Subscription",
+    "t": "Zeichnung"
+  },
   "invest.reservedPricedAtSettle": {
     "en": "reserved, priced at settle",
     "t": "reserviert, bepreist bei der Abrechnung"
@@ -2242,6 +2322,54 @@
   "invest.retryIsSafe": {
     "en": "Trying again sends the same request. It can't be counted twice.",
     "t": "Ein neuer Versuch sendet dieselbe Anfrage. Sie kann nicht doppelt gezählt werden."
+  },
+  "invest.review.fund": {
+    "en": "Fund",
+    "t": "Fonds"
+  },
+  "invest.review.payout": {
+    "en": "Estimated payout",
+    "t": "Voraussichtliche Auszahlung"
+  },
+  "invest.review.priceMoved": {
+    "en": "The price changed while you were reviewing. Check the figures again.",
+    "t": "Der Preis hat sich während der Prüfung geändert. Prüfen Sie die Zahlen erneut."
+  },
+  "invest.review.redeem": {
+    "en": "Review redemption",
+    "t": "Rücknahme prüfen"
+  },
+  "invest.review.redeemBody": {
+    "en": "Units are reserved now. The cash is priced when it settles.",
+    "t": "Die Anteile werden jetzt reserviert. Der Betrag wird bei der Abrechnung berechnet."
+  },
+  "invest.review.redeemTitle": {
+    "en": "Confirm redemption",
+    "t": "Rücknahme bestätigen"
+  },
+  "invest.review.subscribe": {
+    "en": "Review subscription",
+    "t": "Zeichnung prüfen"
+  },
+  "invest.review.subscribeBody": {
+    "en": "Your cash is put on hold, then units are minted.",
+    "t": "Ihr Geld wird gesperrt, dann werden die Anteile ausgegeben."
+  },
+  "invest.review.subscribeTitle": {
+    "en": "Confirm subscription",
+    "t": "Zeichnung bestätigen"
+  },
+  "invest.review.youGet": {
+    "en": "You get",
+    "t": "Sie erhalten"
+  },
+  "invest.review.youPay": {
+    "en": "You pay",
+    "t": "Sie zahlen"
+  },
+  "invest.review.youRedeem": {
+    "en": "You redeem",
+    "t": "Sie geben zurück"
   },
   "invest.subscribe": {
     "en": "Subscribe",
@@ -2260,8 +2388,8 @@
     "t": "Zeichnung in Bearbeitung"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Ihr Geld ist reserviert. {n, plural, one {{units} Anteil} other {{units} Anteile}} zum NAV von {nav} USDT werden ausgegeben, sobald es eingezogen ist — dann aktualisiert sich Ihre Position."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Ihr Geld ist reserviert. {n, plural, one {{units} Anteil zum NAV von {nav} USDT wird} other {{units} Anteile zum NAV von {nav} USDT werden}} ausgegeben, sobald es eingezogen ist — dann aktualisiert sich Ihre Position."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2327,6 +2455,10 @@
     "en": "Your position",
     "t": "Ihre Position"
   },
+  "invest.yourRequests": {
+    "en": "Your requests",
+    "t": "Ihre Aufträge"
+  },
   "invest.yourUnits": {
     "en": "Your units",
     "t": "Ihre Anteile"
@@ -2375,6 +2507,10 @@
     "en": "What you own and what it is worth",
     "t": "Was Ihnen gehört und was es wert ist"
   },
+  "nav.desc.statement": {
+    "en": "Subscriptions, redemptions and fees",
+    "t": "Zeichnungen, Rücknahmen und Gebühren"
+  },
   "nav.desc.wallet": {
     "en": "Your cash",
     "t": "Ihr Guthaben"
@@ -2410,6 +2546,10 @@
   "nav.signOut": {
     "en": "Sign out",
     "t": "Abmelden"
+  },
+  "nav.statement": {
+    "en": "Statement",
+    "t": "Umsätze"
   },
   "nav.support": {
     "en": "Support",
@@ -2547,6 +2687,26 @@
     "en": "Contact {contact}",
     "t": "{contact} kontaktieren"
   },
+  "property.newTab": {
+    "en": "(opens in a new tab)",
+    "t": "(öffnet in neuem Tab)"
+  },
+  "property.sub": {
+    "en": "An indirect share through the fund. You hold units of the fund, not a part of any building.",
+    "t": "Eine indirekte Beteiligung über den Fonds. Sie halten Fondsanteile, keinen Teil eines Gebäudes."
+  },
+  "property.title": {
+    "en": "Property behind your units",
+    "t": "Immobilien hinter Ihren Anteilen"
+  },
+  "property.value": {
+    "en": "your indirect share",
+    "t": "Ihr indirekter Anteil"
+  },
+  "property.weight": {
+    "en": "{pct} of the fund, as of {date}",
+    "t": "{pct} des Fonds, Stand {date}"
+  },
   "shell.find.actions": {
     "en": "Actions",
     "t": "Aktionen"
@@ -2607,6 +2767,78 @@
     "en": "Keyboard shortcuts",
     "t": "Tastenkürzel"
   },
+  "statement.carried": {
+    "en": "{amount} USDT carried forward",
+    "t": "{amount} USDT vorgetragen"
+  },
+  "statement.date": {
+    "en": "Date",
+    "t": "Datum"
+  },
+  "statement.empty.fees": {
+    "en": "No fees yet",
+    "t": "Noch keine Gebühren"
+  },
+  "statement.empty.feesHint": {
+    "en": "Fees are taken in units and listed here.",
+    "t": "Gebühren werden in Anteilen erhoben und hier aufgeführt."
+  },
+  "statement.empty.redemptions": {
+    "en": "No redemptions yet",
+    "t": "Noch keine Rücknahmen"
+  },
+  "statement.empty.redemptionsHint": {
+    "en": "What you redeem shows here.",
+    "t": "Ihre Rücknahmen erscheinen hier."
+  },
+  "statement.empty.subscriptions": {
+    "en": "No subscriptions yet",
+    "t": "Noch keine Zeichnungen"
+  },
+  "statement.empty.subscriptionsHint": {
+    "en": "What you buy shows here.",
+    "t": "Ihre Käufe erscheinen hier."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Wert beim NAV der Belastung: {amount} USDT."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "In Anteilen"
+  },
+  "statement.kind.fees": {
+    "en": "Fees",
+    "t": "Gebühren"
+  },
+  "statement.kind.redemptions": {
+    "en": "Redemptions",
+    "t": "Rücknahmen"
+  },
+  "statement.kind.subscriptions": {
+    "en": "Subscriptions",
+    "t": "Zeichnungen"
+  },
+  "statement.kindLabel": {
+    "en": "Entry type",
+    "t": "Art des Eintrags"
+  },
+  "statement.loadMore": {
+    "en": "Load more",
+    "t": "Mehr laden"
+  },
+  "statement.status": {
+    "en": "Status",
+    "t": "Stand"
+  },
+  "statement.sub": {
+    "en": "Your subscriptions, redemptions and fees, newest first.",
+    "t": "Ihre Zeichnungen, Rücknahmen und Gebühren, neueste zuerst."
+  },
+  "statement.unitsLine": {
+    "en": "Units: {units}",
+    "t": "Anteile: {units}"
+  },
   "status.backHome": {
     "en": "Back to home",
     "t": "Zurück zur Startseite"
@@ -2650,6 +2882,38 @@
   "status.notLoaded": {
     "en": "Couldn't load this",
     "t": "Konnte nicht geladen werden"
+  },
+  "status.op.awaitingApproval": {
+    "en": "Awaiting approval",
+    "t": "Wartet auf Freigabe"
+  },
+  "status.op.cancelled": {
+    "en": "Cancelled",
+    "t": "Storniert"
+  },
+  "status.op.failed": {
+    "en": "Failed",
+    "t": "Fehlgeschlagen"
+  },
+  "status.op.pending": {
+    "en": "Pending",
+    "t": "Ausstehend"
+  },
+  "status.op.queued": {
+    "en": "Queued",
+    "t": "In Warteschlange"
+  },
+  "status.op.requested": {
+    "en": "Requested",
+    "t": "Angefragt"
+  },
+  "status.op.settled": {
+    "en": "Settled",
+    "t": "Abgerechnet"
+  },
+  "status.op.settling": {
+    "en": "Settling",
+    "t": "Wird abgerechnet"
   },
   "status.requestAccess": {
     "en": "Request access",
@@ -3799,10 +4063,6 @@
     "en": "Max",
     "t": "Max"
   },
-  "ui.none": {
-    "en": "None",
-    "t": "Keine"
-  },
   "ui.reloadPage": {
     "en": "Reload page",
     "t": "Seite neu laden"
@@ -3819,6 +4079,10 @@
     "en": "Total",
     "t": "Gesamt"
   },
+  "wallet.loadFailed": {
+    "en": "The wallet did not load. Your money is not affected.",
+    "t": "Die Wallet wurde nicht geladen. Ihr Geld ist nicht betroffen."
+  },
   "wallet.subtitle": {
     "en": "Your invest balance and the main account behind it",
     "t": "Ihr Invest-Guthaben und das Hauptkonto dahinter"
@@ -3826,9 +4090,5 @@
   "wallet.title": {
     "en": "Wallet",
     "t": "Wallet"
-  },
-  "wallet.unavailable": {
-    "en": "The wallet could not be loaded. Reload the page to try again.",
-    "t": "Das Wallet konnte nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen."
   }
 }

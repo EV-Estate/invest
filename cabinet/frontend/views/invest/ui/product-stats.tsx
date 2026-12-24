@@ -20,6 +20,8 @@ import { StatTile } from "@/shared/ui/stat-tile";
 import { isNotFound } from "@/views/invest/lib/product";
 import { ReadFigure } from "@/shared/ui/read-state";
 import { ResourceError } from "@/shared/ui/resource-error";
+import { formatMoment } from "@/shared/lib/datetime";
+import { useTimeZone } from "@/shared/lib/time-zone";
 import { formatSignedUsdt, formatUnits, formatUsdt, valence } from "@/views/invest/lib/format";
 
 export function BackLink() {
@@ -38,11 +40,13 @@ export function HoldingStats({ position }: { position: Position }) {
   // Three tones, not two: a flat P&L is neither a gain nor a loss, and an upward arrow on
   // "0.00" claims a gain that did not happen — the same rule as the dashboard's badge.
   const trend = valence(position.pnl);
+  const zone = useTimeZone();
+  const marked = position.nav_as_of === "0" ? undefined : t("invest.facts.markedOn", "Marked {date}", { date: formatMoment(position.nav_as_of, locale, zone) });
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <StatTile variant="box" label={t("invest.units", "Units")} value={formatUnits(ownedUnits(position), locale)}
         hint={position.units_in_orders > 0n ? t("invest.unitsInOrders", "{units} held by open orders and redemptions", { units: formatUnits(position.units_in_orders, locale) }) : undefined} tip="invest.position.units" />
-      <StatTile variant="box" label={t("invest.nav", "NAV")} value={formatUsdt(position.nav, locale)} tip="invest.position.nav" />
+      <StatTile variant="box" label={t("invest.nav", "NAV")} value={`${formatUsdt(position.nav, locale)} USDT`} hint={marked} tip="invest.position.nav" />
       <StatTile variant="box" label={t("invest.value", "Value")} value={`${formatUsdt(position.value, locale)} USDT`} emphasis tip="invest.position.value" />
       <StatTile
         variant="box"
@@ -61,6 +65,8 @@ export function HoldingStats({ position }: { position: Position }) {
 export function PriceOnly({ nav, unmarked }: { nav: Read<FundNav>; unmarked: boolean }) {
   const t = useT();
   const locale = useLocale();
+  const zone = useTimeZone();
+  const postedAt = nav.data?.posted_at;
   return (
     <Card>
       <CardContent className="flex flex-wrap items-center justify-between gap-4 py-6">
@@ -71,6 +77,7 @@ export function PriceOnly({ nav, unmarked }: { nav: Read<FundNav>; unmarked: boo
             <TipAnchor anchor="invest.position.nav" />
           </p>
           <p className="text-2xl font-semibold tabular-nums"><ReadFigure read={nav} skeletonClass="h-7 w-32">{(mark) => `${formatUsdt(mark.nav, locale)} USDT`}</ReadFigure></p>
+          {postedAt !== undefined && postedAt !== "0" && <p className="text-xs text-ink-soft">{t("invest.facts.markedOn", "Marked {date}", { date: formatMoment(postedAt, locale, zone) })}</p>}
         </div>
         <p className="max-w-sm text-sm text-ink-soft">{(unmarked ? t("invest.notYetValuedHint", "Not yet valued — the first subscription prices at 1.0.") : t("invest.noUnitsInFund", "You hold no units in this fund yet."))}</p>
       </CardContent>

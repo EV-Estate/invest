@@ -11,7 +11,7 @@
 import { useRef, useState } from "react";
 
 import { useT } from "@evinvest/i18n/react";
-import { Tabs, TabsList, TabsTrigger } from "@evinvest/uikit";
+import { Tabs, TabsTrigger } from "@evinvest/uikit";
 
 import { bookSnapshotResource, placeOrder } from "@/entities/book/model/book-resource";
 import type { PositionList } from "@/shared/contracts";
@@ -20,6 +20,7 @@ import { asUnits, type Price, toWire } from "@/shared/lib/money";
 import { type Read, useResource } from "@/shared/lib/resource";
 import { ResourceError } from "@/shared/ui/resource-error";
 import { TipAnchor } from "@/shared/tips";
+import { CabinetTabsList } from "@/shared/ui/tabs-list";
 import { EMPTY_ORDER_DRAFT, orderSubmissionFor, placeOrderBody, type OrderContext, type OrderDraft, type OrderSubmission } from "@/views/trade/lib/order-form";
 import { OrderFormFields } from "@/views/trade/ui/order-form-fields";
 import { OrderGate, OrderOutcome, type Outcome } from "@/views/trade/ui/order-form-notes";
@@ -107,14 +108,14 @@ export function OrderFormPane({
     <TerminalPane area="form">
       <TerminalPaneHeader>
         <Tabs value={draft.side} onValueChange={(v) => setDraft((d) => ({ ...d, side: v === "sell" ? "sell" : "buy" }))} className="w-full">
-          <TabsList className="h-7 w-full">
+          <CabinetTabsList className="h-7 w-full">
             <TabsTrigger value="buy" className="text-xs data-[state=active]:text-positive">
               {t("trade.form.buy", "Buy")}
             </TabsTrigger>
             <TabsTrigger value="sell" className="text-xs data-[state=active]:text-accent-error">
               {t("trade.form.sell", "Sell")}
             </TabsTrigger>
-          </TabsList>
+          </CabinetTabsList>
         </Tabs>
       </TerminalPaneHeader>
       <TerminalPaneBody>

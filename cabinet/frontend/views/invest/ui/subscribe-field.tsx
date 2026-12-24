@@ -10,7 +10,7 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { type ReactNode, useId } from "react";
 
-import { Field, FieldDescription, FieldError, FieldLabel, Input } from "@evinvest/uikit";
+import { Field, FieldDescription, FieldError, FieldLabel, InputGroup, InputGroupAddon, InputGroupInput } from "@evinvest/uikit";
 
 import type { FundNav } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
@@ -24,13 +24,15 @@ export function SubscribeField({
   check,
   nav,
   action,
+  disabled,
   onChange,
 }: {
   amount: string;
   check: SubscribeCheck;
   nav: FundNav;
-  /** The submit, rendered beside the input so the two stay on one row. */
+  /** The submit, under the field and its hint. */
   action: ReactNode;
+  disabled: boolean;
   onChange: (amount: string) => void;
 }) {
   const t = useT();
@@ -44,20 +46,15 @@ export function SubscribeField({
         <FieldLabel htmlFor={id}>{t("invest.amountUsdt", "Amount (USDT)")}</FieldLabel>
         <TipAnchor anchor="invest.subscribe.amount" />
       </span>
-      <span className="flex flex-wrap items-center gap-3">
-        <Input
-          id={id}
-          value={amount}
-          onChange={(e) => onChange(e.target.value)}
-          inputMode="decimal"
-          placeholder="0.00"
-          aria-invalid={invalid || undefined}
-          aria-describedby={hintId}
-          className="min-w-48 flex-1 tabular-nums"
-        />
-        {action}
-      </span>
+      {/* No "Max": what there is to spend is the wallet's to know, and this page does not read it. */}
+      <InputGroup>
+        <InputGroupInput id={id} value={amount} onChange={(e) => onChange(e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0.00" disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={hintId} className="tabular-nums" />
+        <InputGroupAddon align="inline-end" aria-hidden>
+          USDT
+        </InputGroupAddon>
+      </InputGroup>
       <SubscribeHint id={hintId} check={check} nav={nav} />
+      {action}
     </Field>
   );
 }

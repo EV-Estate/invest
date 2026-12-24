@@ -72,6 +72,15 @@ export async function fetchFeeStatement(): Promise<FeeStatement> {
   return { assessments: pages.flatMap((page) => page.assessments), next_cursor: null };
 }
 
+// One page at a time, newest first, for the statement's "Load more".
+
+const PAGE_SIZE = 20;
+const pageQuery = (cursor: string | null) => (cursor === null ? `limit=${PAGE_SIZE}` : `limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
+
+export const fetchSubscriptionsPage = (cursor: string | null): Promise<SubscriptionList> => getJson(`/api/funds/subscriptions?${pageQuery(cursor)}`, subscriptionListSchema);
+export const fetchRedemptionsPage = (cursor: string | null): Promise<RedemptionList> => getJson(`/api/funds/redemptions?${pageQuery(cursor)}`, redemptionListSchema);
+export const fetchFeePage = (cursor: string | null): Promise<FeeStatement> => getJson(`/api/funds/fees?${pageQuery(cursor)}`, feeStatementSchema);
+
 /// `idempotency_key` names one intent of the user: the BFF answers a repeat of it with the
 /// record it already made (see `shared/lib/idempotency.ts`).
 export interface SubscribeBody {

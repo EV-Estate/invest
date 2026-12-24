@@ -135,6 +135,8 @@ const LOANWORDS: Readonly<Record<Translated, ReadonlySet<string>>> = {
   ]),
   fr: new Set([
     "Actions",
+    // The French word for a calendar date is the same.
+    "Date",
     "Admin",
     "Admissions",
     // The fund term is the same word in French; the catalogue already says "allocation"

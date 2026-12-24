@@ -8,12 +8,13 @@ import { useState, type ReactNode } from "react";
 
 import type { Translate } from "@evinvest/i18n";
 import { useT } from "@evinvest/i18n/react";
-import { Skeleton, Tabs, TabsList, TabsTrigger } from "@evinvest/uikit";
+import { Skeleton, Tabs, TabsTrigger } from "@evinvest/uikit";
 
 import { cancelOrder, fillsResource, openOrdersResource, orderHistoryResource } from "@/entities/book/model/book-resource";
 import { errorMessage } from "@/shared/lib/api-client";
 import { useResource, type Resource, type ResourceSnapshot } from "@/shared/lib/resource";
 import { ResourceError } from "@/shared/ui/resource-error";
+import { CabinetTabsList } from "@/shared/ui/tabs-list";
 import { FillsTable } from "@/views/trade/ui/fills-table";
 import { OrdersTable } from "@/views/trade/ui/orders-table";
 import { OpenOrdersEmpty, TerminalPane, TerminalPaneBody, TerminalPaneHeader } from "@/views/trade/ui/terminal";
@@ -49,13 +50,13 @@ export function OrdersPane({ service }: { service: string }) {
     <TerminalPane area="orders">
       <TerminalPaneHeader>
         <Tabs value={tab} onValueChange={(v) => setTab(TABS.find((x) => x === v) ?? "open")}>
-          <TabsList className="h-7">
+          <CabinetTabsList className="h-7">
             {TABS.map((key) => (
               <TabsTrigger key={key} value={key} className="text-xs">
                 {tabLabels(t)[key]}
               </TabsTrigger>
             ))}
-          </TabsList>
+          </CabinetTabsList>
         </Tabs>
       </TerminalPaneHeader>
       <TerminalPaneBody>
