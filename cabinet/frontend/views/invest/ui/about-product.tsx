@@ -44,10 +44,10 @@ export function AboutProduct(terms: ProductTerms) {
 export function RiskNote() {
   const t = useT();
   return (
-    <Note tone="muted">
+    <Note tone="muted" className="max-w-none">
       <span className="flex gap-2">
         <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        <span className="max-w-prose">
+        <span>
           <span className="font-semibold text-ink">{t("invest.about.riskTitle", "Risk.")}</span> {t("invest.about.risk", "Units can fall in value as well as rise. The NAV is set by a posted valuation, not by a market price, and past marks are no guide to future ones. Cash comes back only when a redemption settles or a buyer takes your units on the book. Invest only what you can afford to leave in.")}
         </span>
       </span>

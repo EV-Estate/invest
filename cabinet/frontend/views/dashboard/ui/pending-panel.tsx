@@ -38,8 +38,8 @@ function Pending({ subscriptions, redemptions, titleOf }: { subscriptions: Subsc
   const t = useT();
   const locale = useLocale();
   const open = [
-    ...subscriptions.subscriptions.map((s) => ({ id: s.id, status: subscriptionStatus(s.state), title: t("dash.pendingSubscription", "Subscription · {fund}", { fund: titleOf(s.service) }), detail: `${formatUsdt(s.cash, locale)} USDT` })),
-    ...redemptions.redemptions.map((r) => ({ id: r.id, status: redemptionStatus(r.state), title: t("dash.pendingRedemption", "Redemption · {fund}", { fund: titleOf(r.service) }), detail: t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(r.units), units: formatUnits(r.units, locale) }) })),
+    ...subscriptions.subscriptions.map((s) => ({ id: s.id, status: subscriptionStatus(s.state), title: t("dash.pendingSubscription", "Subscription · {fund}", { fund: titleOf(s.service) }), detail: `${formatUsdt(s.cash, locale)} USDT · ${t("dash.pendingSubscriptionHint", "Cash is on hold. Units are being minted.")}` })),
+    ...redemptions.redemptions.map((r) => ({ id: r.id, status: redemptionStatus(r.state), title: t("dash.pendingRedemption", "Redemption · {fund}", { fund: titleOf(r.service) }), detail: `${t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(r.units), units: formatUnits(r.units, locale) })} · ${t("dash.pendingRedemptionHint", "Units are reserved. Cash is priced when it settles.")}` })),
   ].filter((row) => isOpenStatus(row.status));
 
   if (open.length === 0) return <p className="text-sm text-ink-soft">{t("dash.nothingPending", "Nothing pending. Subscriptions and redemptions in flight show here.")}</p>;

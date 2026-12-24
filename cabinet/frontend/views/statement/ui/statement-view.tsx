@@ -17,6 +17,7 @@ import { formatUnits, formatUsdt } from "@/shared/lib/money";
 import { useResource } from "@/shared/lib/resource";
 import { StaggerItem } from "@/shared/ui/motion";
 import { PageFrame } from "@/shared/ui/page-frame";
+import { ResourceError } from "@/shared/ui/resource-error";
 import { StatementList } from "@/views/statement/ui/statement-list";
 
 const KINDS = ["subscriptions", "redemptions", "fees"] as const;
@@ -51,10 +52,22 @@ export function StatementView() {
           ))}
         </ToggleGroup>
       </StaggerItem>
+      <FundNamesUnread />
       <StaggerItem className="min-w-0">
         {kind === "subscriptions" ? <Subscriptions /> : kind === "redemptions" ? <Redemptions /> : <Fees />}
       </StaggerItem>
     </PageFrame>
+  );
+}
+
+function FundNamesUnread() {
+  const t = useT();
+  const catalog = useResource(allocationsResource);
+  if (catalog.data !== undefined || catalog.error === null) return null;
+  return (
+    <StaggerItem>
+      <ResourceError message={t("dash.namesUnread", "The fund names did not load, so funds are shown by their codes.")} onRetry={() => void catalog.refresh()} retrying={catalog.isValidating} />
+    </StaggerItem>
   );
 }
 
@@ -107,9 +120,16 @@ function Fees() {
       at: a.assessed_at,
       fund: fund(a.service),
       units: formatUnits(a.charged_units, locale),
-      cash: `${formatUsdt(a.charged_cash, locale)} USDT`,
+      // A fee is taken by clawing units back; `charged_cash` is what those were worth then.
+      cash: a.charged_units > 0n ? t("statement.inUnits", "In units") : "—",
       status: "settled" as const,
-      note: a.debt_carried > 0n ? t("statement.carried", "{amount} USDT carried forward", { amount: formatUsdt(a.debt_carried, locale) }) : null,
+      note:
+        [
+          a.charged_units > 0n ? t("statement.feeValue", "Worth {amount} USDT at the NAV of the charge.", { amount: formatUsdt(a.charged_cash, locale) }) : null,
+          a.debt_carried > 0n ? t("statement.carried", "{amount} USDT carried forward", { amount: formatUsdt(a.debt_carried, locale) }) : null,
+        ]
+          .filter((line) => line !== null)
+          .join(" · ") || null,
     }));
   return <StatementList read={useResource(feePageResource)} fetchPage={fetchFeePage} entriesOf={entriesOf} dated empty={{ title: t("statement.empty.fees", "No fees yet"), description: t("statement.empty.feesHint", "Fees are taken in units and listed here.") }} />;
 }

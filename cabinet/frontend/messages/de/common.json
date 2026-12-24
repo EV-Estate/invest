@@ -1683,6 +1683,10 @@
     "en": "Units you buy show here.",
     "t": "Gekaufte Anteile erscheinen hier."
   },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Die Fondsnamen wurden nicht geladen, daher werden die Fonds mit ihren Kürzeln angezeigt."
+  },
   "dash.netContributed": {
     "en": "Net contributed",
     "t": "Nettoeinlagen"
@@ -1711,9 +1715,17 @@
     "en": "Redemption · {fund}",
     "t": "Rücknahme · {fund}"
   },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Die Anteile sind reserviert. Der Betrag wird bei der Abrechnung berechnet."
+  },
   "dash.pendingSubscription": {
     "en": "Subscription · {fund}",
     "t": "Zeichnung · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Das Geld ist gesperrt. Die Anteile werden ausgegeben."
   },
   "dash.portfolio": {
     "en": "Portfolio",
@@ -2287,6 +2299,14 @@
     "en": "Remaining capacity",
     "t": "Verbleibende Kapazität"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Rücknahme storniert."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Ältere Aufträge stehen in den Umsätzen"
+  },
   "invest.request.redemption": {
     "en": "Redemption",
     "t": "Rücknahme"
@@ -2368,8 +2388,8 @@
     "t": "Zeichnung in Bearbeitung"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Ihr Geld ist reserviert. {n, plural, one {{units} Anteil} other {{units} Anteile}} zum NAV von {nav} USDT werden ausgegeben, sobald es eingezogen ist — dann aktualisiert sich Ihre Position."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Ihr Geld ist reserviert. {n, plural, one {{units} Anteil zum NAV von {nav} USDT wird} other {{units} Anteile zum NAV von {nav} USDT werden}} ausgegeben, sobald es eingezogen ist — dann aktualisiert sich Ihre Position."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2778,6 +2798,14 @@
   "statement.empty.subscriptionsHint": {
     "en": "What you buy shows here.",
     "t": "Ihre Käufe erscheinen hier."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Wert beim NAV der Belastung: {amount} USDT."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "In Anteilen"
   },
   "statement.kind.fees": {
     "en": "Fees",

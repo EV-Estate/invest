@@ -32,6 +32,12 @@ export function SubscribePanel({ deal, fund, nav, blocked }: { deal: Deal<Subscr
   const cash = submittable(check);
   /** The price the reader reviewed at; `null` while the form is up. */
   const [reviewed, setReviewed] = useState<Nav | null>(null);
+  /** The form came back from its review step: the button that opened it takes the focus. */
+  const [returned, setReturned] = useState(false);
+  const closeReview = () => {
+    setReviewed(null);
+    setReturned(true);
+  };
 
   if (reviewed !== null && cash !== null && check.preview !== null && !blocked) {
     return (
@@ -49,8 +55,8 @@ export function SubscribePanel({ deal, fund, nav, blocked }: { deal: Deal<Subscr
         // still buys a fraction of a unit and submits.
         confirm={t("invest.investAmount", "Invest {amount} USDT", { amount: formatExactUsdt(cash, locale) })}
         submitting={submission.submitting}
-        onBack={() => setReviewed(null)}
-        onConfirm={() => void deal.submit(toWire(cash)).finally(() => setReviewed(null))}
+        onBack={closeReview}
+        onConfirm={() => void deal.submit(toWire(cash)).finally(closeReview)}
       />
     );
   }
@@ -70,7 +76,7 @@ export function SubscribePanel({ deal, fund, nav, blocked }: { deal: Deal<Subscr
         disabled={blocked}
         onChange={deal.setAmount}
         action={
-          <Button type="submit" disabled={blocked || submission.submitting || cash === null}>
+          <Button type="submit" autoFocus={returned} disabled={blocked || submission.submitting || cash === null}>
             {t("invest.review.subscribe", "Review subscription")}
           </Button>
         }

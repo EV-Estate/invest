@@ -468,7 +468,7 @@ test.describe("money", () => {
     await page.route("**/api/funds/positions", (route) => route.fulfill({ json: POSITIONS }));
     await retry.click();
 
-    await expect(main.getByText("$1,281.25").first()).toBeVisible();
+    await expect(main.getByText("1,281.25 USDT").first()).toBeVisible();
     await expect(retry).toHaveCount(0);
   });
 
@@ -766,6 +766,8 @@ test.describe("statement and property", () => {
 
     await main.getByRole("button", { name: "Load more" }).click();
 
+    // The button is gone with the last page: the focus goes to the first row it brought.
+    await expect(page.locator(":focus")).toContainText("2.00 USDT");
     await expect(main.getByText("2.00 USDT").filter({ visible: true })).toBeVisible();
     await expect(main.getByText("1.00 USDT").filter({ visible: true })).toBeVisible();
     await expect(main.getByRole("button", { name: "Load more" })).toHaveCount(0);
@@ -783,6 +785,19 @@ test.describe("statement and property", () => {
     await expect(link).toHaveAttribute("rel", "noopener");
   });
 
+  test("should drop the property once a re-read after a deal fails", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en/invest/quy-nhon");
+    await expect(page.getByRole("heading", { name: "Property behind your units" })).toBeVisible();
+    await page.route("**/api/funds/property-exposure?*", (route) => route.fulfill({ status: 503, json: { error: "analytics is down", code: "unavailable" } }));
+    const asked = page.waitForResponse("**/api/funds/property-exposure?*");
+
+    await subscribeHundred(page);
+    await asked;
+
+    await expect(page.getByText("Property behind your units")).toHaveCount(0);
+  });
+
   test("should hide the property and keep the position when analytics is down", async ({ page, context, baseURL }) => {
     await context.addCookies(session("c", baseURL));
     await page.route("**/api/funds/property-exposure?*", (route) => route.fulfill({ status: 503, json: { error: "analytics is down", code: "unavailable" } }));
@@ -792,5 +807,139 @@ test.describe("statement and property", () => {
 
     await expect(page.getByText("Your units").first()).toBeVisible();
     await expect(page.getByText("Property behind your units")).toHaveCount(0);
+  });
+});
+
+const HOLDER = "c";
+const HELD_PRODUCT = "/cabinet/en/invest/quy-nhon";
+
+/** A subscription of 100 USDT, sent. */
+async function subscribeHundred(page: Page) {
+  await page.getByRole("textbox").fill("100");
+  await page.getByRole("button", { name: "Review subscription" }).click();
+  await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+}
+
+test.describe("keyboard", () => {
+  test.beforeEach(async ({ context, baseURL }) => {
+    await stubExternal(context, new Set());
+    await context.addCookies(session(HOLDER, baseURL));
+  });
+
+  test("should move between the order tabs with the arrows and leave them with Tab", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    const subscribe = page.getByRole("tab", { name: "Subscribe" });
+    const redeem = page.getByRole("tab", { name: "Redeem" });
+    await subscribe.focus();
+
+    await page.keyboard.press("ArrowRight");
+
+    await expect(redeem).toBeFocused();
+    await expect(redeem).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("tabpanel").locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Shift+Tab");
+    await expect(redeem).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(subscribe).toBeFocused();
+    await expect(subscribe).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("should move between the trade terminal's order tabs with the arrows", async ({ page }) => {
+    await page.goto(`${HELD_PRODUCT}/trade`);
+    const open = page.getByRole("tab", { name: "Open orders" });
+    await open.focus();
+
+    await page.keyboard.press("ArrowRight");
+
+    const history = page.getByRole("tab", { name: "Order history" });
+    await expect(history).toBeFocused();
+    await expect(history).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tab", { name: "Fills" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Fills" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("should pick a statement list from the keyboard", async ({ page }) => {
+    await page.goto("/cabinet/en/statement");
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Subscriptions" }).focus();
+
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+
+    await expect(main.getByRole("button", { name: "Redemptions" })).toBeFocused();
+    await expect(main.getByRole("button", { name: "Redemptions" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("should keep the focus through the review step and the receipt", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("textbox").fill("100");
+    await page.getByRole("button", { name: "Review subscription" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("button", { name: "Review subscription" })).toBeFocused();
+
+    await page.getByRole("button", { name: "Review subscription" }).click();
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+
+    await expect(page.getByRole("heading", { name: "Subscription pending" })).toBeFocused();
+    await expect(page.getByText("1.00 unit at 10.25 USDT NAV is minted")).toBeVisible();
+  });
+
+  test("should return the focus to the redeem form after Back", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("tab", { name: "Redeem" }).click();
+    await page.getByRole("textbox").fill("5");
+    await page.getByRole("button", { name: "Review redemption" }).click();
+
+    await page.getByRole("button", { name: "Back" }).click();
+
+    await expect(page.getByRole("button", { name: "Review redemption" })).toBeFocused();
+  });
+
+  test("should announce a cancelled redemption and keep the focus on the outcome", async ({ page }) => {
+    await page.goto(HELD_PRODUCT);
+    await page.getByRole("tab", { name: "Redeem" }).click();
+    await page.getByRole("textbox").fill("5");
+    await page.getByRole("button", { name: "Review redemption" }).click();
+    await page.getByRole("button", { name: "Redeem", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Redemption queued" })).toBeFocused();
+
+    // The stub's records are shared with the tests that run beside this one, so rows are not counted.
+    await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+
+    await expect(page.getByRole("status").filter({ hasText: "Redemption cancelled." })).toBeFocused();
+  });
+});
+
+test.describe("failed reads and long text", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  test("should say that the fund names did not load", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("3", baseURL));
+    await page.goto("/cabinet/en");
+
+    await expect(page.getByRole("main").getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  test("should wrap a long unbroken reason of a pending fee change", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("1", baseURL));
+    const terms = { management_bps: 200, performance_bps: 2000, hurdle_bps: 0, basis: "nav", crystallization: "monthly" };
+    const reason = `https://example.com/${"a".repeat(160)}`;
+    const change = { ...terms, id: "c1", service: "quy-nhon", version: 1, state: "scheduled", effective_from: "1800000000", requirement: "admin", consilium_id: null, approval_state: null, approval_holders: null, approval_executable_at: null, requested_by: "u", requested_at: "1790000000", scheduled_at: "1790000000", applied_at: "0", reason, notices_waived_by: null, notices_waived_by_email: null, notices_waived_at: "0", notices_waived_users: [], undelivered_notices: 0, notices_given_up: 0, notices_unacknowledged: 0 };
+    const allocation = { service: "quy-nhon", title: "Quy Nhon", summary: "A house by the sea.", icon: "real_estate", state: "open", access: "invest", caller_access: "invest", backing: "cash", unit_cap: "1000000", created_at: "1760000000", updated_at: "1760000000" };
+    const answers: Record<string, unknown> = {
+      "**/api/admin/allocations": { allocations: [allocation] },
+      "**/api/admin/fees/policies": { policies: [{ service: "quy-nhon", configured: false, ...terms, updated_at: "0", version: 0, effective_from: "0", pending: change }] },
+      "**/api/admin/fees/changes*": { changes: [] },
+      "**/api/admin/fees/assessments*": { assessments: [], next_cursor: null },
+      "**/api/admin/fees/shares*": { service: "quy-nhon", units: "0", value: "0" },
+    };
+    for (const [url, json] of Object.entries(answers)) await page.route(url, (route) => route.fulfill({ json }));
+    await page.goto("/cabinet/en/admin/fees");
+
+    await expect(page.getByText(reason)).toBeVisible();
+
+    expect(await horizontalOverflow(page), "horizontal overflow in px").toBeLessThanOrEqual(0);
   });
 });

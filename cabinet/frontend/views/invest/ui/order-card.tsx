@@ -3,9 +3,10 @@
 // The order card of a product page: subscribe or redeem, one at a time.
 
 import { useT } from "@evinvest/i18n/react";
-import { Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@evinvest/uikit";
+import { Card, CardContent, Tabs, TabsContent, TabsTrigger } from "@evinvest/uikit";
 
 import type { FundNav, Position, Redemption, Subscription } from "@/shared/contracts";
+import { CabinetTabsList } from "@/shared/ui/tabs-list";
 import type { Deal } from "@/views/invest/lib/use-deal";
 import { RedeemPanel } from "@/views/invest/ui/redeem-panel";
 import { SubscribePanel } from "@/views/invest/ui/subscribe-panel";
@@ -34,7 +35,7 @@ export function OrderCard({ side, onSide, fund, nav, held, positionsRead, closed
     <Card className="py-4">
       <CardContent className="px-4">
         <Tabs value={side} onValueChange={(next) => (next === "subscribe" || next === "redeem") && onSide(next)}>
-          <TabsList className="w-full">
+          <CabinetTabsList className="w-full">
             {!closed && (
               <TabsTrigger value="subscribe" className="flex-1">
                 {t("invest.subscribe", "Subscribe")}
@@ -43,7 +44,7 @@ export function OrderCard({ side, onSide, fund, nav, held, positionsRead, closed
             <TabsTrigger value="redeem" className="flex-1">
               {t("invest.redeem", "Redeem")}
             </TabsTrigger>
-          </TabsList>
+          </CabinetTabsList>
           <TabsContent value="subscribe" className="pt-3">
             <SubscribePanel deal={subscribing} fund={fund} nav={nav} blocked={subscribeBlocked} />
           </TabsContent>

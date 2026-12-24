@@ -121,7 +121,7 @@ function SubscriptionReceipt({ done, onDone }: { done: Subscription; onDone: () 
       description={
         phase === "settled"
           ? t("invest.subscribeReceiptBody", "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.", args)
-          : t("invest.subscribePendingBody", "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.", args)
+          : t("invest.subscribePendingBody", "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.", args)
       }
       status={<OperationStatusBadge status={subscriptionStatus(subscription.state)} />}
       rows={[

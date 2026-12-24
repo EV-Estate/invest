@@ -1683,6 +1683,10 @@
     "en": "Units you buy show here.",
     "t": "Đơn vị bạn mua sẽ hiển thị tại đây."
   },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Không tải được tên quỹ nên quỹ được hiển thị bằng mã."
+  },
   "dash.netContributed": {
     "en": "Net contributed",
     "t": "Đóng góp ròng"
@@ -1711,9 +1715,17 @@
     "en": "Redemption · {fund}",
     "t": "Hoàn vốn · {fund}"
   },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Đơn vị đã được giữ. Số tiền được định giá khi thanh toán."
+  },
   "dash.pendingSubscription": {
     "en": "Subscription · {fund}",
     "t": "Đăng ký mua · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Tiền đang được tạm giữ. Đơn vị quỹ đang được phát hành."
   },
   "dash.portfolio": {
     "en": "Portfolio",
@@ -2287,6 +2299,14 @@
     "en": "Remaining capacity",
     "t": "Sức chứa còn lại"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Đã hủy lệnh hoàn vốn."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Yêu cầu cũ hơn nằm trong sao kê"
+  },
   "invest.request.redemption": {
     "en": "Redemption",
     "t": "Hoàn vốn"
@@ -2368,8 +2388,8 @@
     "t": "Đăng ký đang chờ xử lý"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Tiền của bạn đang được giữ. {n, plural, other {{units} đơn vị}} theo NAV {nav} USDT sẽ được phát hành khi tiền được thu — khi đó vị thế của bạn sẽ cập nhật."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Tiền của bạn đang được giữ. {n, plural, other {{units} đơn vị theo NAV {nav} USDT sẽ được phát hành}} khi tiền được thu — khi đó vị thế của bạn sẽ cập nhật."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2778,6 +2798,14 @@
   "statement.empty.subscriptionsHint": {
     "en": "What you buy shows here.",
     "t": "Các lệnh mua của bạn sẽ hiển thị tại đây."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Trị giá {amount} USDT theo NAV lúc thu phí."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "Bằng đơn vị quỹ"
   },
   "statement.kind.fees": {
     "en": "Fees",

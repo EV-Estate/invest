@@ -6,9 +6,10 @@
 import { useState } from "react";
 
 import { useT } from "@evinvest/i18n/react";
-import { Tabs, TabsList, TabsTrigger } from "@evinvest/uikit";
+import { Tabs, TabsTrigger } from "@evinvest/uikit";
 
 import type { Price } from "@/shared/lib/money";
+import { CabinetTabsList } from "@/shared/ui/tabs-list";
 import { BookLevels } from "@/views/trade/ui/book-levels";
 import { TerminalPane, TerminalPaneBody, TerminalPaneHeader } from "@/views/trade/ui/terminal";
 import { TradesTape } from "@/views/trade/ui/trades-tape";
@@ -22,14 +23,14 @@ export function BookPane({ service, onPick }: { service: string; onPick: (price:
     <TerminalPane area="book">
       <TerminalPaneHeader>
         <Tabs value={tab} onValueChange={(v) => setTab(v === "trades" ? "trades" : "book")}>
-          <TabsList className="h-7">
+          <CabinetTabsList className="h-7">
             <TabsTrigger value="book" className="text-xs">
               {t("trade.book.title", "Book")}
             </TabsTrigger>
             <TabsTrigger value="trades" className="text-xs">
               {t("trade.book.tape", "Trades")}
             </TabsTrigger>
-          </TabsList>
+          </CabinetTabsList>
         </Tabs>
       </TerminalPaneHeader>
       <TerminalPaneBody>{tab === "book" ? <BookLevels service={service} onPick={onPick} /> : <TradesTape service={service} />}</TerminalPaneBody>

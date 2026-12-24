@@ -95,7 +95,7 @@ export function PendingCard({ change, current, onCancelled }: { change: FeePolic
               : t("admin.fees.pending.scheduled", "Version {version} takes effect on {at}. Holders have been notified.", { version: change.version, at: formatMoment(change.effective_from, locale) })}
         </p>
         {change.reason.trim() && (
-          <blockquote className="border-l-2 border-accent-warn/60 pl-3 text-sm leading-relaxed">{change.reason.trim()}</blockquote>
+          <blockquote className="border-l-2 border-accent-warn/60 pl-3 text-sm leading-relaxed wrap-anywhere">{change.reason.trim()}</blockquote>
         )}
         <p className="text-xs text-ink-soft">{t("admin.fees.pending.requested", "Requested {when}", { when: ago(change.requested_at, t) })}</p>
         {owners && <ApprovalStatus change={change} />}

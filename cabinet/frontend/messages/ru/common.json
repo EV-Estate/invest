@@ -1683,6 +1683,10 @@
     "en": "Units you buy show here.",
     "t": "Купленные паи появятся здесь."
   },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Названия фондов не загрузились, поэтому фонды показаны по кодам."
+  },
   "dash.netContributed": {
     "en": "Net contributed",
     "t": "Чистые взносы"
@@ -1711,9 +1715,17 @@
     "en": "Redemption · {fund}",
     "t": "Погашение · {fund}"
   },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Паи зарезервированы. Сумма считается при расчёте."
+  },
   "dash.pendingSubscription": {
     "en": "Subscription · {fund}",
     "t": "Подписка · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Деньги заморожены. Паи выпускаются."
   },
   "dash.portfolio": {
     "en": "Portfolio",
@@ -1721,7 +1733,7 @@
   },
   "dash.portfolioNav": {
     "en": "What you own, at the latest NAV.",
-    "t": "Чем вы владеете, по последней СЧА."
+    "t": "Чем вы владеете, по последнему NAV."
   },
   "dash.portfolioValue": {
     "en": "Portfolio value",
@@ -2017,7 +2029,7 @@
   },
   "invest.catalogSub": {
     "en": "Funds you can subscribe to. Units are priced at the current NAV.",
-    "t": "Фонды, открытые для подписки. Паи оцениваются по текущей СЧА."
+    "t": "Фонды, открытые для подписки. Паи оцениваются по текущему NAV."
   },
   "invest.checkAndRetry": {
     "en": "Check and try again",
@@ -2287,6 +2299,14 @@
     "en": "Remaining capacity",
     "t": "Остаток лимита"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Погашение отменено."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Более ранние заявки — в выписке"
+  },
   "invest.request.redemption": {
     "en": "Redemption",
     "t": "Погашение"
@@ -2368,8 +2388,8 @@
     "t": "Подписка в обработке"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Ваши деньги заблокированы. {n, plural, one {{units} пай} few {{units} пая} many {{units} паёв} other {{units} пая}} по NAV {nav} USDT будут выпущены после их списания — тогда позиция и обновится."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Ваши деньги заблокированы. {n, plural, one {{units} пай по NAV {nav} USDT будет выпущен} few {{units} пая по NAV {nav} USDT будут выпущены} many {{units} паёв по NAV {nav} USDT будут выпущены} other {{units} пая по NAV {nav} USDT будут выпущены}} после списания — тогда позиция и обновится."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2778,6 +2798,14 @@
   "statement.empty.subscriptionsHint": {
     "en": "What you buy shows here.",
     "t": "Здесь появятся ваши покупки."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Это {amount} USDT по NAV на момент списания."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "Паями"
   },
   "statement.kind.fees": {
     "en": "Fees",

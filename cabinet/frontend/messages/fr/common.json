@@ -341,7 +341,7 @@
   },
   "admin.alloc.issue.costBasisHint": {
     "en": "Optional — defaults to units × NAV at the current mark. Zero is allowed: a stake in an asset the holder already owned cost them no cash.",
-    "t": "Facultatif — par défaut parts × NAV à l'évaluation actuelle. Zéro est autorisé : une part d'un actif que le détenteur possédait déjà ne lui a rien coûté."
+    "t": "Facultatif — par défaut parts × VL à l'évaluation actuelle. Zéro est autorisé : une part d'un actif que le détenteur possédait déjà ne lui a rien coûté."
   },
   "admin.alloc.issue.field.costBasis": {
     "en": "Cost basis (USDT)",
@@ -1237,7 +1237,7 @@
   },
   "admin.revenue.toHeldThrough": {
     "en": "The fee allocation beside every other allocation: its cash, units, NAV and holders. The bank's own treasury stays in the central admin.",
-    "t": "L'allocation des frais à côté de toutes les autres : sa trésorerie, ses parts, sa NAV et ses détenteurs. La trésorerie propre de la banque reste dans l'administration centrale."
+    "t": "L'allocation des frais à côté de toutes les autres : sa trésorerie, ses parts, sa VL et ses détenteurs. La trésorerie propre de la banque reste dans l'administration centrale."
   },
   "admin.revenue.toPayments": {
     "en": "Moving the platform's earnings — into a product, or to an investor — is a payment order the owners authorise. Open one there. Cash reaches the chain only through a holder's redemption and their own withdrawal.",
@@ -1381,7 +1381,7 @@
   },
   "admin.treasury.allocations.unmarkedHint": {
     "en": "No mark posted yet: priced at the seed NAV",
-    "t": "Aucune évaluation publiée : valorisée à la NAV initiale"
+    "t": "Aucune évaluation publiée : valorisée à la VL initiale"
   },
   "admin.treasury.subtitle": {
     "en": "Every allocation's cash, units, price and largest holders — the hidden fee and fund allocations included",
@@ -1683,6 +1683,10 @@
     "en": "Units you buy show here.",
     "t": "Les parts achetées s’affichent ici."
   },
+  "dash.namesUnread": {
+    "en": "The fund names did not load, so funds are shown by their codes.",
+    "t": "Les noms des fonds ne se sont pas chargés : les fonds sont désignés par leur code."
+  },
   "dash.netContributed": {
     "en": "Net contributed",
     "t": "Apports nets"
@@ -1711,9 +1715,17 @@
     "en": "Redemption · {fund}",
     "t": "Rachat · {fund}"
   },
+  "dash.pendingRedemptionHint": {
+    "en": "Units are reserved. Cash is priced when it settles.",
+    "t": "Les parts sont réservées. Le montant est fixé au règlement."
+  },
   "dash.pendingSubscription": {
     "en": "Subscription · {fund}",
     "t": "Souscription · {fund}"
+  },
+  "dash.pendingSubscriptionHint": {
+    "en": "Cash is on hold. Units are being minted.",
+    "t": "Les fonds sont bloqués. Les parts sont en cours d’émission."
   },
   "dash.portfolio": {
     "en": "Portfolio",
@@ -2287,6 +2299,14 @@
     "en": "Remaining capacity",
     "t": "Capacité restante"
   },
+  "invest.request.cancelled": {
+    "en": "Redemption cancelled.",
+    "t": "Rachat annulé."
+  },
+  "invest.request.older": {
+    "en": "Older requests are in the statement",
+    "t": "Les demandes plus anciennes sont dans le relevé"
+  },
   "invest.request.redemption": {
     "en": "Redemption",
     "t": "Rachat"
@@ -2368,8 +2388,8 @@
     "t": "Souscription en cours"
   },
   "invest.subscribePendingBody": {
-    "en": "Your cash is on hold. {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV are minted once it is captured — your position updates then.",
-    "t": "Vos fonds sont bloqués. {n, plural, one {{units} part} many {{units} parts} other {{units} parts}} à la VL de {nav} USDT seront émises une fois les fonds prélevés — votre position sera alors mise à jour."
+    "en": "Your cash is on hold. {n, plural, one {{units} unit at {nav} USDT NAV is} other {{units} units at {nav} USDT NAV are}} minted once it is captured — your position updates then.",
+    "t": "Vos fonds sont bloqués. {n, plural, one {{units} part à la VL de {nav} USDT sera émise} many {{units} parts à la VL de {nav} USDT seront émises} other {{units} parts à la VL de {nav} USDT seront émises}} une fois les fonds prélevés — votre position sera alors mise à jour."
   },
   "invest.subscribeReceiptBody": {
     "en": "Minted {n, plural, one {{units} unit} other {{units} units}} at {nav} USDT NAV — your position updates shortly.",
@@ -2778,6 +2798,14 @@
   "statement.empty.subscriptionsHint": {
     "en": "What you buy shows here.",
     "t": "Vos achats s’affichent ici."
+  },
+  "statement.feeValue": {
+    "en": "Worth {amount} USDT at the NAV of the charge.",
+    "t": "Soit {amount} USDT à la VL du prélèvement."
+  },
+  "statement.inUnits": {
+    "en": "In units",
+    "t": "En parts"
   },
   "statement.kind.fees": {
     "en": "Fees",

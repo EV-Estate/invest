@@ -86,7 +86,7 @@ function HoldingsTable({ positions, titleOf }: RowProps) {
                 {formatUsdt(p.value, locale)}
               </TableCell>
               <TableCell align="end" className={cn("tabular-nums", valenceClass(p.pnl))}>
-                {formatSignedUsdt(p.pnl, locale)}
+                {formatSignedUsdt(p.pnl, locale)} USDT
               </TableCell>
               <TableCell align="end" className="tabular-nums">
                 {formatPlainPct(share(p.value, positions), locale)}
@@ -112,7 +112,7 @@ function HoldingsList({ positions, titleOf }: RowProps) {
               <span className="tabular-nums">{formatUsdt(p.value, locale)} USDT</span>
             </span>
             <span className={cn("text-xs tabular-nums", valenceClass(p.pnl))}>
-              {t("invest.pnl", "P&L")} {formatSignedUsdt(p.pnl, locale)}
+              {t("invest.pnl", "P&L")} {formatSignedUsdt(p.pnl, locale)} USDT
             </span>
             <span className="text-xs tabular-nums text-ink-soft">
               {t("dash.holdingUnits", "{units} units: {free} free, {committed} in orders and redemptions", { units: formatUnits(ownedUnits(p), locale), free: formatUnits(p.units_free, locale), committed: formatUnits(p.units_in_orders, locale) })}

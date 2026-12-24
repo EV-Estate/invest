@@ -29,6 +29,12 @@ export function RedeemPanel({ deal, fund, position, nav, inKind, blocked }: { de
   const { amount: units, setAmount: setUnits, submission } = deal;
   /** The price the reader reviewed at; `null` while the form is up. */
   const [reviewed, setReviewed] = useState<Nav | null>(null);
+  /** The form came back from its review step: the button that opened it takes the focus. */
+  const [returned, setReturned] = useState(false);
+  const closeReview = () => {
+    setReviewed(null);
+    setReturned(true);
+  };
 
   // The hub refuses more than the free units: the rest is held by orders and redemptions.
   const free = position.units_free;
@@ -50,8 +56,8 @@ export function RedeemPanel({ deal, fund, position, nav, inKind, blocked }: { de
         priceMoved={reviewed !== nav.nav}
         confirm={t("invest.redeem", "Redeem")}
         submitting={submission.submitting}
-        onBack={() => setReviewed(null)}
-        onConfirm={() => void deal.submit(toWire(typed.value)).finally(() => setReviewed(null))}
+        onBack={closeReview}
+        onConfirm={() => void deal.submit(toWire(typed.value)).finally(closeReview)}
       />
     );
   }
@@ -108,7 +114,7 @@ export function RedeemPanel({ deal, fund, position, nav, inKind, blocked }: { de
           </FieldDescription>
         )}
       </Field>
-      <Button type="submit" disabled={closed || submission.submitting || !typed.ok}>
+      <Button type="submit" autoFocus={returned} disabled={closed || submission.submitting || !typed.ok}>
         {t("invest.review.redeem", "Review redemption")}
       </Button>
     </form>

@@ -7,7 +7,9 @@ import { allocationsResource, positionsResource } from "@/entities/fund/model/fu
 import { useHydrated } from "@/shared/lib/use-hydrated";
 import { type Read, type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
 import type { AllocationList, PositionList } from "@/shared/contracts";
+import { StaggerItem } from "@/shared/ui/motion";
 import { PageFrame } from "@/shared/ui/page-frame";
+import { ResourceError } from "@/shared/ui/resource-error";
 import { HoldingsPanel } from "@/views/dashboard/ui/holdings-panel";
 import { PendingPanel } from "@/views/dashboard/ui/pending-panel";
 import { PerfCard } from "@/views/dashboard/ui/perf-card";
@@ -57,6 +59,11 @@ export function DashboardView({ initial }: { initial?: DashboardSeed }) {
         <Totals holdings={positions} />
         <PerfCard holdings={positions} allocation={charted} />
       </div>
+      {!catalog && catalogRead.error !== null && (
+        <StaggerItem>
+          <ResourceError message={t("dash.namesUnread", "The fund names did not load, so funds are shown by their codes.")} onRetry={() => void catalogRead.refresh()} retrying={catalogRead.isValidating} />
+        </StaggerItem>
+      )}
       <PendingPanel titleOf={titleOf} />
       <HoldingsPanel holdings={positions} titleOf={titleOf} />
     </PageFrame>

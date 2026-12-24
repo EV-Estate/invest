@@ -10,15 +10,16 @@ import { ExternalLink } from "lucide-react";
 
 import { propertyExposureResource } from "@/entities/fund/model/property-resource";
 import { formatCalendarDate } from "@/shared/lib/datetime";
-import { formatPlainPct, formatUsdt } from "@/shared/lib/money";
+import { formatPlainPct, formatUsdt, type Usdt } from "@/shared/lib/money";
 import { useResource } from "@/shared/lib/resource";
 import { Panel } from "@/shared/ui/panel";
 import { buildingUrl } from "@/views/invest/lib/building-url";
+import { shownExposure } from "@/views/invest/lib/exposure";
 
-export function PropertyBlock({ service }: { service: string }) {
+export function PropertyBlock({ service, holding }: { service: string; holding: Usdt }) {
   const t = useT();
   const locale = useLocale();
-  const items = useResource(propertyExposureResource, service).data?.items;
+  const items = shownExposure(useResource(propertyExposureResource, service, holding));
   if (!items?.length) return null;
   return (
     <Panel title={t("property.title", "Property behind your units")} description={t("property.sub", "An indirect share through the fund. You hold units of the fund, not a part of any building.")}>

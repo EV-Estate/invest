@@ -10,7 +10,7 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { type ReactNode, useId } from "react";
 
-import { Field, FieldDescription, FieldError, FieldLabel, Input } from "@evinvest/uikit";
+import { Field, FieldDescription, FieldError, FieldLabel, InputGroup, InputGroupAddon, InputGroupInput } from "@evinvest/uikit";
 
 import type { FundNav } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
@@ -46,18 +46,13 @@ export function SubscribeField({
         <FieldLabel htmlFor={id}>{t("invest.amountUsdt", "Amount (USDT)")}</FieldLabel>
         <TipAnchor anchor="invest.subscribe.amount" />
       </span>
-      <Input
-          id={id}
-          value={amount}
-          onChange={(e) => onChange(e.target.value)}
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="0.00"
-          disabled={disabled}
-          aria-invalid={invalid || undefined}
-          aria-describedby={hintId}
-          className="w-full tabular-nums"
-        />
+      {/* No "Max": what there is to spend is the wallet's to know, and this page does not read it. */}
+      <InputGroup>
+        <InputGroupInput id={id} value={amount} onChange={(e) => onChange(e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0.00" disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={hintId} className="tabular-nums" />
+        <InputGroupAddon align="inline-end" aria-hidden>
+          USDT
+        </InputGroupAddon>
+      </InputGroup>
       <SubscribeHint id={hintId} check={check} nav={nav} />
       {action}
     </Field>

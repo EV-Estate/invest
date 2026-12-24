@@ -187,7 +187,7 @@ export function ProductView({ service, initial }: { service: string; initial?: P
           <ReadState read={positionList} skeleton={<Skeleton className="h-40 w-full" />}>
             {() => (held ? <HoldingStats position={held} /> : <PriceOnly nav={navRead} unmarked={unmarked} />)}
           </ReadState>
-          {held && <PropertyBlock service={service} />}
+          {held && <PropertyBlock service={service} holding={held.value} />}
           <YourRequests service={service} redemptions={redemptionList} />
           <RiskNote />
           <AboutProduct product={product} fee={feeRead} nav={navRead} book={bookRead} />
