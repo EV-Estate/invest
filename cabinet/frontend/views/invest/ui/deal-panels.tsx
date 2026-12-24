@@ -11,88 +11,46 @@
 // panel was the same job done once per call site, which is the version that goes stale.
 
 import { useLocale, useT } from "@evinvest/i18n/react";
-import { ArrowDownToLine, Clock, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, Clock, X } from "lucide-react";
 import { useState } from "react";
 
-import { Alert, AlertDescription, AlertTitle, Button, Input, Spinner } from "@evinvest/uikit";
+import { Button, Input, Spinner } from "@evinvest/uikit";
 
-import { cancelRedemption, submitRedeem } from "@/entities/fund/model/fund-resource";
+import { cancelRedemption } from "@/entities/fund/model/fund-resource";
 import type { FundNav, Position, Redemption } from "@/shared/contracts";
 import { errorMessage } from "@/shared/lib/api-client";
+import { amountProblemText } from "@/shared/lib/amount-words";
 import { cn } from "@/shared/lib/cn";
+import { cashFor, parseUnits, toWire } from "@/shared/lib/money";
 import { TipAnchor } from "@/shared/tips";
-import { Panel, PanelPresence } from "@/shared/ui/motion-panel";
 import { SectionLabel } from "@/shared/ui/page-frame";
-import { formatUnits, formatUsdt, fromBaseUnits, toBaseUnits } from "@/views/invest/lib/format";
-import { cashForUnits } from "@/views/invest/lib/product";
+import { formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
+import type { Deal } from "@/views/invest/lib/use-deal";
 import { TradeLink } from "@/views/invest/ui/trade-link";
 
 /** `inKind`: the units are not backed by fund cash, so the hub refuses the redeem (412) —
  *  the form says so before the click, and offers the book instead. */
-export function RedeemPanel({ service, position, nav, inKind = false }: { service: string; position: Position; nav: FundNav | null; inKind?: boolean }) {
+export function RedeemPanel({ deal, position, nav, inKind = false }: { deal: Deal<Redemption>; position: Position; nav: FundNav; inKind?: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const [units, setUnits] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [done, setDone] = useState<Redemption | null>(null);
+  const { amount: units, setAmount: setUnits, submission } = deal;
 
-  const estimate = cashForUnits(units, nav?.nav);
-  const overdraw = toBaseUnits(units) > toBaseUnits(position.units);
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError(null);
-    setDone(null);
-    try {
-      const redemption = await submitRedeem({ service, units });
-      setDone(redemption);
-      setUnits("");
-    } catch (e) {
-      // The error itself: `errorMessage` resolves its `code` in the reader's locale.
-      setError(e);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  // The hub refuses more than the free units: the rest is held by orders and redemptions.
+  const free = position.units_free;
+  const typed = parseUnits(units, { limit: free });
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-secondary p-4">
-      <PanelPresence>
-        {done && (
-          <Panel key="receipt" from="bottom">
-            <Alert>
-              <Clock className="size-4 text-accent-warn" />
-              <AlertTitle>{(done.state === "completed" ? t("invest.redeemCompleted", "Redemption completed") : t("invest.redeemQueued", "Redemption queued"))}</AlertTitle>
-              <AlertDescription>
-                {done.state === "completed"
-                  ? t("invest.redeemReceiptCompleted", "{n, plural, one {{units} unit} other {{units} units}} redeemed for {cash} USDT at {nav} USDT NAV.", { n: Number(done.units ?? 0), units: formatUnits(done.units, locale), cash: formatUsdt(done.cash, locale), nav: formatUsdt(done.nav, locale) })
-                  : t("invest.redeemReceiptQueued", "{n, plural, one {{units} unit} other {{units} units}} reserved — queued until the fund tops up, then priced at the settle NAV.", { n: Number(done.units ?? 0), units: formatUnits(done.units, locale) })}
-              </AlertDescription>
-            </Alert>
-          </Panel>
-        )}
-        {!!error && (
-          <Panel key="error" from="bottom">
-            <Alert tone="error">
-              <TriangleAlert className="size-4" />
-              <AlertTitle>{t("invest.redeemFailed", "Redemption failed")}</AlertTitle>
-              <AlertDescription>{errorMessage(error, t)}</AlertDescription>
-            </Alert>
-          </Panel>
-        )}
-      </PanelPresence>
-
       {/* The one genuinely surprising rule of this product, stated on the action itself —
           unless the action is refused outright, when the refusal is the rule. */}
       {!inKind && (
-        <p className="flex items-start gap-1.5 text-xs text-accent-warn">
+        <div className="flex items-start gap-1.5 text-xs text-accent-warn">
           <Clock className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {t("invest.redeemTimingNote", "Your units are reserved the moment you submit, but the cash is priced when the redemption settles — not now. A figure shown here is an estimate at today's NAV.")}
+          <div>
+            <p>{t("invest.redeemTimingNote", "Your units are reserved the moment you submit, but the cash is priced when the redemption settles — not now. A figure shown here is an estimate at today's NAV.")}</p>
             <TipAnchor anchor="invest.redeem.queue" />
-          </span>
-        </p>
+          </div>
+        </div>
       )}
 
       <div className="flex flex-wrap items-end gap-3">
@@ -102,14 +60,14 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
               {t("invest.unitsToRedeem", "Units to redeem")}
               <TipAnchor anchor="invest.redeem.units" />
             </span>
-            <button type="button" className="text-xs text-primary-ink hover:underline" onClick={() => setUnits(position.units ?? "0")}>
+            <button type="button" disabled={free === 0n} className="text-xs text-primary-ink hover:underline" onClick={() => setUnits(toWire(free))}>
               {t("ui.max", "Max")}
             </button>
           </span>
           <Input value={units} onChange={(e) => setUnits(e.target.value)} inputMode="decimal" placeholder="0.00" className="w-full" />
         </label>
-        <Button type="button" variant="outline" disabled={inKind || submitting || estimate === null || overdraw} onClick={submit}>
-          {submitting ? <Spinner aria-hidden /> : <ArrowDownToLine className="size-4" />}
+        <Button type="button" variant="outline" disabled={inKind || submission.submitting || !typed.ok} onClick={() => typed.ok && void deal.submit(toWire(typed.value))}>
+          {submission.submitting ? <Spinner aria-hidden /> : <ArrowDownToLine className="size-4" />}
           {t("invest.redeem", "Redeem")}
         </Button>
       </div>
@@ -118,16 +76,16 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent-warn/30 bg-accent-warn/5 px-3 py-2">
           <p className="text-xs text-accent-warn">{t("invest.redeemUnbacked", "Units of this product are not backed by fund cash — sell them on the book instead of redeeming.")}</p>
           {/* Renders only while the book is open — a closed book has no way out to offer. */}
-          <TradeLink service={service} />
+          <TradeLink service={position.service} />
         </div>
       )}
 
-      <p className={cn("text-xs", overdraw ? "text-accent-error" : "text-ink-soft")}>
-        {overdraw
-          ? t("invest.youHoldUnits", "You hold {n, plural, one {{units} unit} other {{units} units}}.", { n: Number(position.units ?? 0), units: formatUnits(position.units, locale) })
-          : estimate !== null
-            ? t("invest.redeemEstimate", "≈ {amount} USDT at today's NAV — the settle price may differ.", { amount: formatUsdt(fromBaseUnits(estimate), locale) })
-            : t("invest.unitsHeld", "{n, plural, one {{units} unit} other {{units} units}} held.", { n: Number(position.units ?? 0), units: formatUnits(position.units, locale) })}
+      <p className={cn("text-xs", !typed.ok && typed.reason !== "empty" ? "text-accent-error" : "text-ink-soft")}>
+        {typed.ok
+          ? t("invest.redeemEstimate", "≈ {amount} USDT at today's NAV — the settle price may differ.", { amount: formatUsdt(cashFor(typed.value, nav.nav), locale) })
+          : typed.reason === "empty" || typed.reason === "above_limit"
+            ? t("invest.unitsFree", "{n, plural, one {{units} unit is} other {{units} units are}} free to redeem.", { n: pluralCount(free), units: formatUnits(free, locale) })
+            : amountProblemText(typed.reason, t)}
       </p>
     </div>
   );
@@ -162,14 +120,14 @@ export function QueuedList({ items }: { items: Redemption[] }) {
       </SectionLabel>
       {!!error && <p className="text-xs text-accent-error">{errorMessage(error, t)}</p>}
       {items.map((r) => (
-        <div key={r.id ?? ""} className="flex items-center justify-between gap-3 text-sm">
+        <div key={r.id} className="flex items-center justify-between gap-3 text-sm">
           <span>
-            <span className="font-medium">{t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: Number(r.units ?? 0), units: formatUnits(r.units, locale) })}</span>{" "}
+            <span className="font-medium">{t("dash.unitsAmount", "{n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(r.units), units: formatUnits(r.units, locale) })}</span>{" "}
             <span className="text-ink-soft">{t("invest.reservedPricedAtSettle", "reserved, priced at settle")}</span>
           </span>
           <span className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={busy === (r.id ?? "")} onClick={() => cancel(r.id ?? "")}>
-              {busy === (r.id ?? "") ? <Spinner className="size-3" aria-hidden /> : <X className="size-3" />}
+            <Button type="button" variant="outline" size="sm" disabled={busy === r.id} onClick={() => cancel(r.id)}>
+              {busy === r.id ? <Spinner className="size-3" aria-hidden /> : <X className="size-3" />}
               {t("ui.cancel", "Cancel")}
             </Button>
             <TipAnchor anchor="invest.activity.cancel" />

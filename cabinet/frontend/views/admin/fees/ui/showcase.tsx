@@ -9,6 +9,7 @@
 
 import { useLocale, useT } from "@evinvest/i18n/react";
 
+import { asUsdt, DECIMALS } from "@/shared/lib/money";
 import { pct } from "@/shared/lib/rate";
 import { formatUsdt } from "@/views/admin/lib/format";
 import { fieldLabel, RATE_FIELDS, type RateField } from "@/views/admin/fees/lib/schedule";
@@ -16,7 +17,7 @@ import { fieldLabel, RATE_FIELDS, type RateField } from "@/views/admin/fees/lib/
 /** The reference position the worked example prices. A round hundred thousand: big enough
  *  that the management line lands on a figure worth arguing about, round enough that a
  *  reader can move the decimal point to their own fund size in their head. */
-const REFERENCE_POSITION = 100_000;
+const REFERENCE_POSITION = asUsdt(100_000n * 10n ** BigInt(DECIMALS));
 
 export function Showcase({ bps }: { bps: Record<RateField, number | null> }) {
   const t = useT();
@@ -28,17 +29,13 @@ export function Showcase({ bps }: { bps: Record<RateField, number | null> }) {
     bps.management === null || bps.performance === null || bps.hurdle === null
       ? null
       : (bps.hurdle > 0 ? t("admin.fees.showcase.exampleHurdle", "On a {amount} position: {management} a year, plus {performance} of any gain above a mark rising {hurdle} a year.", {
-          amount: `${formatUsdt(String(REFERENCE_POSITION), locale)} USDT`,
-          // Exact: bps are integers and the reference is a multiple of 10 000, so the
-          // quotient is a whole number of USDT — no float residue to round away.
-          management: `${formatUsdt(String((REFERENCE_POSITION * bps.management) / 10_000), locale)} USDT`,
+          amount: `${formatUsdt(REFERENCE_POSITION, locale)} USDT`,
+          management: `${formatUsdt(asUsdt((REFERENCE_POSITION * BigInt(bps.management)) / 10_000n), locale)} USDT`,
           performance: pct(bps.performance),
           hurdle: pct(bps.hurdle),
         }) : t("admin.fees.showcase.example", "On a {amount} position: {management} a year, plus {performance} of any gain.", {
-          amount: `${formatUsdt(String(REFERENCE_POSITION), locale)} USDT`,
-          // Exact: bps are integers and the reference is a multiple of 10 000, so the
-          // quotient is a whole number of USDT — no float residue to round away.
-          management: `${formatUsdt(String((REFERENCE_POSITION * bps.management) / 10_000), locale)} USDT`,
+          amount: `${formatUsdt(REFERENCE_POSITION, locale)} USDT`,
+          management: `${formatUsdt(asUsdt((REFERENCE_POSITION * BigInt(bps.management)) / 10_000n), locale)} USDT`,
           performance: pct(bps.performance),
           hurdle: pct(bps.hurdle),
         }));

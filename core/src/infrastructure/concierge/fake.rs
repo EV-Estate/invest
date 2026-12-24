@@ -35,15 +35,6 @@ use crate::ports::{
 pub struct InMemoryConcierge {
 	state: Arc<Mutex<State>>,
 }
-
-#[derive(Default)]
-struct State {
-	users: Vec<(i64, Pulled<UserEvent>)>,
-	scopes: Vec<(i64, Pulled<ScopeEvent>)>,
-	/// While set, every pull answers UNAVAILABLE.
-	down: bool,
-}
-
 impl InMemoryConcierge {
 	pub fn new() -> Self {
 		Self::default()
@@ -139,58 +130,12 @@ impl InMemoryConcierge {
 	}
 }
 
-fn next<T>(rows: &[(i64, T)]) -> i64 {
-	rows.last().map_or(1, |(p, _)| p + 1)
-}
-
-#[async_trait]
-impl EventSource for InMemoryConcierge {
-	async fn pull_user_events(&self, after: i64, limit: u32) -> Result<Page<Pulled<UserEvent>>, SourceError> {
-		let state = self.lock();
-		Self::page(&state.users, after, limit, state.down)
-	}
-
-	async fn pull_scope_events(&self, after: i64, limit: u32) -> Result<Page<Pulled<ScopeEvent>>, SourceError> {
-		let state = self.lock();
-		Self::page(&state.scopes, after, limit, state.down)
-	}
-}
-
 /// An in-memory catalog publisher: records what it was asked to publish, and answers each
 /// call with the next scripted outcome (then `Ok` once the script runs out). One type for
 /// both catalogs, so their fakes cannot drift apart.
 pub struct ScriptedPublisher<C> {
 	state: Arc<Mutex<PublisherState<C>>>,
 }
-
-struct PublisherState<C> {
-	script: std::collections::VecDeque<Result<(), PublishError>>,
-	attempts: u32,
-	published: Vec<(C, u64)>,
-	/// Store topics as ordinary ones, as a concierge older than v0.21.0 does.
-	drops_required: bool,
-}
-
-// Manual impls: a derive would demand `C: Clone`/`Default` of the handle, not of the catalog.
-impl<C> Clone for ScriptedPublisher<C> {
-	fn clone(&self) -> Self {
-		Self { state: Arc::clone(&self.state) }
-	}
-}
-
-impl<C> Default for ScriptedPublisher<C> {
-	fn default() -> Self {
-		Self {
-			state: Arc::new(Mutex::new(PublisherState {
-				script: std::collections::VecDeque::new(),
-				attempts: 0,
-				published: Vec::new(),
-				drops_required: false,
-			})),
-		}
-	}
-}
-
 impl<C: Clone> ScriptedPublisher<C> {
 	pub fn new() -> Self {
 		Self::default()
@@ -229,39 +174,6 @@ impl<C: Clone> ScriptedPublisher<C> {
 
 pub type InMemoryCatalogPublisher = ScriptedPublisher<PermissionCatalog>;
 pub type InMemoryScopeCatalogPublisher = ScriptedPublisher<ScopeCatalog>;
-
-#[async_trait]
-impl CatalogPublisher for InMemoryCatalogPublisher {
-	async fn publish(&self, catalog: &PermissionCatalog, version: u64) -> Result<(), PublishError> {
-		self.record(catalog, version)
-	}
-}
-
-impl InMemoryScopeCatalogPublisher {
-	/// Store every topic as an ordinary one from now on, as a concierge older than v0.21.0.
-	pub fn drop_required(&self) {
-		self.lock().drops_required = true;
-	}
-}
-
-#[async_trait]
-impl ScopeCatalogPublisher for InMemoryScopeCatalogPublisher {
-	async fn publish(&self, catalog: &ScopeCatalog, version: u64) -> Result<(), PublishError> {
-		self.record(catalog, version)
-	}
-
-	async fn required_topics(&self) -> Result<Vec<String>, PublishError> {
-		let state = self.lock();
-		if state.drops_required {
-			return Ok(Vec::new());
-		}
-		let Some((catalog, _)) = state.published.last() else {
-			return Err(PublishError::Refused("NotFound: no catalog published".into()));
-		};
-		Ok(catalog.topics.iter().filter(|t| t.required_reason.is_some()).map(|t| t.topic.to_owned()).collect())
-	}
-}
-
 /// concierge's approvals, in memory: enough of §5.4 to drive invest's proposer and executor
 /// — `Propose` deduped per key and hashed as concierge hashes, the state a test sets,
 /// `PullApproved` serving every passed proposal until its outcome is reported, and a
@@ -274,27 +186,6 @@ impl ScopeCatalogPublisher for InMemoryScopeCatalogPublisher {
 pub struct InMemoryApprovals {
 	state: Arc<Mutex<ApprovalsState>>,
 }
-
-#[derive(Default)]
-struct ApprovalsState {
-	proposals: Vec<StoredProposal>,
-	reports: Vec<(String, ApprovalOutcome, String)>,
-	withdrawals: Vec<String>,
-	/// The requester's token every `Propose` carried, in order.
-	proofs: Vec<String>,
-	refuse: Option<String>,
-	refuse_proof: Option<String>,
-	down: bool,
-}
-
-struct StoredProposal {
-	view: ApprovalView,
-	proposal: Proposal,
-	reported: bool,
-	/// Passed but inside its veto delay: not served by a pull yet.
-	held_back: bool,
-}
-
 impl InMemoryApprovals {
 	pub fn new() -> Self {
 		Self::default()
@@ -381,6 +272,11 @@ impl InMemoryApprovals {
 		self.lock().refuse_proof = why.map(str::to_owned);
 	}
 
+	/// While set, `Propose` finds too few owners besides the requester.
+	pub fn too_few_owners(&self, few: bool) {
+		self.lock().too_few_owners = few;
+	}
+
 	/// While set, every call answers UNAVAILABLE.
 	pub fn outage(&self, down: bool) {
 		self.lock().down = down;
@@ -395,6 +291,158 @@ impl InMemoryApprovals {
 	}
 }
 
+/// concierge's scope inbox, in memory: enough of `EmitScopeNotification` to drive the notice
+/// sender. A notice reaches an active member of invest's scope who has not switched the topic
+/// off — or any active member, on a topic invest's catalog requires; a repeated `dedupe_key`
+/// for one user writes nothing and answers `delivered = false`, as concierge's
+/// `ON CONFLICT DO NOTHING` does. A test steers it with
+/// [`InMemoryNotifier::join`], [`InMemoryNotifier::opt_out`] and
+/// [`InMemoryNotifier::fail_next`].
+#[derive(Clone, Default)]
+pub struct InMemoryNotifier {
+	state: Arc<Mutex<NotifierState>>,
+}
+impl InMemoryNotifier {
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// `user` becomes an active member of invest's scope.
+	pub fn join(&self, user: UserId) {
+		self.lock().members.insert(user);
+	}
+
+	/// `user` switches the topic off.
+	pub fn opt_out(&self, user: UserId) {
+		self.lock().opted_out.insert(user);
+	}
+
+	/// The next calls fail with `errors`, in order.
+	pub fn fail_next(&self, errors: impl IntoIterator<Item = NotifyError>) {
+		self.lock().failures.extend(errors);
+	}
+
+	pub fn calls(&self) -> Vec<HolderNotice> {
+		self.lock().calls.clone()
+	}
+
+	/// The notices written into an inbox — each one a message the holder receives.
+	pub fn written(&self) -> Vec<HolderNotice> {
+		self.lock().written.clone()
+	}
+
+	fn lock(&self) -> std::sync::MutexGuard<'_, NotifierState> {
+		// See `InMemoryConcierge::lock`.
+		self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+	}
+}
+
+#[derive(Default)]
+struct State {
+	users: Vec<(i64, Pulled<UserEvent>)>,
+	scopes: Vec<(i64, Pulled<ScopeEvent>)>,
+	/// While set, every pull answers UNAVAILABLE.
+	down: bool,
+}
+
+fn next<T>(rows: &[(i64, T)]) -> i64 {
+	rows.last().map_or(1, |(p, _)| p + 1)
+}
+
+#[async_trait]
+impl EventSource for InMemoryConcierge {
+	async fn pull_user_events(&self, after: i64, limit: u32) -> Result<Page<Pulled<UserEvent>>, SourceError> {
+		let state = self.lock();
+		Self::page(&state.users, after, limit, state.down)
+	}
+
+	async fn pull_scope_events(&self, after: i64, limit: u32) -> Result<Page<Pulled<ScopeEvent>>, SourceError> {
+		let state = self.lock();
+		Self::page(&state.scopes, after, limit, state.down)
+	}
+}
+
+struct PublisherState<C> {
+	script: VecDeque<Result<(), PublishError>>,
+	attempts: u32,
+	published: Vec<(C, u64)>,
+	/// Store topics as ordinary ones, as a concierge older than v0.21.0 does.
+	drops_required: bool,
+}
+
+// Manual impls: a derive would demand `C: Clone`/`Default` of the handle, not of the catalog.
+impl<C> Clone for ScriptedPublisher<C> {
+	fn clone(&self) -> Self {
+		Self { state: Arc::clone(&self.state) }
+	}
+}
+
+impl<C> Default for ScriptedPublisher<C> {
+	fn default() -> Self {
+		Self {
+			state: Arc::new(Mutex::new(PublisherState {
+				script: VecDeque::new(),
+				attempts: 0,
+				published: Vec::new(),
+				drops_required: false,
+			})),
+		}
+	}
+}
+
+#[async_trait]
+impl CatalogPublisher for InMemoryCatalogPublisher {
+	async fn publish(&self, catalog: &PermissionCatalog, version: u64) -> Result<(), PublishError> {
+		self.record(catalog, version)
+	}
+}
+
+impl InMemoryScopeCatalogPublisher {
+	/// Store every topic as an ordinary one from now on, as a concierge older than v0.21.0.
+	pub fn drop_required(&self) {
+		self.lock().drops_required = true;
+	}
+}
+
+#[async_trait]
+impl ScopeCatalogPublisher for InMemoryScopeCatalogPublisher {
+	async fn publish(&self, catalog: &ScopeCatalog, version: u64) -> Result<(), PublishError> {
+		self.record(catalog, version)
+	}
+
+	async fn required_topics(&self) -> Result<Vec<String>, PublishError> {
+		let state = self.lock();
+		if state.drops_required {
+			return Ok(Vec::new());
+		}
+		let Some((catalog, _)) = state.published.last() else {
+			return Err(PublishError::Refused("NotFound: no catalog published".into()));
+		};
+		Ok(catalog.topics.iter().filter(|t| t.required_reason.is_some()).map(|t| t.topic.to_owned()).collect())
+	}
+}
+
+#[derive(Default)]
+struct ApprovalsState {
+	proposals: Vec<StoredProposal>,
+	reports: Vec<(String, ApprovalOutcome, String)>,
+	withdrawals: Vec<String>,
+	/// The requester's token every `Propose` carried, in order.
+	proofs: Vec<String>,
+	refuse: Option<String>,
+	refuse_proof: Option<String>,
+	too_few_owners: bool,
+	down: bool,
+}
+
+struct StoredProposal {
+	view: ApprovalView,
+	proposal: Proposal,
+	reported: bool,
+	/// Passed but inside its veto delay: not served by a pull yet.
+	held_back: bool,
+}
+
 #[async_trait]
 impl Approvals for InMemoryApprovals {
 	async fn propose(&self, proposal: &Proposal, proof: &UserProof) -> Result<ApprovalView, ApprovalsError> {
@@ -402,6 +450,9 @@ impl Approvals for InMemoryApprovals {
 		guard.proofs.push(proof.token().to_owned());
 		if let Some(why) = &guard.refuse_proof {
 			return Err(ApprovalsError::ReauthRequired(format!("reauth_required: {why}")));
+		}
+		if guard.too_few_owners {
+			return Err(ApprovalsError::NotEnoughOwners("not_enough_owners_besides_initiator: (fake)".into()));
 		}
 		if let Some(why) = &guard.refuse {
 			return Err(ApprovalsError::Refused(why.clone()));
@@ -485,18 +536,6 @@ impl Approvals for InMemoryApprovals {
 	}
 }
 
-/// concierge's scope inbox, in memory: enough of `EmitScopeNotification` to drive the notice
-/// sender. A notice reaches an active member of invest's scope who has not switched the topic
-/// off — or any active member, on a topic invest's catalog requires; a repeated `dedupe_key`
-/// for one user writes nothing and answers `delivered = false`, as concierge's
-/// `ON CONFLICT DO NOTHING` does. A test steers it with
-/// [`InMemoryNotifier::join`], [`InMemoryNotifier::opt_out`] and
-/// [`InMemoryNotifier::fail_next`].
-#[derive(Clone, Default)]
-pub struct InMemoryNotifier {
-	state: Arc<Mutex<NotifierState>>,
-}
-
 #[derive(Default)]
 struct NotifierState {
 	members: HashSet<UserId>,
@@ -507,41 +546,6 @@ struct NotifierState {
 	calls: Vec<HolderNotice>,
 	/// What was written into someone's inbox, in order.
 	written: Vec<HolderNotice>,
-}
-
-impl InMemoryNotifier {
-	pub fn new() -> Self {
-		Self::default()
-	}
-
-	/// `user` becomes an active member of invest's scope.
-	pub fn join(&self, user: UserId) {
-		self.lock().members.insert(user);
-	}
-
-	/// `user` switches the topic off.
-	pub fn opt_out(&self, user: UserId) {
-		self.lock().opted_out.insert(user);
-	}
-
-	/// The next calls fail with `errors`, in order.
-	pub fn fail_next(&self, errors: impl IntoIterator<Item = NotifyError>) {
-		self.lock().failures.extend(errors);
-	}
-
-	pub fn calls(&self) -> Vec<HolderNotice> {
-		self.lock().calls.clone()
-	}
-
-	/// The notices written into an inbox — each one a message the holder receives.
-	pub fn written(&self) -> Vec<HolderNotice> {
-		self.lock().written.clone()
-	}
-
-	fn lock(&self) -> std::sync::MutexGuard<'_, NotifierState> {
-		// See `InMemoryConcierge::lock`.
-		self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-	}
 }
 
 #[async_trait]

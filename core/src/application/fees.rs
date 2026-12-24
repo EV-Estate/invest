@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use invest_domain::{
 	balance::{LedgerAccountKey, ServiceId},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::{self, ChangeRequirement, FeeAssessment, FeeAssessmentId, FeeCharge, FeePolicy, FeePolicyChangeId, FeeSettlement, FeeSettlementId, PositionSnapshot, Trigger},
 	issuance::IdempotencyKey,
 	money::{Nav, Shares, Usdt},
@@ -49,11 +49,15 @@ use crate::{
 		ledger::Ledger,
 		money::MoneyLedger,
 		nav::NavMarks,
+		page::{Page, PageRequest},
 		redemptions::RedemptionRepository,
 		users::UserDirectory,
 	},
 };
 
+/// How many consecutive failed promotions of one change turn the per-tick warning into an
+/// error: ten minutes of the same change refusing to land is no longer a transient.
+pub const PROMOTION_FAILURES_BEFORE_ERROR: u32 = 10;
 /// A holding's fee position for display: what has accrued since the last charge, and
 /// what is still owed from earlier ones. `total` is what would be taken if the fee were
 /// assessed right now, which is what a "value net of fees" figure must subtract.
@@ -136,83 +140,6 @@ pub async fn accrued_fees(
 	Ok(Some(disclose(&charge, snapshot.high_water_mark)))
 }
 
-/// Whether `service` pays fees to the `fee` allocation: only a product whose cash lives in
-/// invest's own scope does. In any other scope the fee is banking's (it sweeps `(<scope>,
-/// fee)` into `(main, treasury)`), and a unit clawback would hand the `fee` holders a claim
-/// on a product that owes them nothing.
-async fn fee_bearing(allocations: &dyn AllocationRegistry, service: &ServiceId) -> Result<bool, DomainError> {
-	Ok(allocations.scope(service).await?.is_invest())
-}
-
-/// The accrued view of a charge: the *accrued* performance figure, never the
-/// crystallized one, so a position reads the same on both sides of a period boundary.
-fn disclose(charge: &FeeCharge, high_water_mark: Nav) -> AccruedFees {
-	let total = charge
-		.management
-		.checked_add(charge.performance_accrued)
-		.and_then(|sum| sum.checked_add(charge.debt_opening))
-		.unwrap_or(Usdt::ZERO);
-	AccruedFees {
-		management: charge.management,
-		performance: charge.performance_accrued,
-		debt: charge.debt_opening,
-		total,
-		high_water_mark,
-	}
-}
-
-/// The three reads every assessment needs. `None` whenever there is nothing to assess:
-/// no policy, a policy that charges nothing, or no position.
-///
-/// Both unit figures come from TigerBeetle, not the projection's copy: the projection
-/// lags the relay, and a cap computed from a stale figure could try to claw back units
-/// the holder no longer has (which TigerBeetle's non-negative flag would then park).
-///
-/// The fee is owed on the whole position — the holding's **posted** balance plus what a
-/// resting sell has moved into the book's escrow. Posted, not available, because units a
-/// queued redemption has reserved are still the holder's until the burn lands. The
-/// clawback, by contrast, may only take the holding's **available** balance: the escrow
-/// belongs to the order until the book releases it, and the reserve to the redemption,
-/// so the charge defers into debt instead of racing either.
-// Every port an assessment reads; a struct would serve these two callers only.
-#[allow(clippy::too_many_arguments)]
-async fn load_assessment_inputs(
-	policies: &dyn FeePolicies,
-	accruals: &dyn PositionAccruals,
-	ledger: &dyn Ledger,
-	money: &dyn MoneyLedger,
-	nav: &dyn NavMarks,
-	user: UserId,
-	service: &ServiceId,
-	now_unix: i64,
-) -> Result<Option<(FeePolicy, PositionSnapshot, Nav)>, DomainError> {
-	let Some(policy) = policies.find(service).await? else {
-		return Ok(None);
-	};
-	if policy.is_zero() {
-		return Ok(None);
-	}
-	let Some(accrual) = accruals.find(user, service).await? else {
-		return Ok(None);
-	};
-	let price = dealing_nav(nav, ledger, money, service, now_unix).await?;
-	let holding = ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?;
-	let escrowed = ledger.balance(&LedgerAccountKey::BookShares(service.clone(), user)).await?.posted;
-	let units = Shares::from_base_units(holding.posted)
-		.checked_add(Shares::from_base_units(escrowed))
-		.ok_or_else(|| DomainError::Validation("position units overflow".into()))?;
-	let snapshot = PositionSnapshot {
-		units,
-		collectable: Shares::from_base_units(holding.available()),
-		cost_basis: accrual.cost_basis,
-		high_water_mark: accrual.high_water_mark,
-		debt: accrual.debt,
-		accrued_at_unix: accrual.accrued_at_unix,
-		crystallized_at_unix: accrual.crystallized_at_unix,
-	};
-	Ok(Some((policy, snapshot, price)))
-}
-
 /// The driven ports a change of terms borrows.
 pub struct FeePolicyPorts<'a> {
 	pub policies: &'a dyn FeePolicies,
@@ -223,7 +150,6 @@ pub struct FeePolicyPorts<'a> {
 	/// The asker's `auth_subject`, in whose name a proposal is made.
 	pub users: &'a dyn UserDirectory,
 }
-
 impl FeePolicyPorts<'_> {
 	fn approval_ports(&self) -> FeeApprovalPorts<'_> {
 		FeeApprovalPorts {
@@ -246,7 +172,6 @@ pub struct PolicyChangeRequest {
 	/// must approve: it keeps the requester off their roster (D24(1)).
 	pub requester_proof: Option<UserProof>,
 }
-
 /// Propose a change of a fund's fee terms (operator).
 ///
 /// The requirement is decided by the pure rule in [`fees::requirement_for`]: the owners
@@ -290,11 +215,12 @@ pub async fn schedule_policy(ports: &FeePolicyPorts<'_>, requester: UserId, requ
 		ChangeRequirement::OwnerConsilium => {
 			// concierge takes the proposal only in the name its proof's `sub` carries, which is
 			// the requester's `auth_subject`; without it the proof could not be used.
-			let subject = ports
-				.users
-				.auth_subject(requester)
-				.await?
-				.ok_or_else(|| DomainError::Precondition("your account is not known to invest yet, so the owners cannot be asked in your name — try again shortly".into()))?;
+			let subject = ports.users.auth_subject(requester).await?.ok_or_else(|| {
+				DomainError::refused(
+					RefusalCode::AccountPending,
+					"your account is not known to invest yet, so the owners cannot be asked in your name — try again shortly",
+				)
+			})?;
 			let proof = request
 				.requester_proof
 				.ok_or_else(|| fee_approvals::reauth_required("a change the owners decide is put to them in the name of the person who asks; confirm your sign-in and submit it again"))?;
@@ -317,7 +243,6 @@ pub async fn schedule_policy(ports: &FeePolicyPorts<'_>, requester: UserId, requ
 		Some((subject, proof)) => fee_approvals::propose(&ports.approval_ports(), stored, &subject, &proof).await,
 	}
 }
-
 /// Withdraw a pending change (operator). The change is closed here first, so the operator's
 /// word holds at once; the proposal of an owner change is then withdrawn in concierge, or by
 /// the approvals round when concierge does not answer now. A change the owners decide may be
@@ -338,7 +263,6 @@ pub async fn cancel_change(ports: &FeePolicyPorts<'_>, service: &ServiceId, id: 
 	// Re-read: the withdrawal notes concierge's state on the row.
 	Ok(ports.changes.find(id).await?.unwrap_or(cancelled))
 }
-
 /// Take responsibility for the holders of a scheduled tightening who could not be told
 /// (operator): the terms then bind over exactly the holders whose notice was given up on
 /// at this moment, on the record — who, when, and whom for. The move is refused to anyone
@@ -367,7 +291,6 @@ pub async fn acknowledge_undelivered_notices(changes: &dyn FeePolicyChanges, ser
 	}
 	changes.acknowledge_undelivered_notices(service, id, &by.to_string(), now).await
 }
-
 /// Who is reading a product's terms. A product hidden from `caller` answers as unregistered
 /// — `NotFound`, exactly as `GetAllocation` and `GetFundNav` answer — unless `unrestricted`
 /// (an `AllocationManage` holder, decided at the boundary): the terms are part of what the
@@ -377,7 +300,6 @@ pub struct PolicyReader<'a> {
 	pub caller: UserId,
 	pub unrestricted: bool,
 }
-
 impl PolicyReader<'_> {
 	async fn require_visible(&self, service: &ServiceId) -> Result<(), DomainError> {
 		allocations_app::get_for(self.allocations, service, self.caller, self.unrestricted).await.map(|_| ())
@@ -399,14 +321,12 @@ pub async fn list_changes(changes: &dyn FeePolicyChanges, reader: &PolicyReader<
 	reader.require_visible(service).await?;
 	changes.list(service).await
 }
-
 /// The live terms of a product together with the change on its way, if any — what every
 /// reader of a policy is shown, holder or not: the terms they are on, and the terms coming.
 pub struct PolicyView {
 	pub current: Option<PolicyRecord>,
 	pub pending: Option<FeePolicyChange>,
 }
-
 pub async fn policy_view(policies: &dyn FeePolicies, changes: &dyn FeePolicyChanges, reader: &PolicyReader<'_>, service: &ServiceId) -> Result<PolicyView, DomainError> {
 	reader.require_visible(service).await?;
 	Ok(PolicyView {
@@ -414,12 +334,10 @@ pub async fn policy_view(policies: &dyn FeePolicies, changes: &dyn FeePolicyChan
 		pending: changes.pending(service).await?,
 	})
 }
-
 /// One fund's terms, or `None` when the product charges nothing.
 pub async fn get_policy(policies: &dyn FeePolicies, service: &ServiceId) -> Result<Option<FeePolicy>, DomainError> {
 	policies.find(service).await
 }
-
 /// Every configured policy the reader may see, each with its pending change.
 pub async fn list_policies(policies: &dyn FeePolicies, changes: &dyn FeePolicyChanges, reader: &PolicyReader<'_>) -> Result<Vec<(ServiceId, PolicyView)>, DomainError> {
 	let visible = reader.visible_set().await?;
@@ -433,11 +351,6 @@ pub async fn list_policies(policies: &dyn FeePolicies, changes: &dyn FeePolicyCh
 	}
 	Ok(views)
 }
-
-/// How many consecutive failed promotions of one change turn the per-tick warning into an
-/// error: ten minutes of the same change refusing to land is no longer a transient.
-pub const PROMOTION_FAILURES_BEFORE_ERROR: u32 = 10;
-
 /// Promote every scheduled change whose moment has come. Driven by the fee sweeper; returns
 /// how many were promoted. A failure on one product warns and moves on — the change stays
 /// `scheduled` and the next tick retries it — so one product's broken position cannot hold
@@ -469,24 +382,20 @@ pub async fn promote_due(changes: &dyn FeePolicyChanges, now: i64, failures: &mu
 	}
 	Ok(promoted)
 }
-
 /// One investor's fee statement, newest first.
-pub async fn list_assessments(assessments: &dyn FeeAssessments, user: UserId) -> Result<Vec<AssessmentRecord>, DomainError> {
-	assessments.list_by_user(user).await
+pub async fn list_assessments(assessments: &dyn FeeAssessments, user: UserId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
+	assessments.list_by_user(user, page).await
 }
-
 /// Every charge against one fund (operator).
-pub async fn list_fund_assessments(assessments: &dyn FeeAssessments, service: &ServiceId) -> Result<Vec<AssessmentRecord>, DomainError> {
-	assessments.list_by_service(service).await
+pub async fn list_fund_assessments(assessments: &dyn FeeAssessments, service: &ServiceId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
+	assessments.list_by_service(service, page).await
 }
-
 /// The manager's uncollected fee units in a fund, and what they are worth right now.
 pub async fn fee_shares(ledger: &dyn Ledger, money: &dyn MoneyLedger, nav: &dyn NavMarks, service: &ServiceId, now_unix: i64) -> Result<(Shares, Usdt), DomainError> {
 	let units = Shares::from_base_units(ledger.balance(&LedgerAccountKey::FeeShares(service.clone())).await?.available());
 	let price = dealing_nav(nav, ledger, money, service, now_unix).await?;
 	Ok((units, price.value(units)?))
 }
-
 /// Convert accumulated fee units into the `fee` allocation's cash (operator) — the
 /// product buying its fee class back from the `fee` allocation at the day's NAV: the cash
 /// is swept from `(invest, alloc:<product>)` into `(invest, fee)`, which banking forwards to
@@ -592,6 +501,86 @@ pub async fn settle_fee_shares(
 	relay.notify_one();
 	Ok(stored)
 }
+/// Settlement history for one fund.
+pub async fn list_settlements(settlements: &dyn FeeSettlements, service: &ServiceId) -> Result<Vec<SettlementRecord>, DomainError> {
+	settlements.list_by_service(service).await
+}
+/// Whether `service` pays fees to the `fee` allocation: only a product whose cash lives in
+/// invest's own scope does. In any other scope the fee is banking's (it sweeps `(<scope>,
+/// fee)` into `(main, treasury)`), and a unit clawback would hand the `fee` holders a claim
+/// on a product that owes them nothing.
+async fn fee_bearing(allocations: &dyn AllocationRegistry, service: &ServiceId) -> Result<bool, DomainError> {
+	Ok(allocations.scope(service).await?.is_invest())
+}
+
+/// The accrued view of a charge: the *accrued* performance figure, never the
+/// crystallized one, so a position reads the same on both sides of a period boundary.
+fn disclose(charge: &FeeCharge, high_water_mark: Nav) -> AccruedFees {
+	let total = charge
+		.management
+		.checked_add(charge.performance_accrued)
+		.and_then(|sum| sum.checked_add(charge.debt_opening))
+		.unwrap_or(Usdt::ZERO);
+	AccruedFees {
+		management: charge.management,
+		performance: charge.performance_accrued,
+		debt: charge.debt_opening,
+		total,
+		high_water_mark,
+	}
+}
+
+/// The three reads every assessment needs. `None` whenever there is nothing to assess:
+/// no policy, a policy that charges nothing, or no position.
+///
+/// Both unit figures come from TigerBeetle, not the projection's copy: the projection
+/// lags the relay, and a cap computed from a stale figure could try to claw back units
+/// the holder no longer has (which TigerBeetle's non-negative flag would then park).
+///
+/// The fee is owed on the whole position — the holding's **posted** balance plus what a
+/// resting sell has moved into the book's escrow. Posted, not available, because units a
+/// queued redemption has reserved are still the holder's until the burn lands. The
+/// clawback, by contrast, may only take the holding's **available** balance: the escrow
+/// belongs to the order until the book releases it, and the reserve to the redemption,
+/// so the charge defers into debt instead of racing either.
+// Every port an assessment reads; a struct would serve these two callers only.
+#[allow(clippy::too_many_arguments)]
+async fn load_assessment_inputs(
+	policies: &dyn FeePolicies,
+	accruals: &dyn PositionAccruals,
+	ledger: &dyn Ledger,
+	money: &dyn MoneyLedger,
+	nav: &dyn NavMarks,
+	user: UserId,
+	service: &ServiceId,
+	now_unix: i64,
+) -> Result<Option<(FeePolicy, PositionSnapshot, Nav)>, DomainError> {
+	let Some(policy) = policies.find(service).await? else {
+		return Ok(None);
+	};
+	if policy.is_zero() {
+		return Ok(None);
+	}
+	let Some(accrual) = accruals.find(user, service).await? else {
+		return Ok(None);
+	};
+	let price = dealing_nav(nav, ledger, money, service, now_unix).await?;
+	let holding = ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?;
+	let escrowed = ledger.balance(&LedgerAccountKey::BookShares(service.clone(), user)).await?.posted;
+	let units = Shares::from_base_units(holding.posted)
+		.checked_add(Shares::from_base_units(escrowed))
+		.ok_or_else(|| DomainError::Validation("position units overflow".into()))?;
+	let snapshot = PositionSnapshot {
+		units,
+		collectable: Shares::from_base_units(holding.available()),
+		cost_basis: accrual.cost_basis,
+		high_water_mark: accrual.high_water_mark,
+		debt: accrual.debt,
+		accrued_at_unix: accrual.accrued_at_unix,
+		crystallized_at_unix: accrual.crystallized_at_unix,
+	};
+	Ok(Some((policy, snapshot, price)))
+}
 
 /// The settlement an idempotency key names in a product: a name-based UUID, so the same
 /// key always names the same settlement and two products never share one.
@@ -615,9 +604,4 @@ async fn queued_redemption_cash(redemptions: &dyn RedemptionRepository, service:
 		total = total.checked_add(cash).ok_or_else(|| DomainError::Repository("queued redemption cash overflows".into()))?;
 	}
 	Ok(total)
-}
-
-/// Settlement history for one fund.
-pub async fn list_settlements(settlements: &dyn FeeSettlements, service: &ServiceId) -> Result<Vec<SettlementRecord>, DomainError> {
-	settlements.list_by_service(service).await
 }

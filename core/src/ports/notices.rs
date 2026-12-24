@@ -13,6 +13,31 @@ use invest_domain::{
 	users::UserId,
 };
 
+/// A notice held for one attempt. While it is held, the change cannot be cancelled, promoted
+/// or acknowledged, so a holder is never told about terms that were withdrawn in the
+/// meantime. Dropping it without a verdict leaves the notice as it was.
+#[async_trait]
+pub trait NoticeClaim: Send {
+	fn subject(&self) -> &NoticeSubject;
+	/// How many times the sender has acted on the notice before this attempt.
+	fn attempts(&self) -> u32;
+	async fn delivered(self: Box<Self>, now_unix: i64) -> Result<(), DomainError>;
+	async fn retry_at(self: Box<Self>, at_unix: i64, error: &str) -> Result<(), DomainError>;
+	async fn give_up(self: Box<Self>, now_unix: i64, reason: &str) -> Result<(), DomainError>;
+}
+#[async_trait]
+pub trait FeeNoticeOutbox: Send + Sync {
+	/// Notices whose next attempt is due at `now_unix`, oldest first.
+	async fn due(&self, now_unix: i64, limit: u32) -> Result<Vec<PendingNotice>, DomainError>;
+
+	/// Hold one notice for an attempt; `None` when it is no longer pending (delivered, given
+	/// up on or withdrawn since [`FeeNoticeOutbox::due`] listed it).
+	async fn claim(&self, notice: PendingNotice) -> Result<Option<Box<dyn NoticeClaim>>, DomainError>;
+}
+#[async_trait]
+pub trait HolderNotifier: Send + Sync {
+	async fn notify(&self, notice: &HolderNotice) -> Result<NoticeOutcome, NotifyError>;
+}
 /// One notice the sender may act on now: not delivered, not given up on, not withdrawn, of
 /// a change whose terms are still on their way or in force.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,29 +58,6 @@ pub struct NoticeSubject {
 	pub to: FeePolicy,
 	pub effective_from_unix: i64,
 	pub scheduled_at_unix: i64,
-}
-
-/// A notice held for one attempt. While it is held, the change cannot be cancelled, promoted
-/// or acknowledged, so a holder is never told about terms that were withdrawn in the
-/// meantime. Dropping it without a verdict leaves the notice as it was.
-#[async_trait]
-pub trait NoticeClaim: Send {
-	fn subject(&self) -> &NoticeSubject;
-	/// How many times the sender has acted on the notice before this attempt.
-	fn attempts(&self) -> u32;
-	async fn delivered(self: Box<Self>, now_unix: i64) -> Result<(), DomainError>;
-	async fn retry_at(self: Box<Self>, at_unix: i64, error: &str) -> Result<(), DomainError>;
-	async fn give_up(self: Box<Self>, now_unix: i64, reason: &str) -> Result<(), DomainError>;
-}
-
-#[async_trait]
-pub trait FeeNoticeOutbox: Send + Sync {
-	/// Notices whose next attempt is due at `now_unix`, oldest first.
-	async fn due(&self, now_unix: i64, limit: u32) -> Result<Vec<PendingNotice>, DomainError>;
-
-	/// Hold one notice for an attempt; `None` when it is no longer pending (delivered, given
-	/// up on or withdrawn since [`FeeNoticeOutbox::due`] listed it).
-	async fn claim(&self, notice: PendingNotice) -> Result<Option<Box<dyn NoticeClaim>>, DomainError>;
 }
 
 /// One notice as it is sent.
@@ -93,9 +95,4 @@ pub enum NotifyError {
 	/// publish yet). Retried as well: the cure is a deploy or a catalog, not this notice.
 	#[error("the notice channel refused the notice: {0}")]
 	Refused(String),
-}
-
-#[async_trait]
-pub trait HolderNotifier: Send + Sync {
-	async fn notify(&self, notice: &HolderNotice) -> Result<NoticeOutcome, NotifyError>;
 }

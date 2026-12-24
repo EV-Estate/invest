@@ -17,7 +17,7 @@ import type { Allocation, UnitHolders } from "@/shared/contracts/admin";
 import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { cn } from "@/shared/lib/cn";
-import { compactUnits, formatUnits } from "@/shared/lib/money";
+import { compactUnits, formatUnits, toWire } from "@/shared/lib/money";
 import { revalidateTag } from "@/shared/lib/resource";
 import { pinCapVerdict, type PinCapVerdict } from "@/views/admin/allocations/lib/pin-cap";
 
@@ -36,7 +36,7 @@ export function PinCapAction({ allocation, holders }: { allocation: Allocation; 
     setBusy(true);
     setError(null);
     try {
-      await setAllocationUnitCap(allocation.service, verdict.to);
+      await setAllocationUnitCap(allocation.service, toWire(verdict.to));
       // The cap lives on the allocation and is echoed on the mark (`unit_cap`,
       // `remaining_capacity`) and in the investor catalog — the same three the Valuation
       // screen names after its own cap write. The registry refresh is what hands this

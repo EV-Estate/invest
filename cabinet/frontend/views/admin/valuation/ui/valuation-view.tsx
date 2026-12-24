@@ -10,15 +10,18 @@ import { Button, Card, CardContent, Empty, EmptyDescription, EmptyHeader, EmptyM
 import { failRedemption, setAllocationUnitCap, settleRedemption } from "@/entities/admin/api/admin-client";
 import { adminAllocationsResource, redemptionQueueResource } from "@/entities/admin/model/admin-resource";
 import { fundNavResource } from "@/entities/fund/model/fund-resource";
-import type { Allocation } from "@/shared/contracts/admin";
+import type { Allocation, FundNav } from "@/shared/contracts/admin";
 import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
+import { amountProblemText } from "@/shared/lib/amount-words";
 import { cn } from "@/shared/lib/cn";
-import { revalidateTag, useResource } from "@/shared/lib/resource";
-import { Settled, StaggerItem } from "@/shared/ui/motion";
+import { cashFor, navFor, parseUnits, parseUsdt, pluralCount, toWire, type Units } from "@/shared/lib/money";
+import { type Read, revalidateTag, useResource } from "@/shared/lib/resource";
+import { StaggerItem } from "@/shared/ui/motion";
+import { ReadFigure, ReadState } from "@/shared/ui/read-state";
 import { ResourceError } from "@/shared/ui/resource-error";
 import { TipAnchor } from "@/shared/tips";
-import { ago, compactUnits, formatNav, formatUnits, formatUsdt, fractionOfCap, stateLabel, toBaseUnits } from "@/views/admin/lib/format";
+import { ago, compactUnits, formatNav, formatUnits, formatUsdt, fractionOfCap, stateLabel } from "@/views/admin/lib/format";
 import { EDGE_CELL, TABLE_HEAD } from "@/views/admin/lib/table";
 import { AdminHeader, AdminScreen } from "@/views/admin/ui/shell";
 import { ValuationActions } from "@/views/admin/valuation/ui/valuation-actions";
@@ -53,14 +56,8 @@ export function ValuationView() {
   // the product page and the fund cards without either of them re-fetching.
   const navRead = useResource(fundNavResource, service);
 
-  const allocations = registry.data ? (registry.data.allocations ?? []) : null;
-  const queue = queueRead.data ? (queueRead.data.items ?? []) : null;
+  const allocations = registry.data?.allocations ?? null;
   const nav = navRead.data ?? null;
-  const error =
-    actionError ??
-    (allocations || !registry.error ? null : errorMessage(registry.error, t)) ??
-    (queue || !queueRead.error ? null : errorMessage(queueRead.error, t));
-
   // Default to the first product that can actually take a mark, so the common case needs no
   // interaction; fall back to the first row when none is open yet. Chosen during render, so
   // a cached registry means the form arrives already pointed at a fund.
@@ -73,16 +70,15 @@ export function ValuationView() {
 
   // Live derived NAV preview = entered AUM / current units. NAV is *derived*, never
   // entered — hence the read-only box below.
-  const units = Number(nav?.units_outstanding ?? "0");
-  const aumNum = Number(aum || "0");
-  const derivedNav = units > 0 && aumNum > 0 ? aumNum / units : null;
-  const currentNav = derivedNav ?? Number(nav?.nav ?? "0");
+  const typedAum = parseUsdt(aum);
+  const derivedNav = typedAum.ok && nav ? navFor(typedAum.value, nav.units_outstanding) : null;
+  const currentNav = derivedNav ?? nav?.nav ?? null;
   // A fund nobody has subscribed to has no units, so AUM / units is undefined and the
   // hub rejects the post outright (`nav undefined: no units outstanding`). Say so here
   // instead of letting the operator fill the form and meet a raw domain error — but gate
   // only the actions. Writing the figure down is not what is impossible, so the AUM field
   // stays usable.
-  const noUnits = nav !== null && units === 0;
+  const noUnits = nav !== null && nav.units_outstanding === 0n;
   const selected = allocations?.find((a) => a.service === service) ?? null;
 
   const act = async (fn: (id: string) => Promise<unknown>, id: string) => {
@@ -106,7 +102,8 @@ export function ValuationView() {
     <AdminScreen className="space-y-8">
       <AdminHeader eyebrow={t("admin.eyebrow.administer", "Administer")} title={t("nav.valuation", "Valuation & redemptions")} subtitle={t("admin.valuation.subtitle", "Post fund NAV and clear the redemption queue")} />
 
-      {error && <ResourceError message={error} />}
+      {actionError && <ResourceError message={actionError} />}
+      {!allocations && registry.error !== null && <ResourceError error={registry.error} onRetry={() => void registry.refresh()} retrying={registry.isValidating} />}
 
       <StaggerItem as="section" className="space-y-3" id="post-valuation">
         <p className="text-xs font-semibold uppercase tracking-widest text-ink-soft">{t("admin.valuation.postValuation", "Post valuation")}</p>
@@ -125,7 +122,7 @@ export function ValuationView() {
                     {/* Not `SelectValue`: the uikit's renders the raw stored value, so the
                         trigger would read the bare slug instead of the product's title. */}
                     <span className={cn("truncate", !selected && "text-ink-soft")}>
-                      {selected ? allocationLabel(selected, t) : !allocations ? t("ui.loading", "Loading…") : t("admin.valuation.noAllocations", "No allocations registered")}
+                      {selected ? allocationLabel(selected, t) : !allocations ? (registry.error === null ? t("ui.loading", "Loading…") : "—") : t("admin.valuation.noAllocations", "No allocations registered")}
                     </span>
                   </SelectTrigger>
                   <SelectContent>
@@ -143,6 +140,7 @@ export function ValuationView() {
                   <TipAnchor anchor="admin.valuation.post.aum" />
                 </span>
                 <Input value={aum} onChange={(e) => setAum(e.target.value)} inputMode="decimal" placeholder="0.00" className="w-full" />
+                {!typedAum.ok && typedAum.reason !== "empty" && <span className="text-xs text-accent-error">{amountProblemText(typedAum.reason, t)}</span>}
               </label>
               <div className="flex flex-col gap-1.5">
                 <span className="flex items-center gap-1.5 text-sm text-ink-soft">
@@ -154,9 +152,9 @@ export function ValuationView() {
                     an operator can set a price. */}
                 <div className="flex h-9 items-center rounded-md border border-primary-ink/40 bg-primary-ink/10 px-3 text-sm" aria-readonly="true">
                   <span className="font-semibold text-primary-ink tabular-nums">{derivedNav ? formatNav(derivedNav, locale) : "—"}</span>
-                  {/* An ICU plural, so `units` agrees with the count and `#` groups the
-                      digits in the reader's convention — the hard-coded `en-US` is gone. */}
-                  {units > 0 && <span className="ml-2 text-xs tabular-nums text-ink-soft">{t("admin.valuation.derivedFormula", "= AUM / {n, plural, one {# unit} other {# units}}", { n: units })}</span>}
+                  <span className="ml-2 text-xs tabular-nums text-ink-soft">
+                    {nav ? nav.units_outstanding > 0n && t("admin.valuation.derivedFormula", "= AUM / {n, plural, one {{units} unit} other {{units} units}}", { n: pluralCount(nav.units_outstanding), units: formatUnits(nav.units_outstanding, locale) }) : service && <ReadFigure read={navRead}>{() => null}</ReadFigure>}
+                  </span>
                 </div>
               </div>
             </div>
@@ -177,8 +175,8 @@ export function ValuationView() {
 
             <ValuationActions
               service={service}
-              aum={aum}
-              disabled={!aum || !service || noUnits}
+              aum={typedAum.ok ? typedAum.value : null}
+              disabled={!service || noUnits}
               onPosted={async (mark) => {
                 // The POST answers with the new mark, so it is published straight in rather
                 // than re-read — and every investor surface showing this fund's price follows.
@@ -203,13 +201,12 @@ export function ValuationView() {
         </p>
         <SupplyCapCard
           allocation={selected}
-          nav={nav}
+          nav={navRead}
           onSaved={(updated) => {
             // The cap answer carries the whole allocation, so it is written straight into
             // the registry entry — and the cap gates money, so the investor-facing catalog
             // and this fund's mark are told too.
-            const rows = registry.data?.allocations ?? [];
-            adminAllocationsResource.publish({ ...registry.data, allocations: rows.map((a) => (a.service === updated.service ? updated : a)) });
+            if (registry.data) adminAllocationsResource.publish({ ...registry.data, allocations: registry.data.allocations.map((a) => (a.service === updated.service ? updated : a)) });
             revalidateTag(TAG.catalog);
             void navRead.refresh();
           }}
@@ -222,35 +219,25 @@ export function ValuationView() {
           {t("admin.valuation.redemptionQueue", "Redemption queue")}
           {/* The count pill lands on the same step as the label it trails, so its fill and
               accent colour — not a smaller size — are what set it apart. */}
-          {queue && (
+          {queueRead.data && (
             <span className="whitespace-nowrap rounded-full bg-accent-warn/15 px-2 py-0.5 text-xs font-semibold text-accent-warn">
-              {t("admin.valuation.queuedCount", "{n, plural, one {# queued} other {# queued}}", { n: queue.length })}
+              {t("admin.valuation.queuedCount", "{n, plural, one {# queued} other {# queued}}", { n: queueRead.data.items.length })}
             </span>
           )}
         </p>
         <Card>
           <CardContent className="p-0">
-            <Settled
-              loading={!queue}
-              skeleton={
-                <div className="p-6">
-                  <Skeleton className="h-32 w-full" />
-                </div>
-              }
+            <ReadState
+              read={queueRead}
+              // The card has no padding of its own: the table runs to its edge.
+              className={queueRead.data ? undefined : "p-6"}
+              skeleton={<Skeleton className="h-32 w-full" />}
+              empty={{
+                when: ({ items }) => items.length === 0,
+                show: <QueueEmpty />,
+              }}
             >
-              {!queue ? null : queue.length === 0 ? (
-                <div className="p-8">
-                  <Empty className="border md:p-6">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <Inbox />
-                      </EmptyMedia>
-                      <EmptyTitle>{t("admin.valuation.queueEmpty", "The redemption queue is empty")}</EmptyTitle>
-                      <EmptyDescription>{t("admin.valuation.queueEmptyHint", "A request appears here when an investor asks to redeem units.")}</EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                </div>
-              ) : (
+              {({ items }) => (
                 <Table>
                   <TableHeader>
                     {/* i18n-max: 14 per header — auto-layout table; the kit's wrapper scrolls past it. */}
@@ -268,19 +255,17 @@ export function ValuationView() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {queue.map((item) => {
-                      const est = currentNav > 0 ? Number(item.units) * currentNav : null;
+                    {items.map((item) => {
+                      // The queue holds every fund's requests, and this NAV prices only the fund picked above.
+                      const est = item.service === service && currentNav !== null ? cashFor(item.units, currentNav) : null;
                       return (
                         <TableRow key={item.redemption_id}>
                           <TableCell className={EDGE_CELL}>
                             <p className="font-medium">{item.email || item.user_id.slice(0, 8)}</p>
                             <p className="font-mono-tech text-xs text-ink-soft">{item.service}</p>
                           </TableCell>
-                          {/* A bare unit count in the reader's locale — it is not money, so
-                              it takes `Intl`'s own precision rather than one of the
-                              `shared/lib/money.ts` policies. */}
-                          <TableCell className={cn(EDGE_CELL, "tabular-nums")}>{Number(item.units).toLocaleString(locale)}</TableCell>
-                          <TableCell className={cn(EDGE_CELL, "tabular-nums text-ink-soft")}>{est ? t("admin.valuation.approx", "≈ {amount}", { amount: `${formatUsdt(String(est), locale)} USDT` }) : "—"}</TableCell>
+                          <TableCell className={cn(EDGE_CELL, "tabular-nums")}>{formatUnits(item.units, locale)}</TableCell>
+                          <TableCell className={cn(EDGE_CELL, "tabular-nums text-ink-soft")}>{est !== null ? t("admin.valuation.approx", "≈ {amount}", { amount: `${formatUsdt(est, locale)} USDT` }) : "—"}</TableCell>
                           <TableCell className={cn(EDGE_CELL, "text-ink-soft")}>{ago(item.created_at, t)}</TableCell>
                           <TableCell className={EDGE_CELL}>
                             {/* i18n-max: 12 per verb — two `shrink-0` Buttons, each with a
@@ -313,12 +298,29 @@ export function ValuationView() {
                   </TableBody>
                 </Table>
               )}
-            </Settled>
+            </ReadState>
           </CardContent>
         </Card>
         <p className="max-w-3xl text-xs text-ink-soft">{t("admin.valuation.queueFootnote", "Settle pays at settle-time NAV once the fund claim is liquid; if the rail is short the payout queues until treasury tops up. Fail voids the request and refunds the units.")}</p>
       </StaggerItem>
     </AdminScreen>
+  );
+}
+
+function QueueEmpty() {
+  const t = useT();
+  return (
+    <div className="p-8">
+      <Empty className="border md:p-6">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Inbox />
+          </EmptyMedia>
+          <EmptyTitle>{t("admin.valuation.queueEmpty", "The redemption queue is empty")}</EmptyTitle>
+          <EmptyDescription>{t("admin.valuation.queueEmptyHint", "A request appears here when an investor asks to redeem units.")}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </div>
   );
 }
 
@@ -333,7 +335,7 @@ function SupplyCapCard({
   onError,
 }: {
   allocation: Allocation | null;
-  nav: { units_outstanding?: string; remaining_capacity?: string } | null;
+  nav: Read<FundNav>;
   onSaved: (updated: Allocation) => void;
   onError: (message: string | null) => void;
 }) {
@@ -342,26 +344,24 @@ function SupplyCapCard({
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const cap = allocation?.unit_cap ?? "";
-  const issued = nav?.units_outstanding ?? "0";
   // Uncontrolled until the operator types: the field shows the stored cap, and switching
   // funds re-reads it rather than carrying the previous product's number across.
-  const value = draft ?? cap;
-  const parsed = toBaseUnits(value);
-  const invalid = value.trim() !== "" && parsed <= 0n;
-  const changed = value.trim() !== "" && parsed !== toBaseUnits(cap);
-  const fraction = fractionOfCap(issued, cap);
+  const cap = allocation?.unit_cap;
+  const value = draft ?? (cap === undefined ? "" : toWire(cap));
+  const typed = parseUnits(value);
+  const problem = typed.ok || typed.reason === "empty" ? null : typed.reason;
+  const changed = typed.ok && typed.value !== cap;
+  const issued = nav.data?.units_outstanding;
   // A cap narrowed below what is already out is legal — it stops issuance without
   // touching a single minted unit — but it is worth saying out loud before saving.
-  const belowIssued = changed && !invalid && parsed < toBaseUnits(issued);
-  const nearCap = fraction >= 0.9;
+  const belowIssued = changed && issued !== undefined && typed.value < issued ? issued : null;
 
   const save = async () => {
-    if (!allocation) return;
+    if (!allocation || !typed.ok) return;
     setSaving(true);
     onError(null);
     try {
-      onSaved(await setAllocationUnitCap(allocation.service, value.trim()));
+      onSaved(await setAllocationUnitCap(allocation.service, toWire(typed.value)));
       setDraft(null);
     } catch (e) {
       onError(errorMessage(e, t));
@@ -381,32 +381,16 @@ function SupplyCapCard({
   return (
     <Card>
       <CardContent className="space-y-5 py-6">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-sm text-ink-soft">{t("admin.valuation.unitsIssuedIn", "Units issued in {service}", { service: allocation.service })}</span>
-            <span className={cn("text-sm font-semibold tabular-nums", nearCap ? "text-accent-warn" : "text-ink")}>
-              {t("admin.valuation.issuedOfCap", "{issued} / {cap} units", { issued: compactUnits(issued, locale), cap: compactUnits(cap, locale) })}
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
-            {/* Proportional, no minimum sliver — see `SupplyBar`. The exact issued figure
-                sits directly above it. */}
-            <div className={cn("h-full rounded-full", nearCap ? "bg-accent-warn" : "bg-primary-ink")} style={{ width: `${fraction * 100}%` }} />
-          </div>
-          {/* Two whole sentences rather than a shared " — …" tail: a suffix key would be a
-              fragment no translator could place, and the loading branch reads differently
-              from the figure branch in most languages. */}
-          <p className="text-xs text-ink-soft">
-            {nav ? t("admin.valuation.stillIssuable", "{units} units still issuable — a subscription that would mint past the cap is refused.", { units: formatUnits(nav.remaining_capacity, locale) }) : t("admin.valuation.loadingSupply", "Loading supply… — a subscription that would mint past the cap is refused.")}
-          </p>
-        </div>
+        <ReadState read={nav} skeleton={<Skeleton className="h-16 w-full" />}>
+          {(mark) => <IssuedSupply nav={mark} cap={allocation.unit_cap} />}
+        </ReadState>
 
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex w-56 flex-col gap-1.5">
             <span className="text-sm text-ink-soft">{t("admin.valuation.capUnits", "Cap (units)")}</span>
             <Input value={value} onChange={(e) => setDraft(e.target.value)} inputMode="decimal" placeholder="100000000" className="w-full" />
           </label>
-          <Button type="button" className={cn(TEAL_CTA)} disabled={saving || invalid || !changed} onClick={save}>
+          <Button type="button" className={cn(TEAL_CTA)} disabled={saving || !changed} onClick={save}>
             {saving ? <Spinner aria-hidden /> : null}
             {t("admin.valuation.saveCap", "Save cap")}
           </Button>
@@ -416,16 +400,39 @@ function SupplyCapCard({
               {t("ui.reset", "Reset")}
             </Button>
           )}
-          <p className={cn("min-w-48 flex-1 text-xs", invalid ? "text-accent-error" : belowIssued ? "text-accent-warn" : "text-ink-soft")}>
-            {invalid
+          <p className={cn("min-w-48 flex-1 text-xs", problem !== null ? "text-accent-error" : belowIssued !== null ? "text-accent-warn" : "text-ink-soft")}>
+            {problem === "zero" || problem === "negative"
               ? t("admin.valuation.capInvalid", "Must be greater than zero — to stop new money entirely, close the allocation instead.")
-              : belowIssued
-                ? t("admin.valuation.capBelowIssued", "Below the {n} units already issued: this stops further issuance. Nothing minted is affected and redemptions keep working.", { n: compactUnits(issued, locale) })
-                : t("admin.valuation.capHint", "Takes effect on the next subscription. Redemptions are never affected.")}
+              : problem !== null
+                ? amountProblemText(problem, t)
+                : belowIssued !== null
+                  ? t("admin.valuation.capBelowIssued", "Below the {n} units already issued: this stops further issuance. Nothing minted is affected and redemptions keep working.", { n: compactUnits(belowIssued, locale) })
+                  : t("admin.valuation.capHint", "Takes effect on the next subscription. Redemptions are never affected.")}
           </p>
-
         </div>
       </CardContent>
     </Card>
+  );
+}
+function IssuedSupply({ nav, cap }: { nav: FundNav; cap: Units }) {
+  const t = useT();
+  const locale = useLocale();
+  const fraction = fractionOfCap(nav.units_outstanding, cap);
+  const nearCap = fraction >= 0.9;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-sm text-ink-soft">{t("admin.valuation.unitsIssuedIn", "Units issued in {service}", { service: nav.service })}</span>
+        <span className={cn("text-sm font-semibold tabular-nums", nearCap ? "text-accent-warn" : "text-ink")}>
+          {t("admin.valuation.issuedOfCap", "{issued} / {cap} units", { issued: compactUnits(nav.units_outstanding, locale), cap: compactUnits(cap, locale) })}
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+        {/* Proportional, no minimum sliver — see `SupplyBar`. The exact issued figure
+            sits directly above it. */}
+        <div className={cn("h-full rounded-full", nearCap ? "bg-accent-warn" : "bg-primary-ink")} style={{ width: `${fraction * 100}%` }} />
+      </div>
+      <p className="text-xs text-ink-soft">{t("admin.valuation.stillIssuable", "{units} units still issuable — a subscription that would mint past the cap is refused.", { units: formatUnits(nav.remaining_capacity, locale) })}</p>
+    </div>
   );
 }

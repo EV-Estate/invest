@@ -42,13 +42,51 @@ use crate::{
 	ports::{
 		fees::{AssessmentRecord, FeeAssessments, FeePolicies, FeeSettlements, PolicyRecord, PositionAccrual, PositionAccruals, SettlementRecord},
 		ledger::Ledger,
+		page::{Page, PageRequest},
 	},
 };
 
-/// Cap on a returned history page. The fee statement grows by one row per position per
-/// sweep, so an uncapped `SELECT` is unbounded in the length of the fund's life; nothing
-/// downstream pages yet, and handing back a year of daily charges is already generous.
+/// Cap on the settlement history, which does not page: an uncapped `SELECT` is unbounded in
+/// the length of the fund's life, and settlements are made by hand.
 const HISTORY_LIMIT: i64 = 500;
+
+pub struct PgFeePolicies {
+	pool: PgPool,
+}
+impl PgFeePolicies {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgPositionAccruals {
+	pool: PgPool,
+}
+impl PgPositionAccruals {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgFeeAssessments {
+	pool: PgPool,
+}
+impl PgFeeAssessments {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgFeeSettlements {
+	pool: PgPool,
+	/// Read under the product's settlement lock: the fee units a settlement is judged against.
+	ledger: Arc<dyn Ledger>,
+}
+impl PgFeeSettlements {
+	pub fn new(pool: PgPool, ledger: Arc<dyn Ledger>) -> Self {
+		Self { pool, ledger }
+	}
+}
 
 pub(crate) fn repo_err(err: sqlx::Error) -> DomainError {
 	DomainError::Repository(err.to_string())
@@ -61,16 +99,6 @@ pub(crate) fn parse_units(raw: &str, what: &str) -> Result<u128, DomainError> {
 // ---------------------------------------------------------------------------------
 // Policy
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeePolicies {
-	pool: PgPool,
-}
-
-impl PgFeePolicies {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
 
 pub(crate) fn policy_from_row(row: &sqlx::postgres::PgRow) -> Result<(ServiceId, FeePolicy), DomainError> {
 	let service = ServiceId::parse(row.try_get::<String, _>("service").map_err(repo_err)?.as_str())?;
@@ -138,16 +166,6 @@ impl FeePolicies for PgFeePolicies {
 // Accrual state (read side of `fund_positions`)
 // ---------------------------------------------------------------------------------
 
-pub struct PgPositionAccruals {
-	pool: PgPool,
-}
-
-impl PgPositionAccruals {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
-
 fn accrual_from_row(row: &sqlx::postgres::PgRow) -> Result<PositionAccrual, DomainError> {
 	Ok(PositionAccrual {
 		user: UserId::from_raw(row.try_get::<Uuid, _>("user_id").map_err(repo_err)?),
@@ -198,16 +216,6 @@ impl PositionAccruals for PgPositionAccruals {
 // ---------------------------------------------------------------------------------
 // The charge
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeeAssessments {
-	pool: PgPool,
-}
-
-impl PgFeeAssessments {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
 
 impl Repository for PgFeeAssessments {
 	type Aggregate = FeeAssessment;
@@ -303,6 +311,7 @@ async fn advance_position(conn: &mut PgConnection, assessment: &FeeAssessment, u
 fn assessment_from_row(row: &sqlx::postgres::PgRow) -> Result<AssessmentRecord, DomainError> {
 	let cash = |column: &str| -> Result<Usdt, DomainError> { Ok(Usdt::from_base_units(parse_units(&row.try_get::<String, _>(column).map_err(repo_err)?, column)?)) };
 	Ok(AssessmentRecord {
+		id: row.try_get("id").map_err(repo_err)?,
 		user: UserId::from_raw(row.try_get::<Uuid, _>("user_id").map_err(repo_err)?),
 		service: ServiceId::parse(row.try_get::<String, _>("service").map_err(repo_err)?.as_str())?,
 		trigger: match row.try_get::<String, _>("trigger_kind").map_err(repo_err)?.as_str() {
@@ -344,50 +353,46 @@ impl FeeAssessments for PgFeeAssessments {
 		Ok(true)
 	}
 
-	async fn list_by_user(&self, user: UserId) -> Result<Vec<AssessmentRecord>, DomainError> {
+	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
 		let rows = sqlx::query(
-			"SELECT user_id, service, trigger_kind, nav, management, performance, debt_opening, \
+			"SELECT id, user_id, service, trigger_kind, nav, management, performance, debt_opening, \
 			 charged_units, charged_cash, debt_carried, high_water_mark, EXTRACT(EPOCH FROM assessed_at)::bigint AS assessed_at_unix \
-			 FROM fee_assessments WHERE user_id = $1 ORDER BY assessed_at DESC LIMIT $2",
+			 FROM fee_assessments WHERE user_id = $1 \
+			   AND ($2::uuid IS NULL OR (assessed_at, id) < ((SELECT assessed_at FROM fee_assessments WHERE id = $2 AND user_id = $1), $2)) \
+			 ORDER BY assessed_at DESC, id DESC LIMIT $3",
 		)
 		.bind(user.raw())
-		.bind(HISTORY_LIMIT)
+		.bind(page.cursor())
+		.bind(page.rows())
 		.fetch_all(&self.pool)
 		.await
 		.map_err(repo_err)?;
-		rows.iter().map(assessment_from_row).collect()
+		let records = rows.iter().map(assessment_from_row).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.id)
 	}
 
-	async fn list_by_service(&self, service: &ServiceId) -> Result<Vec<AssessmentRecord>, DomainError> {
+	async fn list_by_service(&self, service: &ServiceId, page: &PageRequest) -> Result<Page<AssessmentRecord>, DomainError> {
 		let rows = sqlx::query(
-			"SELECT user_id, service, trigger_kind, nav, management, performance, debt_opening, \
+			"SELECT id, user_id, service, trigger_kind, nav, management, performance, debt_opening, \
 			 charged_units, charged_cash, debt_carried, high_water_mark, EXTRACT(EPOCH FROM assessed_at)::bigint AS assessed_at_unix \
-			 FROM fee_assessments WHERE service = $1 ORDER BY assessed_at DESC LIMIT $2",
+			 FROM fee_assessments WHERE service = $1 \
+			   AND ($2::uuid IS NULL OR (assessed_at, id) < ((SELECT assessed_at FROM fee_assessments WHERE id = $2 AND service = $1), $2)) \
+			 ORDER BY assessed_at DESC, id DESC LIMIT $3",
 		)
 		.bind(service.as_str())
-		.bind(HISTORY_LIMIT)
+		.bind(page.cursor())
+		.bind(page.rows())
 		.fetch_all(&self.pool)
 		.await
 		.map_err(repo_err)?;
-		rows.iter().map(assessment_from_row).collect()
+		let records = rows.iter().map(assessment_from_row).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.id)
 	}
 }
 
 // ---------------------------------------------------------------------------------
 // Bulk settlement of accumulated fee units
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeeSettlements {
-	pool: PgPool,
-	/// Read under the product's settlement lock: the fee units a settlement is judged against.
-	ledger: Arc<dyn Ledger>,
-}
-
-impl PgFeeSettlements {
-	pub fn new(pool: PgPool, ledger: Arc<dyn Ledger>) -> Self {
-		Self { pool, ledger }
-	}
-}
 
 async fn find_settlement(conn: &mut PgConnection, id: FeeSettlementId) -> Result<Option<FeeSettlement>, DomainError> {
 	let row = sqlx::query("SELECT service, units, nav, cash FROM fee_settlements WHERE id = $1")

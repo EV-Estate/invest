@@ -13,6 +13,25 @@ use invest_domain::authz::PermissionCatalog;
 /// of [`PermissionCatalog::invest`] (a test pins the two together).
 pub const CATALOG_VERSION: u64 = 1_792_022_400;
 
+/// The scope catalog's version: unix seconds, same comparison as [`CATALOG_VERSION`] and
+/// kept apart from it because concierge stores the two catalogs separately. Bump it with
+/// every change of [`ScopeCatalog::invest`] (a test pins the two together). concierge also
+/// refuses a version more than a day ahead of its clock, so the bump is never a future date.
+pub const SCOPE_CATALOG_VERSION: u64 = 1_792_692_000;
+/// The topic of the holders' notice of a fee-policy change (`application::fee_notices`).
+pub const FEE_TERMS_TOPIC: &str = "invest:fee-terms";
+#[async_trait]
+pub trait CatalogPublisher: Send + Sync {
+	async fn publish(&self, catalog: &PermissionCatalog, version: u64) -> Result<(), PublishError>;
+}
+#[async_trait]
+pub trait ScopeCatalogPublisher: Send + Sync {
+	async fn publish(&self, catalog: &ScopeCatalog, version: u64) -> Result<(), PublishError>;
+
+	/// The topics the catalog concierge holds now marks required. A concierge older than
+	/// v0.21.0 drops the flag without a word, so the publication alone does not prove it.
+	async fn required_topics(&self) -> Result<Vec<String>, PublishError>;
+}
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
 	/// Not reachable or too slow: the same call later may succeed.
@@ -23,20 +42,6 @@ pub enum PublishError {
 	#[error("concierge refused the catalog: {0}")]
 	Refused(String),
 }
-
-#[async_trait]
-pub trait CatalogPublisher: Send + Sync {
-	async fn publish(&self, catalog: &PermissionCatalog, version: u64) -> Result<(), PublishError>;
-}
-
-/// The scope catalog's version: unix seconds, same comparison as [`CATALOG_VERSION`] and
-/// kept apart from it because concierge stores the two catalogs separately. Bump it with
-/// every change of [`ScopeCatalog::invest`] (a test pins the two together). concierge also
-/// refuses a version more than a day ahead of its clock, so the bump is never a future date.
-pub const SCOPE_CATALOG_VERSION: u64 = 1_792_692_000;
-
-/// The topic of the holders' notice of a fee-policy change (`application::fee_notices`).
-pub const FEE_TERMS_TOPIC: &str = "invest:fee-terms";
 
 /// One notification topic invest emits on.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -111,6 +116,47 @@ pub mod fee_policy_fields {
 	pub const HOLDERS_NOTIFIED: &str = "holders_notified";
 }
 
+/// What invest publishes to `ScopeCatalogService`: its notification topics and approval
+/// kinds. Published whole — whatever is left out is withdrawn.
+///
+/// A kind is added together with the code that proposes it: concierge refuses a proposal
+/// of a kind the catalog in force does not declare. `invest:valuation_override` and
+/// `invest:holder_grant` are not proposed yet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScopeCatalog {
+	pub topics: Vec<TopicSpec>,
+	pub kinds: Vec<KindSpec>,
+}
+impl ScopeCatalog {
+	pub fn invest() -> Self {
+		Self {
+			kinds: vec![fee_policy_kind()],
+			topics: vec![
+				TopicSpec {
+					topic: "invest:fund:quy-nhon",
+					label: "Quy Nhon fund",
+					description: "News and notices about the Quy Nhon fund.",
+					// Following it was an explicit choice before the topic moved here from
+					// `fund:quy-nhon`; concierge carried those subscriptions across.
+					default_subscribed: false,
+					required_reason: None,
+				},
+				TopicSpec {
+					topic: FEE_TERMS_TOPIC,
+					label: "Fee changes in your funds",
+					description: "A notice before the fee terms of a fund you hold change.",
+					// concierge ignores it on a required topic; kept on, so a concierge that drops
+					// `required` still sends the notice to a member who never chose.
+					default_subscribed: true,
+					// The notice the notice period exists for: a holder who switched it off would
+					// let dearer terms bind untold, or hold a change up for good.
+					required_reason: Some("Fee changes must reach every holder before they bind."),
+				},
+			],
+		}
+	}
+}
+
 /// `invest:fee_policy` at PLATFORM: the owners decide a fee change beyond the house envelope,
 /// as banking's consilium did (owner's decision, 2026-10-22).
 fn fee_policy_kind() -> KindSpec {
@@ -143,55 +189,4 @@ fn fee_policy_kind() -> KindSpec {
 			field(f::HOLDERS_NOTIFIED, "Holders to be notified", FieldType::Count),
 		],
 	}
-}
-
-/// What invest publishes to `ScopeCatalogService`: its notification topics and approval
-/// kinds. Published whole — whatever is left out is withdrawn.
-///
-/// A kind is added together with the code that proposes it: concierge refuses a proposal
-/// of a kind the catalog in force does not declare. `invest:valuation_override` and
-/// `invest:holder_grant` are not proposed yet.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScopeCatalog {
-	pub topics: Vec<TopicSpec>,
-	pub kinds: Vec<KindSpec>,
-}
-
-impl ScopeCatalog {
-	pub fn invest() -> Self {
-		Self {
-			kinds: vec![fee_policy_kind()],
-			topics: vec![
-				TopicSpec {
-					topic: "invest:fund:quy-nhon",
-					label: "Quy Nhon fund",
-					description: "News and notices about the Quy Nhon fund.",
-					// Following it was an explicit choice before the topic moved here from
-					// `fund:quy-nhon`; concierge carried those subscriptions across.
-					default_subscribed: false,
-					required_reason: None,
-				},
-				TopicSpec {
-					topic: FEE_TERMS_TOPIC,
-					label: "Fee changes in your funds",
-					description: "A notice before the fee terms of a fund you hold change.",
-					// concierge ignores it on a required topic; kept on, so a concierge that drops
-					// `required` still sends the notice to a member who never chose.
-					default_subscribed: true,
-					// The notice the notice period exists for: a holder who switched it off would
-					// let dearer terms bind untold, or hold a change up for good.
-					required_reason: Some("Fee changes must reach every holder before they bind."),
-				},
-			],
-		}
-	}
-}
-
-#[async_trait]
-pub trait ScopeCatalogPublisher: Send + Sync {
-	async fn publish(&self, catalog: &ScopeCatalog, version: u64) -> Result<(), PublishError>;
-
-	/// The topics the catalog concierge holds now marks required. A concierge older than
-	/// v0.21.0 drops the flag without a word, so the publication alone does not prove it.
-	async fn required_topics(&self) -> Result<Vec<String>, PublishError>;
 }

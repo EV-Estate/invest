@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	balance::ServiceId,
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
@@ -81,7 +81,7 @@ impl Subscription {
 		}
 		let units = Shares::from_cash(cash, nav)?;
 		if units.is_zero() {
-			return Err(DomainError::Validation("amount too small to buy a share at the current nav".into()));
+			return Err(DomainError::refused(RefusalCode::BelowMinimum, "amount too small to buy a share at the current nav"));
 		}
 		Ok(Self {
 			id,

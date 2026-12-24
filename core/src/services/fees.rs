@@ -43,14 +43,13 @@ use crate::{
 	ports::{
 		approvals::UserProof,
 		fees::{AssessmentRecord, FeePolicyChange},
+		page::PageRequest,
 	},
 	services::support::{caller_id, holds_permission, map_err, require_permission, unix_now},
 };
 
-#[derive(Clone)]
-pub struct FeesSvc {
-	pub state: AppState,
-}
+/// Where the cabinet's BFF puts the requester's freshly confirmed `invest` token.
+const USER_TOKEN_HEADER: &str = "x-ev-user-token";
 
 impl FeesSvc {
 	pub fn new(state: AppState) -> Self {
@@ -70,9 +69,13 @@ impl AppState {
 	}
 }
 
-/// Where the cabinet's BFF puts the requester's freshly confirmed `invest` token.
-const USER_TOKEN_HEADER: &str = "x-ev-user-token";
+#[cfg(test)]
+mod tests;
 
+#[derive(Clone)]
+pub struct FeesSvc {
+	pub state: AppState,
+}
 /// [`map_err`], except that a refusal only a fresh sign-in cures keeps its message bare, so
 /// it starts with [`fee_approvals::REAUTH_REQUIRED`] — the word the BFF acts on.
 fn schedule_err(err: DomainError) -> Status {
@@ -92,7 +95,7 @@ fn parse_change_id(raw: &str) -> Result<FeePolicyChangeId, Status> {
 /// vocabulary word is an `invalid_argument` about the input, not a validation error from
 /// deeper in.
 fn parse_policy(management_bps: u32, performance_bps: u32, hurdle_bps: u32, basis: &str, crystallization: &str) -> Result<FeePolicy, Status> {
-	FeePolicy::new(
+	FeePolicy::try_new(
 		management_bps,
 		performance_bps,
 		hurdle_bps,
@@ -215,18 +218,24 @@ impl FeesService for FeesSvc {
 
 	async fn list_fee_assessments(&self, request: Request<pb::ListFeeAssessmentsRequest>) -> Result<Response<pb::FeeAssessmentList>, Status> {
 		let caller = caller_id(&request)?;
-		let records = fee_app::list_assessments(self.state.fees.assessments.as_ref(), caller).await.map_err(map_err)?;
+		let req = request.get_ref();
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let records = fee_app::list_assessments(self.state.fees.assessments.as_ref(), caller, &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::FeeAssessmentList {
-			assessments: records.iter().map(assessment_to_proto).collect(),
+			assessments: records.items.iter().map(assessment_to_proto).collect(),
+			next_cursor: records.next_cursor(),
 		}))
 	}
 
 	async fn list_fund_fee_assessments(&self, request: Request<pb::ListFundFeeAssessmentsRequest>) -> Result<Response<pb::FeeAssessmentList>, Status> {
 		require_permission(&self.state, &request, Permission::AllocationManage).await?;
-		let service = ServiceId::parse(&request.get_ref().service).map_err(map_err)?;
-		let records = fee_app::list_fund_assessments(self.state.fees.assessments.as_ref(), &service).await.map_err(map_err)?;
+		let req = request.get_ref();
+		let service = ServiceId::parse(&req.service).map_err(map_err)?;
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let records = fee_app::list_fund_assessments(self.state.fees.assessments.as_ref(), &service, &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::FeeAssessmentList {
-			assessments: records.iter().map(assessment_to_proto).collect(),
+			assessments: records.items.iter().map(assessment_to_proto).collect(),
+			next_cursor: records.next_cursor(),
 		}))
 	}
 
@@ -436,8 +445,6 @@ fn assessment_to_proto(record: &AssessmentRecord) -> pb::FeeAssessment {
 		debt_carried: record.debt_carried.to_decimal_string(),
 		high_water_mark: record.high_water_mark.to_decimal_string(),
 		assessed_at: record.assessed_at_unix,
+		id: record.id.to_string(),
 	}
 }
-
-#[cfg(test)]
-mod tests;

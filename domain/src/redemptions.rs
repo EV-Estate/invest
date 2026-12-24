@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	balance::ServiceId,
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
@@ -157,7 +157,7 @@ impl Redemption {
 		}
 		let cash = nav.value(self.units)?;
 		if cash.is_zero() {
-			return Err(DomainError::Validation("redemption values to zero at the current nav".into()));
+			return Err(DomainError::refused(RefusalCode::BelowMinimum, "redemption values to zero at the current nav"));
 		}
 		self.nav = Some(nav);
 		self.cash = Some(cash);

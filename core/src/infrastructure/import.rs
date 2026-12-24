@@ -40,11 +40,6 @@ pub enum ImportError {
 	Precondition(String),
 }
 
-fn db(context: impl Into<String>) -> impl FnOnce(sqlx::Error) -> ImportError {
-	let context = context.into();
-	move |source| ImportError::Database { context, source }
-}
-
 /// What a real run did.
 #[derive(Debug)]
 pub struct Outcome {
@@ -54,7 +49,6 @@ pub struct Outcome {
 	pub already_imported: usize,
 	pub report: Report,
 }
-
 pub async fn run(pool: &PgPool, ledger: &dyn Ledger, file: &ImportFile, anchors: &[Anchor]) -> Result<Outcome, ImportError> {
 	// Never write a file that already disagrees with itself: the damage would be units in a
 	// ledger that cannot be un-posted.
@@ -123,6 +117,10 @@ pub async fn run(pool: &PgPool, ledger: &dyn Ledger, file: &ImportFile, anchors:
 		already_imported: file.entries.len() - pending.len(),
 		report,
 	})
+}
+fn db(context: impl Into<String>) -> impl FnOnce(sqlx::Error) -> ImportError {
+	let context = context.into();
+	move |source| ImportError::Database { context, source }
 }
 
 /// Transfer id of a holding: derived from the natural id alone, so an edited file that

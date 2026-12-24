@@ -15,22 +15,21 @@
 // Everything with a side effect is injected so this can be tested in Node
 // without a DOM or a frame loop.
 
-export interface NumberRun {
-  from: number;
-  to: number;
-  format: (n: number) => string;
+export interface NumberRun<T> {
+  from: T;
+  to: T;
+  /** The figure `progress` (0 to 1) of the way from `from` to `to`. */
+  between: (from: T, to: T, progress: number) => T;
+  format: (n: T) => string;
   /** Put a string on screen. */
   write: (text: string) => void;
   /** The figure now on screen, so the next run can continue from it. */
-  onShown: (n: number) => void;
+  onShown: (n: T) => void;
 }
 
 export interface NumberDriverDeps {
-  animate: (
-    from: number,
-    to: number,
-    handlers: { onUpdate: (v: number) => void; onComplete: () => void },
-  ) => { stop: () => void };
+  /** Runs a progress from 0 to 1. */
+  animate: (handlers: { onUpdate: (progress: number) => void; onComplete: () => void }) => { stop: () => void };
   isHidden: () => boolean;
   /** Called when the page goes hidden; returns the unsubscribe. */
   onHidden: (cb: () => void) => () => void;
@@ -46,8 +45,8 @@ export interface NumberDriverDeps {
  * and leaves the screen where it is, so a restarted count continues from what
  * the eye last saw rather than jumping.
  */
-export function driveNumber(run: NumberRun, deps: NumberDriverDeps): () => void {
-  const { from, to, format, write, onShown } = run;
+export function driveNumber<T>(run: NumberRun<T>, deps: NumberDriverDeps): () => void {
+  const { from, to, between, format, write, onShown } = run;
   if (from === to || deps.isHidden()) {
     write(format(to));
     onShown(to);
@@ -71,9 +70,10 @@ export function driveNumber(run: NumberRun, deps: NumberDriverDeps): () => void 
     write(format(to));
     onShown(to);
   };
-  const controls = deps.animate(from, to, {
-    onUpdate: (v) => {
+  const controls = deps.animate({
+    onUpdate: (progress) => {
       if (done) return;
+      const v = between(from, to, progress);
       onShown(v);
       write(format(v));
     },

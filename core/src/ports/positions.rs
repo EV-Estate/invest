@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use invest_domain::{
 	balance::ServiceId,
 	error::DomainError,
-	money::{Nav, Usdt},
+	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
 
@@ -28,6 +28,10 @@ pub trait FundPositionReader: Send + Sync {
 	/// the ledger — TigerBeetle holds the balance, not a per-holder history — so a channel
 	/// that moves units without leaving one of those records is invisible here.
 	async fn unit_flows(&self, user: UserId, service: &ServiceId) -> Result<Vec<UnitFlow>, DomainError>;
+
+	/// Units the caller has already committed — to a redemption, a sell, a fee charge — in
+	/// events the relay has not applied, so the ledger still shows them free.
+	async fn units_in_flight(&self, user: UserId, service: &ServiceId) -> Result<Shares, DomainError>;
 }
 
 /// One change to a holder's units, as the control plane recorded it. `delta` is signed

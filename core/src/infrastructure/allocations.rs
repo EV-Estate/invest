@@ -132,25 +132,6 @@ struct AllocationRow {
 	created_at: i64,
 	updated_at: i64,
 }
-
-/// [`AllocationRow`] plus the caller's grant from the `LEFT JOIN` — `None` when they
-/// hold none.
-#[derive(sqlx::FromRow)]
-struct AllocationForCallerRow {
-	#[sqlx(flatten)]
-	row: AllocationRow,
-	grant_level: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct GrantRow {
-	service: String,
-	user_id: Uuid,
-	level: String,
-	granted_by: Uuid,
-	granted_at: i64,
-}
-
 impl AllocationRow {
 	fn into_domain(self) -> Result<Allocation, DomainError> {
 		let unit_cap = Shares::from_base_units(
@@ -187,6 +168,14 @@ impl AllocationRow {
 	}
 }
 
+/// [`AllocationRow`] plus the caller's grant from the `LEFT JOIN` — `None` when they
+/// hold none.
+#[derive(sqlx::FromRow)]
+struct AllocationForCallerRow {
+	#[sqlx(flatten)]
+	row: AllocationRow,
+	grant_level: Option<String>,
+}
 impl AllocationForCallerRow {
 	fn into_record(self) -> Result<AllocationRecord, DomainError> {
 		let (created_at, updated_at) = (self.row.created_at, self.row.updated_at);
@@ -199,6 +188,15 @@ impl AllocationForCallerRow {
 			updated_at,
 		})
 	}
+}
+
+#[derive(sqlx::FromRow)]
+struct GrantRow {
+	service: String,
+	user_id: Uuid,
+	level: String,
+	granted_by: Uuid,
+	granted_at: i64,
 }
 
 impl GrantRow {

@@ -14,12 +14,16 @@ import { useCallback, useState } from "react";
 
 import { HISTORY_RANGES, type HistoryRange, isHistoryRange, rangeFrom } from "@/entities/fund/lib/nav-series";
 import { cn } from "@/shared/lib/cn";
-import { VALENCE_TONE } from "@/shared/lib/money";
+import { type Usdt, VALENCE_TONE } from "@/shared/lib/money";
 import { AnimatedNumber, StaggerItem } from "@/shared/ui/motion";
 import { TipAnchor } from "@/shared/tips";
 import { SectionLabel } from "@/shared/ui/page-frame";
 import { CARD_FROM_LG } from "@/views/dashboard/lib/chrome";
-import { formatPct, formatUsd, num, valence } from "@/views/dashboard/lib/format";
+import type { PositionList } from "@/shared/contracts";
+import type { Read } from "@/shared/lib/resource";
+import { ReadState } from "@/shared/ui/read-state";
+import { formatPct, formatUsd, valence } from "@/views/dashboard/lib/format";
+import { summariseHoldings } from "@/entities/fund/lib/holdings";
 import { PerfChart } from "@/views/dashboard/ui/perf-chart";
 
 // i18n-max: 4 — four equal columns of a grid segmented control on mobile.
@@ -31,27 +35,22 @@ const rangeLabels = (t: Translate): Readonly<Record<HistoryRange, string>> => ({
 });
 
 export interface PerfCardProps {
-  value: string | undefined;
-  loading: boolean;
-  allTimePct: number | null;
-  /** The allocation the chart draws; `null` while the dashboard is still resolving which. */
-  allocation: string | null;
+  holdings: Read<PositionList>;
+  /** The allocation the chart draws, once the dashboard knows which. */
+  allocation: Read<string>;
   className?: string;
 }
 
-export function PerfCard({ value, loading, allTimePct, allocation, className }: PerfCardProps) {
+export function PerfCard({ holdings, allocation, className }: PerfCardProps) {
   const t = useT();
   const locale = useLocale();
   // Bound once per locale: AnimatedNumber restarts its count whenever the identity of
   // `format` changes, and a fresh closure every render would restart it every render.
-  const usd = useCallback((n: number) => formatUsd(n, locale), [locale]);
+  const usd = useCallback((value: Usdt) => formatUsd(value, locale), [locale]);
   // The window's lower bound is fixed when the range is picked, not derived on every
   // render: the clock is read in the click handler, and "all" — the initial range — needs
   // no clock at all.
   const [span, setSpan] = useState<{ range: HistoryRange; from: number | undefined }>({ range: "all", from: undefined });
-  // Three tones, not two: a flat all-time return is neither a gain nor a loss, and an
-  // upward arrow on "+0.0%" claims a gain that did not happen — the one valence rule.
-  const trend = valence(allTimePct ?? 0);
   return (
     // From `xl` the hero spans both rows of the side column and fills them — otherwise the
     // plot keeps its natural height and leaves a gap under the card whenever the side
@@ -64,17 +63,10 @@ export function PerfCard({ value, loading, allTimePct, allocation, className }: 
             {t("dash.portfolioValue", "Portfolio value")}
             <TipAnchor anchor="dashboard.performance.portfolio-value" />
           </SectionLabel>
-          <div className="flex flex-col items-start gap-2.5 lg:flex-row lg:items-center lg:gap-3.5">
-            {/* The figure's own line box — `leading-none` at 36px, 48px from `lg` — so it lands without a nudge. */}
-            {loading ? <Skeleton className="h-9 w-40 lg:h-12 lg:w-48" /> : <p className="text-4xl font-semibold leading-none tabular-nums lg:text-5xl"><AnimatedNumber value={num(value)} format={usd} /></p>}
-            {allTimePct !== null && (
-              <Badge tone={VALENCE_TONE[trend]} className="gap-1 rounded-full tabular-nums">
-                {trend === "loss" ? <TrendingDown /> : trend === "gain" ? <TrendingUp /> : <Minus />}
-                {t("dash.allTimeSuffix", "{pct} all-time", { pct: formatPct(allTimePct, locale) })}
-                <TipAnchor anchor="dashboard.performance.all-time-return" />
-              </Badge>
-            )}
-          </div>
+          {/* The skeleton is the figure's own line box — `leading-none` at 36px, 48px from `lg` — so it lands without a nudge. */}
+          <ReadState read={holdings} skeleton={<Skeleton className="h-9 w-40 lg:h-12 lg:w-48" />}>
+            {({ positions }) => <PortfolioValue {...summariseHoldings(positions)} format={usd} />}
+          </ReadState>
         </div>
         {/* The kit's segmented control, as a `group` of `aria-pressed` buttons — a filter
             over one plot, not tabs over panels. Controlled, and a press on the active range
@@ -103,9 +95,32 @@ export function PerfCard({ value, loading, allTimePct, allocation, className }: 
           <Legend dot="bg-chart-3" label={t("dash.fundPerformance", "Fund performance")} unit="%" />
           <Legend dot="bg-chart-2" label={t("dash.yourParticipation", "Your participation")} unit="USDT" />
         </div>
-        <PerfChart allocation={allocation} from={span.from} className="lg:order-1 xl:flex-1" />
+        {/* The same failure is already said above, with its retry. */}
+        {holdings.data === undefined && holdings.error !== null ? null : <PerfChart allocation={allocation} from={span.from} className="lg:order-1 xl:flex-1" />}
       </CardContent>
     </StaggerItem>
+  );
+}
+
+function PortfolioValue({ value, allTimePct, format }: { value: Usdt; allTimePct: number | null; format: (value: Usdt) => string }) {
+  const t = useT();
+  const locale = useLocale();
+  // Three tones, not two: a flat all-time return is neither a gain nor a loss, and an
+  // upward arrow on "0.0%" claims a gain that did not happen — the one valence rule.
+  const trend = valence(allTimePct ?? 0);
+  return (
+    <div className="flex flex-col items-start gap-2.5 lg:flex-row lg:items-center lg:gap-3.5">
+      <p className="text-4xl font-semibold leading-none tabular-nums lg:text-5xl">
+        <AnimatedNumber value={value} format={format} />
+      </p>
+      {allTimePct !== null && (
+        <Badge tone={VALENCE_TONE[trend]} className="gap-1 rounded-full tabular-nums">
+          {trend === "loss" ? <TrendingDown /> : trend === "gain" ? <TrendingUp /> : <Minus />}
+          {t("dash.allTimeSuffix", "{pct} all-time", { pct: formatPct(allTimePct, locale) })}
+          <TipAnchor anchor="dashboard.performance.all-time-return" />
+        </Badge>
+      )}
+    </div>
   );
 }
 

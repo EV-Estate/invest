@@ -13,6 +13,7 @@ import { Button, Spinner } from "@evinvest/uikit";
 import { postValuation } from "@/entities/admin/api/admin-client";
 import type { FundNav } from "@/shared/contracts/admin";
 import { errorMessage } from "@/shared/lib/api-client";
+import { toWire, type Usdt } from "@/shared/lib/money";
 import { PostedMark } from "@/views/admin/valuation/ui/posted-mark";
 
 const TEAL_CTA = "bg-primary text-on-primary hover:bg-primary/90";
@@ -25,7 +26,8 @@ export function ValuationActions({
   onError,
 }: {
   service: string;
-  aum: string;
+  /** `null` while the field holds no amount. */
+  aum: Usdt | null;
   disabled: boolean;
   /** The POST answers with the new mark; the caller publishes it and clears the form. */
   onPosted: (nav: FundNav) => Promise<void> | void;
@@ -38,10 +40,11 @@ export function ValuationActions({
   const [posted, setPosted] = useState<FundNav | null>(null);
 
   const post = async () => {
+    if (aum === null) return;
     setBusy(true);
     onError(null);
     try {
-      const mark = await postValuation({ service, aum });
+      const mark = await postValuation({ service, aum: toWire(aum) });
       setPosted(mark);
       await onPosted(mark);
     } catch (e) {
@@ -57,7 +60,7 @@ export function ValuationActions({
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="min-w-48 flex-1 text-xs text-ink-soft">{t("admin.valuation.guardHint", "A move past the NAV guard is refused; the owners cannot be asked to lift it from here yet.")}</p>
-        <Button type="button" className={TEAL_CTA} disabled={disabled || busy} onClick={() => void post()}>
+        <Button type="button" className={TEAL_CTA} disabled={disabled || busy || aum === null} onClick={() => void post()}>
           {busy ? <Spinner aria-hidden /> : null}
           {t("admin.valuation.postValuation", "Post valuation")}
         </Button>

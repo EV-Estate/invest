@@ -6,14 +6,20 @@
 
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { ArrowLeft, Minus, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Card, CardContent, Skeleton } from "@evinvest/uikit";
 
+import { ownedUnits } from "@/entities/fund/lib/holdings";
+import type { Read } from "@/shared/lib/resource";
 import type { FundNav, Position } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
 import { Link } from "@/shared/ui/cabinet-link";
 import { PageFrame } from "@/shared/ui/page-frame";
 import { StatTile } from "@/shared/ui/stat-tile";
+import { isNotFound } from "@/views/invest/lib/product";
+import { ReadFigure } from "@/shared/ui/read-state";
+import { ResourceError } from "@/shared/ui/resource-error";
 import { formatSignedUsdt, formatUnits, formatUsdt, valence } from "@/views/invest/lib/format";
 
 export function BackLink() {
@@ -34,7 +40,8 @@ export function HoldingStats({ position }: { position: Position }) {
   const trend = valence(position.pnl);
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <StatTile variant="box" label={t("invest.units", "Units")} value={formatUnits(position.units, locale)} tip="invest.position.units" />
+      <StatTile variant="box" label={t("invest.units", "Units")} value={formatUnits(ownedUnits(position), locale)}
+        hint={position.units_in_orders > 0n ? t("invest.unitsInOrders", "{units} held by open orders and redemptions", { units: formatUnits(position.units_in_orders, locale) }) : undefined} tip="invest.position.units" />
       <StatTile variant="box" label={t("invest.nav", "NAV")} value={formatUsdt(position.nav, locale)} tip="invest.position.nav" />
       <StatTile variant="box" label={t("invest.value", "Value")} value={`${formatUsdt(position.value, locale)} USDT`} emphasis tip="invest.position.value" />
       <StatTile
@@ -51,7 +58,7 @@ export function HoldingStats({ position }: { position: Position }) {
 }
 
 /** A product the caller holds nothing in: the price is all there is to show. */
-export function PriceOnly({ nav, unmarked }: { nav: FundNav | null; unmarked: boolean }) {
+export function PriceOnly({ nav, unmarked }: { nav: Read<FundNav>; unmarked: boolean }) {
   const t = useT();
   const locale = useLocale();
   return (
@@ -63,7 +70,7 @@ export function PriceOnly({ nav, unmarked }: { nav: FundNav | null; unmarked: bo
             {t("invest.navPerUnit", "NAV / unit")}
             <TipAnchor anchor="invest.position.nav" />
           </p>
-          <p className="text-2xl font-semibold tabular-nums">{nav ? `${formatUsdt(nav.nav, locale)} USDT` : "—"}</p>
+          <p className="text-2xl font-semibold tabular-nums"><ReadFigure read={nav} skeletonClass="h-7 w-32">{(mark) => `${formatUsdt(mark.nav, locale)} USDT`}</ReadFigure></p>
         </div>
         <p className="max-w-sm text-sm text-ink-soft">{(unmarked ? t("invest.notYetValuedHint", "Not yet valued — the first subscription prices at 1.0.") : t("invest.noUnitsInFund", "You hold no units in this fund yet."))}</p>
       </CardContent>
@@ -81,20 +88,31 @@ export function ProductLoading({ entrance }: { entrance?: boolean }) {
   );
 }
 
-/** No such product for this caller — the hub's answer, or a read that failed before the
- *  catalog could stand in. `error` is the transport's sentence when there is one. */
-export function ProductMissing({ service, error }: { service: string; error: string | null }) {
+/** No such product for this caller — the hub's answer, never a read that failed. */
+export function ProductMissing({ service, children }: { service: string; children: ReactNode }) {
   const t = useT();
   return (
     <PageFrame width="content">
       <BackLink />
+      {children}
       <Card>
         <CardContent className="flex flex-col items-center gap-2 py-16 text-center text-ink-soft">
           <TriangleAlert className="size-6" />
-          <p className="text-sm">{error ?? t("invest.notRegistered", "No fund is registered as “{service}”.", { service })}</p>
+          <p className="text-sm">{t("invest.notRegistered", "No fund is registered as “{service}”.", { service })}</p>
           <p className="max-w-sm text-xs">{t("invest.notRegisteredHint", "Nothing is registered under this name. If you followed a link here, the product may never have been opened.")}</p>
         </CardContent>
       </Card>
+    </PageFrame>
+  );
+}
+/** Nobody could say what this product is to the caller. Neither "closed" nor "not registered". */
+export function ProductUnread({ reads, children }: { reads: readonly Read<unknown>[]; children?: ReactNode }) {
+  const failed = reads.filter((read) => read.data === undefined && read.error !== null && !isNotFound(read.error));
+  return (
+    <PageFrame width="content">
+      <BackLink />
+      {children}
+      <ResourceError error={failed[0]?.error} onRetry={() => void Promise.all(failed.map((read) => read.refresh()))} retrying={failed.some((read) => read.isValidating)} />
     </PageFrame>
   );
 }

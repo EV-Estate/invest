@@ -41,7 +41,7 @@ use invest_core::{
 		nav::PgNav,
 	},
 	ports::{
-		AllocationRegistry, RedemptionRepository,
+		AllocationRegistry, PageRequest, RedemptionRepository,
 		fees::{FeeAssessments, FeePolicies, FeePolicyChanges, PositionAccruals},
 		money::{AccountLabel, ScopeId},
 	},
@@ -166,7 +166,7 @@ async fn fund_user(h: &Harness, user: UserId, amount: &str) {
 /// would see its backdating overwritten — the assertion makes the helper mean its name.
 async fn subscribe(h: &Harness, user: UserId, service: &ServiceId, amount: &str) {
 	let before = cost_basis_of(h, user, service).await;
-	funds_app::subscribe(&fund_ports(h), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now_unix())
+	common::subscribe(&fund_ports(h), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -221,7 +221,7 @@ impl Book {
 	}
 
 	async fn open(&self, h: &Harness, service: &ServiceId) {
-		let policy = BookPolicy::new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+		let policy = BookPolicy::try_new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 		book_app::set_policy(&h.allocations, &self.store, service, policy).await.unwrap();
 	}
 
@@ -558,7 +558,7 @@ async fn units_escrowed_by_a_resting_sell_are_charged_as_debt_and_the_clock_move
 	assert_eq!(units_of(&h, LedgerAccountKey::SharesOutstanding(service.clone())).await, shares("1000"), "supply is untouched");
 	assert!(accrued_at(&h, user, &service).await > owed_since, "the clock moved: the year has been assessed");
 	assert_close(h.accruals.find(user, &service).await.unwrap().unwrap().debt, usdt("20"), "the debt is on the position");
-	let recorded = fee_app::list_assessments(&h.assessments, user).await.unwrap();
+	let recorded = fee_app::list_assessments(&h.assessments, user, &PageRequest::default()).await.unwrap().items;
 	assert_eq!(recorded.len(), 1, "the deferred charge has its audit row");
 	assert_eq!(recorded[0].charged_units, Shares::ZERO);
 
@@ -657,7 +657,7 @@ async fn a_settlement_the_fund_cannot_cover_is_refused_not_queued() {
 
 	// The investor redeems everything, which really does drain the fund's claim: the
 	// payout settles at NAV 1.0, leaving behind only what the fee units are worth.
-	funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), held, now_unix())
+	common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), held, now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -713,7 +713,7 @@ async fn a_queued_redemption_is_reserved_before_the_manager_is_paid() {
 	// the claim covers the payout; here it does not, so the redemption genuinely QUEUES —
 	// and note what that means: a queue exists precisely because the fund is already short
 	// of what it owes this investor. The queue reserves units, never cash.
-	funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), held, now_unix())
+	common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), held, now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -768,7 +768,7 @@ async fn the_sweeper_charges_every_due_position_and_records_a_statement() {
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 
 	// The charge is on the investor's statement, with the figures that explain it.
-	let statement = h.assessments.list_by_user(user).await.unwrap();
+	let statement = h.assessments.list_by_user(user, &PageRequest::default()).await.unwrap().items;
 	let entry = statement.first().expect("one charge");
 	assert_eq!(entry.service, service);
 	assert_close(entry.management, usdt("20"), "a year of management on 1000 invested");
@@ -784,7 +784,11 @@ async fn the_sweeper_charges_every_due_position_and_records_a_statement() {
 	// statement rather than on that global count.
 	sweeper.sweep(now_unix()).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
-	assert_eq!(h.assessments.list_by_user(user).await.unwrap().len(), 1, "a swept position is not charged again");
+	assert_eq!(
+		h.assessments.list_by_user(user, &PageRequest::default()).await.unwrap().items.len(),
+		1,
+		"a swept position is not charged again"
+	);
 }
 
 #[tokio::test]
@@ -793,7 +797,7 @@ async fn a_zero_rate_policy_is_distinct_from_no_policy_and_also_charges_nothing(
 	let user = person(&h).await;
 	let service = unique_service();
 	open_fund(&h, &service).await;
-	let free = FeePolicy::new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+	let free = FeePolicy::try_new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 	install_policy(&h, &service, free).await;
 
 	fund_user(&h, user, "1000").await;
@@ -902,7 +906,7 @@ async fn a_second_assessor_for_the_same_window_charges_nothing() {
 		"the investor was charged once, not twice"
 	);
 	// And the refused charge left no audit row behind — the whole transaction rolled back.
-	assert_eq!(h.assessments.list_by_user(user).await.unwrap().len(), 1);
+	assert_eq!(h.assessments.list_by_user(user, &PageRequest::default()).await.unwrap().items.len(), 1);
 }
 
 /// Rebuild the snapshot a losing assessor would have held: today's position, but the
@@ -956,7 +960,7 @@ async fn a_holder_with_every_unit_in_a_resting_sell_is_assessed_not_skipped() {
 	assert!(position.accrued_at_unix > owed_since, "the accrual clock moved");
 	assert!(position.crystallized_at_unix > owed_since, "and so did the period clock");
 
-	let recorded = fee_app::list_assessments(&h.assessments, user).await.unwrap();
+	let recorded = fee_app::list_assessments(&h.assessments, user, &PageRequest::default()).await.unwrap().items;
 	assert_eq!(recorded.len(), 1);
 	assert_eq!(recorded[0].charged_units, Shares::ZERO, "the audit row says nothing was collected");
 	assert_eq!(recorded[0].charged_cash, Usdt::ZERO);
@@ -1005,7 +1009,7 @@ async fn units_reserved_by_a_queued_redemption_are_charged_as_debt_and_the_clock
 	funds_app::record_valuation(&h.nav, h.ledger.as_ref(), ValuationId::new(), service.clone(), claim.checked_add(claim).unwrap(), "itest")
 		.await
 		.unwrap();
-	funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), shares("1000"), now_unix())
+	common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), shares("1000"), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;

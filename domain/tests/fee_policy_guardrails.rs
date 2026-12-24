@@ -78,7 +78,7 @@ fn a_position_with_nothing_collectable_is_charged_in_full_and_owes_it_all_as_deb
 #[test]
 fn a_charge_is_empty_exactly_when_nothing_is_owed() {
 	// A zero policy owes nothing however long the clock ran…
-	let none = FeePolicy::new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+	let none = FeePolicy::try_new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 	let charge = assess(&none, &position("1000"), Nav::parse_decimal("2").unwrap(), Trigger::Period, YEAR).unwrap();
 	assert!(charge.due.is_zero());
 	assert!(charge.is_empty());
@@ -104,7 +104,7 @@ fn the_market_value_basis_is_measured_on_the_whole_position_not_the_free_part() 
 	// 1000 units at NAV 2.0 is 2000 of market value, every unit of it in a resting sell.
 	// The 2% is owed on the 2000 — an order moves units into escrow, it does not shrink
 	// what they are worth — and none of it can be taken now.
-	let market = FeePolicy::new(200, 0, 0, ManagementBasis::MarketValue, CrystallizationPeriod::Annual).unwrap();
+	let market = FeePolicy::try_new(200, 0, 0, ManagementBasis::MarketValue, CrystallizationPeriod::Annual).unwrap();
 	let charge = assess(&market, &position("0"), Nav::parse_decimal("2").unwrap(), Trigger::Period, YEAR).unwrap();
 	assert_eq!(charge.management, Usdt::parse_decimal("40").unwrap(), "2% of 1000 units × NAV 2.0, escrow included");
 	assert_eq!(charge.charged_units, Shares::ZERO);

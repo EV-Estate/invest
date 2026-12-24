@@ -54,7 +54,7 @@ impl<A: Authenticate> Authenticate for TokenVersionGuard<A> {
 
 #[cfg(test)]
 mod tests {
-	use std::collections::HashMap;
+	use std::{collections::HashMap, sync::Arc};
 
 	use async_trait::async_trait;
 	use evconcierge_auth::TokenType;

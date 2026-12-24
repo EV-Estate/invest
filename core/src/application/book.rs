@@ -28,7 +28,7 @@ use invest_domain::{
 	allocations::Allocation,
 	balance::{LedgerAccountKey, ServiceId},
 	book::{BookPolicy, CandleResolution, ClientOrderId, Locked, MatchingEngine, Order, OrderId, OrderKind, Price, Rejection, Side, Tif},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares},
 	users::UserId,
 };
@@ -43,6 +43,7 @@ use crate::{
 		ledger::Ledger,
 		money::{Hold, HoldState, MoneyKey, MoneyLedger, ReserveRequest, ScopeId, SubjectRef, VoidRequest},
 		nav::NavMarks,
+		page::{Page, PageRequest},
 		users::UserDirectory,
 	},
 };
@@ -51,6 +52,9 @@ use crate::{
 /// export; a wider one is refused rather than aggregated unbounded.
 pub const MAX_CANDLE_BUCKETS: i64 = 5_000;
 
+/// Consecutive failures of one rise before the sweeper's line goes from warning to error —
+/// the fee-policy promoter's threshold, so one alert rule covers both.
+const PROMOTION_FAILURES_BEFORE_ERROR: u32 = 5;
 /// The driven ports a book command borrows — the [`FundPorts`](super::funds::FundPorts)
 /// idea, with the store, the engine and the live feed beside the ledger and the marks.
 pub struct BookPorts<'a> {
@@ -146,10 +150,10 @@ impl BookFeed {
 pub async fn require_tradable(allocations: &dyn AllocationRegistry, service: &ServiceId, user: UserId) -> Result<Allocation, DomainError> {
 	let record = allocations_app::get_for(allocations, service, user, false).await?;
 	if !record.caller_access.permits_investing() {
-		return Err(DomainError::Precondition(format!(
-			"allocation '{}' is not open to you for trading — an operator must grant you 'invest' access",
-			service
-		)));
+		return Err(DomainError::refused(
+			RefusalCode::AccessRequired,
+			format!("allocation '{service}' is not open to you for trading — an operator must grant you 'invest' access"),
+		));
 	}
 	Ok(record.allocation)
 }
@@ -167,7 +171,7 @@ pub struct WatchStreams {
 impl WatchStreams {
 	/// Both figures must be at least 1: a zero cap would refuse every stream and a zero
 	/// period would make the recheck timer spin (and `tokio::time::interval` panics on it).
-	pub fn new(max_per_caller: u32, recheck: Duration) -> Result<Arc<Self>, DomainError> {
+	pub fn try_new(max_per_caller: u32, recheck: Duration) -> Result<Arc<Self>, DomainError> {
 		if max_per_caller == 0 {
 			return Err(DomainError::Validation("WATCHBOOK_MAX_STREAMS_PER_CALLER must be at least 1".into()));
 		}
@@ -290,10 +294,6 @@ pub async fn cancel_taker_fee_rise(allocations: &dyn AllocationRegistry, store: 
 	policy(store, service).await
 }
 
-/// Consecutive failures of one rise before the sweeper's line goes from warning to error —
-/// the fee-policy promoter's threshold, so one alert rule covers both.
-const PROMOTION_FAILURES_BEFORE_ERROR: u32 = 5;
-
 /// Bind every taker-fee rise whose notice period is over; returns how many were bound. A
 /// rise that cannot bind yet (a holder's notice is neither delivered nor acknowledged) stays
 /// scheduled and is retried on the next tick, the failure streak turning the warning into an
@@ -320,29 +320,17 @@ pub async fn promote_due_rises(store: &dyn BookStore, now_unix: i64, failures: &
 	Ok(promoted)
 }
 
-/// The fund's current price, staleness ignored — the book does not deal at it, it only
-/// records it (on each trade, for the buyer's high-water mark) and shows it.
-async fn current_nav(nav: &dyn NavMarks, ledger: &dyn Ledger, money: &dyn MoneyLedger, service: &ServiceId) -> Result<Nav, DomainError> {
-	Ok(funds_app::nav_of(nav, ledger, money, service).await?.nav)
-}
-
-/// The order a `(user, client_order_id)` names, as a stable id: a retried placement mints
-/// the same order and so asks banking for the same hold, instead of a second one beside an
-/// order that already exists.
-fn order_id_for(user: UserId, client_order_id: &ClientOrderId) -> OrderId {
-	OrderId::from_raw(Uuid::new_v5(&user.raw(), client_order_id.as_str().as_bytes()))
-}
-
 /// Place an order for `user`. Gates in order: the registry (registered, visible, and
 /// `invest` for this caller), the policy (`book_open`, and the unbacked-trading
 /// acknowledgement when the units are held in kind), the grid (tick and lot), the
 /// pricing of a market order off the best opposite quote, the idempotency read, and the
-/// escrow — a sell needs the units free in the holding (Read-First; TigerBeetle's
-/// non-negative flag is the backstop, and a raced over-spend parks the lock and the relay
-/// marks the order `rejected`), a buy a hold in banking on the worst-case cash (notional
-/// at the limit plus the taker fee) — placed BEFORE the order is written, so banking's
-/// refusal (`mandate_required`, `insufficient_funds`, …) is the caller's answer and no order
-/// ever rests without cash behind it.
+/// escrow — a sell needs the units free in the holding (read here to answer early, decided in
+/// [`BookStore::place`] under the lock that redemptions share; TigerBeetle's non-negative
+/// flag is the backstop, and when it refuses the relay marks the order `rejected`), a buy a
+/// hold in banking on the worst-case cash (notional at the limit plus the taker fee) — placed
+/// BEFORE the order is written, so banking's refusal (`mandate_required`,
+/// `insufficient_funds`, …) is the caller's answer and no order ever rests without cash
+/// behind it.
 ///
 /// Idempotent by `client_order_id`: a repeat returns the order the id already names,
 /// provided it asks for the same thing; the same id for a different order is a
@@ -351,7 +339,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 	// An order escrows money the moment it is recorded; a suspended holder may cancel but
 	// not place. Checked first, before any read that costs a round trip to a ledger.
 	if ports.users.standing(user).await?.is_some_and(|standing| !standing.active) {
-		return Err(DomainError::Forbidden("account is suspended".into()));
+		return Err(DomainError::refused(RefusalCode::AccountSuspended, "account is suspended"));
 	}
 	let allocation = require_tradable(ports.allocations, &request.service, user).await?;
 	let policy = policy(ports.store, &request.service).await?.policy;
@@ -389,7 +377,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 			funds_app::require_auth_subject(ports.users, user).await?;
 			let holding = ports.ledger.balance(&LedgerAccountKey::UserShares(request.service.clone(), user)).await?;
 			if Shares::from_base_units(holding.available()) < size.shares() {
-				return Err(DomainError::Validation("insufficient units to sell".into()));
+				return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to sell"));
 			}
 			(Locked::Units(size.shares()), None)
 		}
@@ -403,7 +391,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 				// order's release voids it.
 				ttl_seconds: None,
 				key: MoneyKey::parse(&format!("book_order:{}:hold", id.raw().hyphenated()))?,
-				subject_ref: SubjectRef::new("book_order", id.raw())?,
+				subject_ref: SubjectRef::try_new("book_order", id.raw())?,
 			};
 			// A hold whose answer is lost here and never retried is voided by the hold reaper
 			// (`infrastructure/hold_reaper.rs`) once no order row has followed it for a while.
@@ -453,7 +441,7 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 		size,
 		reserved,
 	);
-	let placed = match ports.store.place(order, ports.engine, &policy, nav, &escrow).await {
+	let placed = match ports.store.place(order, ports.engine, &policy, nav, &escrow, ports.ledger).await {
 		Ok(placed) => placed,
 		Err(err) => {
 			// The transaction may still have committed (its answer lost on the way back): a
@@ -485,45 +473,6 @@ pub async fn place_order(ports: &BookPorts<'_>, user: UserId, request: PlaceOrde
 		PlaceOutcome::Existing(existing) => same_request_or_conflict(existing, &request),
 	}
 }
-
-/// Release the hold of a buy that never made it onto the book. Best effort: a failure is
-/// logged for an operator — the order the hold was for does not exist, so nothing will ever
-/// capture it, and the caller's answer is already an error.
-async fn release_unplaced_hold(money: &dyn MoneyLedger, scope: &ScopeId, hold: &Hold, order: OrderId) {
-	let void = match (
-		MoneyKey::parse(&format!("book_order:{}:void", order.raw().hyphenated())),
-		SubjectRef::new("book_order", order.raw()),
-	) {
-		(Ok(key), Ok(subject_ref)) => VoidRequest {
-			scope: scope.clone(),
-			hold_id: hold.id.clone(),
-			key,
-			subject_ref,
-		},
-		(key, subject) => {
-			tracing::error!(order = %order, hold = %hold.id.0, "book: could not name the release of an unplaced buy's hold: {key:?} {subject:?}");
-			return;
-		}
-	};
-	if let Err(err) = money.void(&void).await {
-		tracing::error!(order = %order, hold = %hold.id.0, "book: the hold of a buy that was never placed could not be released: {err}");
-	}
-}
-
-fn same_request_or_conflict(existing: OrderRecord, request: &PlaceOrderRequest) -> Result<OrderRecord, DomainError> {
-	if existing
-		.order
-		.matches_request(&request.service, request.side, request.kind, request.tif, request.price, request.size)
-	{
-		Ok(existing)
-	} else {
-		Err(DomainError::Conflict(format!(
-			"client order id '{}' already names a different order",
-			request.client_order_id.as_str()
-		)))
-	}
-}
-
 /// Cancel the caller's own resting order; the relay hands its unspent escrow back.
 /// Ownership is checked here; the aggregate refuses to cancel a filled one.
 pub async fn cancel_order(store: &dyn BookStore, relay: &Notify, feed: &BookFeed, id: OrderId, user: UserId) -> Result<OrderRecord, DomainError> {
@@ -539,23 +488,18 @@ pub async fn cancel_order(store: &dyn BookStore, relay: &Notify, feed: &BookFeed
 	feed.publish(existing.order.service(), outcome.revision);
 	Ok(outcome.order)
 }
-
 pub async fn list_open_orders(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>) -> Result<Vec<OrderRecord>, DomainError> {
 	store.list_open(user, service).await
 }
-
-pub async fn list_order_history(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError> {
-	store.list_history(user, service, limit).await
+pub async fn list_order_history(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError> {
+	store.list_history(user, service, page).await
 }
-
-pub async fn list_user_trades(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError> {
-	store.list_user_trades(user, service, limit).await
+pub async fn list_user_trades(store: &dyn BookStore, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError> {
+	store.list_user_trades(user, service, page).await
 }
-
 pub async fn list_trades(store: &dyn BookStore, service: &ServiceId, limit: u32) -> Result<Vec<TradeRecord>, DomainError> {
 	store.list_trades(service, limit).await
 }
-
 /// The aggregated book with its derived figures. Visibility is the caller's to check
 /// first ([`require_visible`]).
 pub async fn snapshot(
@@ -598,7 +542,6 @@ pub async fn snapshot(
 		as_of: now_unix,
 	})
 }
-
 /// One frame for a `WatchBook` subscriber: the snapshot, the freshest `trades` public
 /// trades, and where the caller's own orders last moved.
 // Four ports and a five-field request; a struct would serve this one call site only.
@@ -619,7 +562,6 @@ pub async fn watch_frame(
 	let orders_revision = store.orders_revision(caller, service).await?;
 	Ok(WatchFrame { snapshot, trades, orders_revision })
 }
-
 /// OHLCV buckets over `[from, to)`. The window is bounded by [`MAX_CANDLE_BUCKETS`] at
 /// the requested resolution.
 pub async fn candles(store: &dyn BookStore, service: &ServiceId, resolution: CandleResolution, from: i64, to: i64) -> Result<Vec<Candle>, DomainError> {
@@ -633,6 +575,56 @@ pub async fn candles(store: &dyn BookStore, service: &ServiceId, resolution: Can
 		)));
 	}
 	store.candles(service, resolution, from, to).await
+}
+/// The fund's current price, staleness ignored — the book does not deal at it, it only
+/// records it (on each trade, for the buyer's high-water mark) and shows it.
+async fn current_nav(nav: &dyn NavMarks, ledger: &dyn Ledger, money: &dyn MoneyLedger, service: &ServiceId) -> Result<Nav, DomainError> {
+	Ok(funds_app::nav_of(nav, ledger, money, service).await?.nav)
+}
+
+/// The order a `(user, client_order_id)` names, as a stable id: a retried placement mints
+/// the same order and so asks banking for the same hold, instead of a second one beside an
+/// order that already exists.
+fn order_id_for(user: UserId, client_order_id: &ClientOrderId) -> OrderId {
+	OrderId::from_raw(Uuid::new_v5(&user.raw(), client_order_id.as_str().as_bytes()))
+}
+
+/// Release the hold of a buy that never made it onto the book. Best effort: a failure is
+/// logged for an operator — the order the hold was for does not exist, so nothing will ever
+/// capture it, and the caller's answer is already an error.
+async fn release_unplaced_hold(money: &dyn MoneyLedger, scope: &ScopeId, hold: &Hold, order: OrderId) {
+	let void = match (
+		MoneyKey::parse(&format!("book_order:{}:void", order.raw().hyphenated())),
+		SubjectRef::try_new("book_order", order.raw()),
+	) {
+		(Ok(key), Ok(subject_ref)) => VoidRequest {
+			scope: scope.clone(),
+			hold_id: hold.id.clone(),
+			key,
+			subject_ref,
+		},
+		(key, subject) => {
+			tracing::error!(order = %order, hold = %hold.id.0, "book: could not name the release of an unplaced buy's hold: {key:?} {subject:?}");
+			return;
+		}
+	};
+	if let Err(err) = money.void(&void).await {
+		tracing::error!(order = %order, hold = %hold.id.0, "book: the hold of a buy that was never placed could not be released: {err}");
+	}
+}
+
+fn same_request_or_conflict(existing: OrderRecord, request: &PlaceOrderRequest) -> Result<OrderRecord, DomainError> {
+	if existing
+		.order
+		.matches_request(&request.service, request.side, request.kind, request.tif, request.price, request.size)
+	{
+		Ok(existing)
+	} else {
+		Err(DomainError::Conflict(format!(
+			"client order id '{}' already names a different order",
+			request.client_order_id.as_str()
+		)))
+	}
 }
 
 /// `(last − reference) / reference` as a signed percent with two decimals, floored
@@ -653,9 +645,9 @@ fn percent_change(reference: Price, last: Price) -> Option<String> {
 mod tests {
 	#[test]
 	fn a_zero_cap_or_recheck_period_is_a_configuration_error() {
-		assert!(WatchStreams::new(0, Duration::from_secs(60)).is_err());
-		assert!(WatchStreams::new(4, Duration::ZERO).is_err());
-		assert!(WatchStreams::new(1, Duration::from_secs(1)).is_ok());
+		assert!(WatchStreams::try_new(0, Duration::from_secs(60)).is_err());
+		assert!(WatchStreams::try_new(4, Duration::ZERO).is_err());
+		assert!(WatchStreams::try_new(1, Duration::from_secs(1)).is_ok());
 	}
 
 	use super::*;

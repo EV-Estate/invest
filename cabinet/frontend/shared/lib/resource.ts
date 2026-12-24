@@ -37,6 +37,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
+import { claimIntents } from "./intent-storage";
 import { claimOwnedStorage, ownedResourceKey, sweepOwnedStorage } from "./owned-storage";
 
 /** Seconds a value stays fresh when a resource doesn't name its own window. */
@@ -59,6 +60,25 @@ export interface ResourceSnapshot<T> {
   isValidating: boolean;
   /** Force a read now, ignoring freshness (a retry button, a pull-to-refresh). */
   refresh: () => Promise<void>;
+}
+
+/** What a component needs of a read to show its value, its failure, and a way to try again. */
+export type Read<T> = Pick<ResourceSnapshot<T>, "data" | "error" | "isValidating" | "refresh">;
+
+/** A read whose resource is not named yet: for a Suspense fallback, which must not start one. */
+export const PENDING_READ: Read<never> = { data: undefined, error: null, isValidating: true, refresh: async () => {} };
+
+/** Two reads that only mean something together: a value once both have one, and a retry of whichever failed. */
+export function bothReads<A, B>(a: Read<A>, b: Read<B>): Read<[A, B]> {
+  const missing = [a, b].filter((read) => read.data === undefined);
+  return {
+    data: a.data === undefined || b.data === undefined ? undefined : [a.data, b.data],
+    error: missing.find((read) => read.error !== null)?.error ?? null,
+    isValidating: missing.some((read) => read.isValidating),
+    refresh: async () => {
+      await Promise.all(missing.filter((read) => read.error !== null).map((read) => read.refresh()));
+    },
+  };
 }
 
 export interface ResourceConfig<T, A extends unknown[]> {
@@ -356,11 +376,21 @@ function persistKeyOf(entry: Entry<unknown>): string | null {
   return entry.persist && owner !== null ? ownedResourceKey(owner, entry.key) : null;
 }
 
+/** Counts the shapes the mirrored values have had; raise it when a persisted DTO changes,
+ *  so a tab that outlives a deploy reads the new shape again instead of painting the old one. */
+const MIRROR_SHAPE = 2;
+
+// Amounts are bigints, which JSON has no word for.
+const BIGINT_TAG = "$bigint";
+const tagBigint = (_key: string, value: unknown): unknown => (typeof value === "bigint" ? { [BIGINT_TAG]: value.toString() } : value);
+const untagBigint = (_key: string, value: unknown): unknown =>
+  typeof value === "object" && value !== null && BIGINT_TAG in value && typeof value[BIGINT_TAG] === "string" ? BigInt(value[BIGINT_TAG]) : value;
+
 function writePersisted<T>(entry: Entry<T>): void {
   const key = persistKeyOf(entry);
   if (key === null) return;
   try {
-    sessionStorage.setItem(key, JSON.stringify({ v: entry.data, t: entry.fetchedAt }));
+    sessionStorage.setItem(key, JSON.stringify({ shape: MIRROR_SHAPE, v: entry.data, t: entry.fetchedAt }, tagBigint));
   } catch {
     // Private mode, quota, disabled storage — the in-memory cache is unaffected.
   }
@@ -372,7 +402,8 @@ function readPersisted<T>(entry: Entry<T>): void {
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return;
-    const stored = JSON.parse(raw) as { v: T; t: number };
+    const stored = JSON.parse(raw, untagBigint) as { shape?: number; v: T; t: number };
+    if (stored.shape !== MIRROR_SHAPE) return;
     entry.data = stored.v;
     entry.fetchedAt = stored.t;
     publishSnapshot(entry);
@@ -434,6 +465,7 @@ export function revalidateTag(...tags: readonly string[]): void {
 export function adoptResources(userId: string): void {
   if (owner !== null && owner !== userId) clearResources();
   claimOwnedStorage(userId);
+  claimIntents(userId);
   owner = userId;
   for (const entry of REGISTRY.values()) {
     if (entry.data === undefined) readPersisted(entry);

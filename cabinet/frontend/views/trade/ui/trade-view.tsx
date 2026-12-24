@@ -25,6 +25,7 @@ import { useBookStream } from "@/entities/book/model/book-socket";
 import { allocationDetailResource, allocationsResource, positionsResource } from "@/entities/fund/model/fund-resource";
 import { useResource } from "@/shared/lib/resource";
 import { isClosed, isLocked, selectProduct } from "@/views/invest/lib/product";
+import { ProductUnread } from "@/views/invest/ui/product-stats";
 import { BookPane } from "@/views/trade/ui/book-pane";
 import { ChartPane } from "@/views/trade/ui/chart-pane";
 import { OrderFormPane, type PricePick } from "@/views/trade/ui/order-form-pane";
@@ -50,7 +51,7 @@ export function TradeView({ service }: { service: string }) {
 
   // The feed is opened only for a product that exists; hooks run unconditionally, the
   // subscription does not.
-  const stream = useBookStream(service, product !== undefined && product !== null);
+  const stream = useBookStream(service, product !== undefined && product !== null && product !== "unread");
 
   if (product === undefined) {
     return (
@@ -77,6 +78,8 @@ export function TradeView({ service }: { service: string }) {
     );
   }
 
+  if (product === "unread") return <ProductUnread reads={[detailRead, catalogList, positionList]} />;
+
   // A closed product (delisted but still held, or registered and not open) and one the
   // caller may only view are both locked out of the form; the book itself stays readable,
   // since a price is public information about a product the caller can see.
@@ -87,7 +90,7 @@ export function TradeView({ service }: { service: string }) {
       <TickerPane product={product} status={stream.status} />
       <ChartPane service={service} />
       <BookPane service={service} onPick={(price) => setPick({ price, at: Date.now() })} />
-      <OrderFormPane service={service} policy={policyRead.data ?? null} policyKnown={!policyRead.isLoading} position={product.position} locked={locked} pick={pick} />
+      <OrderFormPane service={service} policyRead={policyRead} positions={positionList} locked={locked} pick={pick} />
       <OrdersPane service={service} />
     </Terminal>
   );

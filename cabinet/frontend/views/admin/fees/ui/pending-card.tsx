@@ -70,8 +70,8 @@ export function PendingCard({ change, current, onCancelled }: { change: FeePolic
       // about a change that no longer is what it shows. The same reread that answers a
       // success brings in what it became (banking#326): the card goes, the history row
       // turns. The sentence is shown meanwhile, without the BFF's variant prefix on it.
-      if (e instanceof RequestError && e.status === 409) revalidateTag(TAG.adminFees);
-      setProblem(feeRefusal(e, t) ?? stripTransportPrefix(errorMessage(e, t)));
+      if (e instanceof RequestError && e.apiCode === "conflict") revalidateTag(TAG.adminFees);
+      setProblem(feeRefusal(e, { kind: "withdraw", change }, t) ?? stripTransportPrefix(errorMessage(e, t)));
     } finally {
       setBusy(false);
     }

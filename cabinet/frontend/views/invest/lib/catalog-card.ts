@@ -6,17 +6,13 @@
 // whose first sentence was a refusal; the card now says the refusal's way out instead.
 
 import type { FundNav } from "@/shared/contracts";
-
-// Relative and with the extension, like `./product.ts`: the node test runner resolves no
-// `@/` alias.
-import { toBaseUnits } from "../../../shared/lib/money.ts";
-import { isClosed, isInKind, isLocked, type Product } from "./product.ts";
+import { heldPosition, isClosed, isInKind, isLocked, type Product } from "@/views/invest/lib/product";
 
 /**
  * The one action a card offers.
  *
  *  · `manage`  — the caller holds units: the page is where they redeem or add.
- *  · `view`    — nothing to do from here (closed, or full with no book); the page explains.
+ *  · `view`    — nothing to promise from here (closed, full with no book, or unread); the page explains.
  *  · `locked`  — an operator holds the product below `invest` for this caller.
  *  · `trade`   — the supply is fully issued and a book is open: the only way in.
  *  · `invest`  — open, and open to this caller.
@@ -25,10 +21,11 @@ export type CardCta = "manage" | "view" | "locked" | "trade" | "invest";
 
 export interface CardInputs {
   product: Product;
-  nav: FundNav | null;
-  /** The book policy's `book_open`; `false` while unread, which offers no trade rather than
-   *  a trade the terminal would refuse. */
-  bookOpen: boolean;
+  /** `undefined` while unread: without it nobody can say whether units are left to buy. */
+  nav: FundNav | undefined;
+  /** The book policy's `book_open`; `undefined` while unread, which offers no trade rather
+   *  than a trade the terminal would refuse. */
+  bookOpen: boolean | undefined;
 }
 
 /**
@@ -38,10 +35,11 @@ export interface CardInputs {
  * banking's, which refuses an unverified subscriber's cash and fails the subscription.
  */
 export function cardCta({ product, nav, bookOpen }: CardInputs): CardCta {
-  if (product.position && toBaseUnits(product.position.units) > 0n) return "manage";
+  if (heldPosition(product)) return "manage";
   if (isClosed(product)) return "view";
   if (isLocked(product)) return "locked";
-  if (nav && toBaseUnits(nav.remaining_capacity) <= 0n) return bookOpen ? "trade" : "view";
+  if (!nav) return "view";
+  if (nav.remaining_capacity <= 0n) return bookOpen ? "trade" : "view";
   return "invest";
 }
 
@@ -55,8 +53,7 @@ export function cardCta({ product, nav, bookOpen }: CardInputs): CardCta {
  */
 export type Liquidity = "navQueued" | "navOrBook" | "book";
 
-export function liquidity(product: Product, bookOpen: boolean | undefined): Liquidity | undefined {
+export function liquidity(product: Product, bookOpen: boolean): Liquidity {
   if (isInKind(product)) return "book";
-  if (bookOpen === undefined) return undefined;
   return bookOpen ? "navOrBook" : "navQueued";
 }

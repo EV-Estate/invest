@@ -79,13 +79,13 @@ function OrdersRead<T, R>({
   resource: Resource<T, [service: string]>;
   service: string;
   /** The list inside the wire object — proto wraps every list in a message. */
-  select: (data: T) => R[] | undefined;
+  select: (data: T) => R[];
   empty: string;
   render: (rows: R[]) => ReactNode;
 }) {
   const read: ResourceSnapshot<T> = useResource(resource, service);
   if (read.data === undefined) {
-    if (read.error) return <ResourceError error={read.error} className="p-3" />;
+    if (read.error) return <ResourceError error={read.error} onRetry={() => void read.refresh()} retrying={read.isValidating} className="m-3" />;
     return (
       <div className="space-y-2 p-3">
         <Skeleton className="h-5 w-full" />
@@ -93,7 +93,7 @@ function OrdersRead<T, R>({
       </div>
     );
   }
-  const rows = select(read.data) ?? [];
+  const rows = select(read.data);
   if (rows.length === 0) return <OpenOrdersEmpty>{empty}</OpenOrdersEmpty>;
   return render(rows);
 }

@@ -7,12 +7,15 @@ use async_trait::async_trait;
 use invest_domain::{
 	balance::ServiceId,
 	error::DomainError,
-	money::{Nav, Usdt},
+	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
 use sqlx::{PgPool, Row};
 
-use crate::ports::positions::{FundPosition, FundPositionReader, UnitFlow};
+use crate::{
+	infrastructure::outbox,
+	ports::positions::{FundPosition, FundPositionReader, UnitFlow},
+};
 
 /// A holder's unit moves in one fund, merged in the database like the operation feed
 /// is. Each branch is the control-plane record the write side already keeps, stamped at
@@ -89,6 +92,11 @@ impl FundPositionReader for PgFundPositions {
 				Ok(UnitFlow { at_unix, delta })
 			})
 			.collect()
+	}
+
+	async fn units_in_flight(&self, user: UserId, service: &ServiceId) -> Result<Shares, DomainError> {
+		let mut conn = self.pool.acquire().await.map_err(repo_err)?;
+		outbox::units_in_flight(&mut conn, user.raw(), service.as_str()).await.map(Shares::from_base_units)
 	}
 }
 

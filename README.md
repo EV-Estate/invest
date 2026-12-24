@@ -218,7 +218,9 @@ round.
 
 Every flow with a cash leg is a saga the relay carries across the two ledgers — the units
 on invest's TigerBeetle, the cash through banking's scope ledger — each step idempotent by
-a key derived from the aggregate (`core/src/infrastructure/relay/sagas.rs`):
+a key derived from the aggregate (`core/src/infrastructure/relay/sagas.rs`). The request that
+opens one carries the client's own `idempotency_key`, unique per user and operation and kept
+with the record: a retry answers that record and opens nothing.
 
 | Flow | Cash in banking | Units in invest |
 | ---- | --------------- | --------------- |

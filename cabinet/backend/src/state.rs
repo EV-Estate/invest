@@ -84,8 +84,21 @@ impl Grpc {
 		Ok(self.funds().list_positions(bearer(token, iv::ListPositionsRequest {})?).await?.into_inner())
 	}
 
-	pub async fn list_redemptions(&self, token: &str) -> Result<iv::RedemptionList, Status> {
-		Ok(self.funds().list_redemptions(bearer(token, iv::ListRedemptionsRequest {})?).await?.into_inner())
+	/// A page of any list below: `limit` 0 = the hub's default, `cursor` empty = the first.
+	pub async fn list_redemptions(&self, token: &str, limit: u32, cursor: String) -> Result<iv::RedemptionList, Status> {
+		let req = iv::ListRedemptionsRequest { limit, cursor };
+		Ok(self.funds().list_redemptions(bearer(token, req)?).await?.into_inner())
+	}
+
+	pub async fn list_subscriptions(&self, token: &str, limit: u32, cursor: String) -> Result<iv::SubscriptionList, Status> {
+		let req = iv::ListSubscriptionsRequest { limit, cursor };
+		Ok(self.funds().list_subscriptions(bearer(token, req)?).await?.into_inner())
+	}
+
+	/// The caller's own charges, across every fund they hold.
+	pub async fn list_fee_assessments(&self, token: &str, limit: u32, cursor: String) -> Result<iv::FeeAssessmentList, Status> {
+		let req = iv::ListFeeAssessmentsRequest { limit, cursor };
+		Ok(self.fees().list_fee_assessments(bearer(token, req)?).await?.into_inner())
 	}
 
 	pub async fn list_allocations(&self, token: &str, include_unlisted: bool) -> Result<iv::AllocationList, Status> {
@@ -251,8 +264,8 @@ impl Grpc {
 
 	/// Every charge this fund has made, across all its holders — the audit trail behind
 	/// the units the settlement above is about to convert.
-	pub async fn fund_fee_assessments(&self, token: &str, service: &str) -> Result<iv::FeeAssessmentList, Status> {
-		let req = iv::ListFundFeeAssessmentsRequest { service: service.to_string() };
+	pub async fn fund_fee_assessments(&self, token: &str, service: String, limit: u32, cursor: String) -> Result<iv::FeeAssessmentList, Status> {
+		let req = iv::ListFundFeeAssessmentsRequest { service, limit, cursor };
 		Ok(self.fees().list_fund_fee_assessments(bearer(token, req)?).await?.into_inner())
 	}
 
@@ -272,20 +285,14 @@ impl Grpc {
 	}
 
 	/// `service` empty = every allocation; `limit` 0 = the hub's default page.
-	pub async fn list_order_history(&self, token: &str, service: &str, limit: u32) -> Result<iv::OrderList, Status> {
-		let req = iv::ListOrderHistoryRequest {
-			service: service.to_string(),
-			limit,
-		};
+	pub async fn list_order_history(&self, token: &str, service: String, limit: u32, cursor: String) -> Result<iv::OrderList, Status> {
+		let req = iv::ListOrderHistoryRequest { service, limit, cursor };
 		Ok(self.book().list_order_history(bearer(token, req)?).await?.into_inner())
 	}
 
 	/// `service` empty = every allocation; `limit` 0 = the hub's default page.
-	pub async fn list_user_trades(&self, token: &str, service: &str, limit: u32) -> Result<iv::TradeList, Status> {
-		let req = iv::ListUserTradesRequest {
-			service: service.to_string(),
-			limit,
-		};
+	pub async fn list_user_trades(&self, token: &str, service: String, limit: u32, cursor: String) -> Result<iv::TradeList, Status> {
+		let req = iv::ListUserTradesRequest { service, limit, cursor };
 		Ok(self.book().list_user_trades(bearer(token, req)?).await?.into_inner())
 	}
 
@@ -331,8 +338,9 @@ impl Grpc {
 		Ok(self.book().set_book_policy(bearer(token, req)?).await?.into_inner())
 	}
 
-	pub async fn redemption_queue(&self, token: &str) -> Result<iv::RedemptionQueue, Status> {
-		Ok(self.funds().list_redemption_queue(bearer(token, iv::ListRedemptionQueueRequest {})?).await?.into_inner())
+	pub async fn redemption_queue(&self, token: &str, limit: u32, cursor: String) -> Result<iv::RedemptionQueue, Status> {
+		let req = iv::ListRedemptionQueueRequest { limit, cursor };
+		Ok(self.funds().list_redemption_queue(bearer(token, req)?).await?.into_inner())
 	}
 
 	pub async fn post_valuation(&self, token: &str, req: iv::PostFundValuationRequest) -> Result<iv::FundNav, Status> {

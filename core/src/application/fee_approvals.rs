@@ -25,7 +25,7 @@
 use std::time::Duration;
 
 use invest_domain::{
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::{FeePolicy, FeePolicyChangeId, FeePolicyChangeState},
 };
 use tracing::{error, info, warn};
@@ -40,24 +40,24 @@ use crate::ports::{
 pub const FEE_POLICY_KIND: &str = "invest:fee_policy";
 /// invest proposes in its own scope only: concierge refuses a relying party anything else.
 pub const APPROVAL_SCOPE: &str = "invest";
-const SUBJECT_TYPE: &str = "fee_policy_change";
-
 /// How often [`round`] runs. concierge's own executor runs every 30 s; a passed change is
 /// scheduled within one more round.
 pub const ROUND_INTERVAL: Duration = Duration::from_secs(30);
-
-/// Proposals pulled, and changes watched, per round.
-const BATCH: u32 = 50;
-
 /// How long an owner change may stand without its proposal before the round closes it. The
 /// request that records it proposes in the same breath, within concierge's call timeout; a
 /// change still unproposed this much later belongs to a request that died.
 pub const UNPROPOSED_AFTER_SECS: i64 = 300;
-
 /// How invest-core starts the message of a refusal that only a fresh sign-in of the requester
 /// cures. The cabinet's BFF reads it and answers its own `reauth_required`.
 pub const REAUTH_REQUIRED: &str = "reauth_required";
+const SUBJECT_TYPE: &str = "fee_policy_change";
 
+/// Proposals pulled, and changes watched, per round.
+const BATCH: u32 = 50;
+
+/// concierge takes an outcome detail as one line of at most this many bytes, and refuses
+/// the whole report otherwise.
+const DETAIL_BYTES: usize = 200;
 /// A refusal the requester cures by confirming their sign-in and asking again.
 pub fn reauth_required(why: &str) -> DomainError {
 	DomainError::Precondition(format!("{REAUTH_REQUIRED}: {why}"))
@@ -71,11 +71,6 @@ pub fn is_reauth_required(message: &str) -> bool {
 /// What the change asks the owners for, as concierge's `subject_ref` and `dedupe_key`.
 pub fn subject_ref(id: FeePolicyChangeId) -> String {
 	format!("{SUBJECT_TYPE}:{id}")
-}
-
-fn parse_subject_ref(raw: &str) -> Option<FeePolicyChangeId> {
-	let id = raw.strip_prefix(SUBJECT_TYPE)?.strip_prefix(':')?;
-	Uuid::parse_str(id).ok().map(FeePolicyChangeId::from_raw)
 }
 
 /// The fields of the proposal, from the STORED change and the terms in force. Only an owner
@@ -148,27 +143,25 @@ pub fn proposal_fields(change: &FeePolicyChange, current: Option<&FeePolicy>) ->
 		},
 	])
 }
-
 /// The payload hash concierge must hold for `change`.
 pub fn expected_hash(change: &FeePolicyChange, current: Option<&FeePolicy>) -> Result<String, DomainError> {
 	let fields = proposal_fields(change, current)?;
 	Ok(payload_hash(FEE_POLICY_KIND, APPROVAL_SCOPE, &subject_ref(change.id), &fields))
 }
-
 /// The handles proposing and executing borrow.
 pub struct FeeApprovalPorts<'a> {
 	pub approvals: &'a dyn Approvals,
 	pub changes: &'a dyn FeePolicyChanges,
 	pub policies: &'a dyn FeePolicies,
 }
-
 /// Propose `change` to the owners in the name of the person `proof` belongs to, whose
 /// `auth_subject` is `requested_by`. `change` is an owner change still `awaiting_consilium`,
 /// written by this request.
 ///
 /// Anything short of an opened, matching proposal closes the change `rejected` and answers
 /// why ([`DomainError::Precondition`]; [`reauth_required`] when concierge did not take the
-/// proof). The proof is not kept, so a change that is not proposed here never is.
+/// proof, [`RefusalCode::NotEnoughOwners`] when too few owners are left to ask). The proof
+/// is not kept, so a change that is not proposed here never is.
 pub async fn propose(ports: &FeeApprovalPorts<'_>, change: FeePolicyChange, requested_by: &str, proof: &UserProof) -> Result<FeePolicyChange, DomainError> {
 	let current = ports.policies.find(&change.service).await?;
 	let fields = proposal_fields(&change, current.as_ref())?;
@@ -208,6 +201,14 @@ pub async fn propose(ports: &FeeApprovalPorts<'_>, change: FeePolicyChange, requ
 			ports.changes.close_unapproved(change.id, None, "the requester's confirmed sign-in was not accepted").await?;
 			Err(reauth_required("confirm your sign-in again and submit the change again"))
 		}
+		Err(ApprovalsError::NotEnoughOwners(why)) => {
+			warn!(change_id = %change.id, "fee approvals: too few owners besides the requester: {why}");
+			ports.changes.close_unapproved(change.id, None, "too few active owners besides the requester").await?;
+			Err(DomainError::refused(
+				RefusalCode::NotEnoughOwners,
+				"the change was not put to the owners: too few active owners besides you can decide it",
+			))
+		}
 		Err(ApprovalsError::Refused(why)) => {
 			error!(change_id = %change.id, "fee approvals: concierge refused the proposal: {why}");
 			refuse(format!("concierge refused the proposal: {why}")).await
@@ -220,11 +221,6 @@ pub async fn propose(ports: &FeeApprovalPorts<'_>, change: FeePolicyChange, requ
 		}
 	}
 }
-
-fn approval_uuid(view: &ApprovalView) -> Result<Uuid, DomainError> {
-	Uuid::parse_str(&view.id).map_err(|_| DomainError::Repository(format!("concierge named an approval by a non-UUID id {:?}", view.id)))
-}
-
 /// Withdraw the proposal of a change the operator has just cancelled. Best effort: a
 /// withdrawal concierge does not take now is retried by [`round`].
 pub async fn withdraw_cancelled(ports: &FeeApprovalPorts<'_>, change: &FeePolicyChange) -> Result<(), DomainError> {
@@ -240,7 +236,6 @@ pub async fn withdraw_cancelled(ports: &FeeApprovalPorts<'_>, change: &FeePolicy
 		}
 	}
 }
-
 /// One round's outcome, as counts — for the tests and the log.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ApprovalRound {
@@ -252,13 +247,20 @@ pub struct ApprovalRound {
 	pub reported: usize,
 	pub withdrawn: usize,
 }
-
 /// One pass. Safe beside another replica's and from a test: every step is idempotent.
 pub async fn round(ports: &FeeApprovalPorts<'_>, now: i64) -> Result<ApprovalRound, DomainError> {
 	let mut round = ApprovalRound::default();
 	execute_approved(ports, &mut round, now).await?;
 	watch(ports, &mut round, now).await?;
 	Ok(round)
+}
+fn parse_subject_ref(raw: &str) -> Option<FeePolicyChangeId> {
+	let id = raw.strip_prefix(SUBJECT_TYPE)?.strip_prefix(':')?;
+	Uuid::parse_str(id).ok().map(FeePolicyChangeId::from_raw)
+}
+
+fn approval_uuid(view: &ApprovalView) -> Result<Uuid, DomainError> {
+	Uuid::parse_str(&view.id).map_err(|_| DomainError::Repository(format!("concierge named an approval by a non-UUID id {:?}", view.id)))
 }
 
 async fn execute_approved(ports: &FeeApprovalPorts<'_>, round: &mut ApprovalRound, now: i64) -> Result<(), DomainError> {
@@ -280,10 +282,6 @@ async fn execute_approved(ports: &FeeApprovalPorts<'_>, round: &mut ApprovalRoun
 	}
 	Ok(())
 }
-
-/// concierge takes an outcome detail as one line of at most this many bytes, and refuses
-/// the whole report otherwise.
-const DETAIL_BYTES: usize = 200;
 
 fn outcome_detail(detail: &str) -> String {
 	let mut line = String::with_capacity(detail.len().min(DETAIL_BYTES));
@@ -318,7 +316,7 @@ async fn report(
 				ports.changes.note_approval_state(change, state, None).await?;
 			}
 		}
-		Err(ApprovalsError::Refused(why) | ApprovalsError::ReauthRequired(why)) => {
+		Err(ApprovalsError::Refused(why) | ApprovalsError::ReauthRequired(why) | ApprovalsError::NotEnoughOwners(why)) => {
 			error!(%approval_id, ?outcome, "fee approvals: concierge refused the outcome, so it holds none for this proposal: {why}");
 		}
 		Err(err @ (ApprovalsError::Unavailable(_) | ApprovalsError::Throttled(_))) => {

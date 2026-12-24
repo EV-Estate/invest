@@ -2,7 +2,8 @@
 
 // The sessionStorage entries that belong to one signed-in user, and the marker that says
 // whose they are. sessionStorage outlives a sign-out in the same tab, so the entries carry
-// their owner in the key and are swept when the owner changes.
+// their owner in the key and are swept when the owner changes. A money request without a verdict
+// is not among them: it has to outlive a lost session (`./intent-storage.ts`).
 
 export const RESOURCE_PREFIX = "ev.cabinet.resource:";
 
@@ -15,7 +16,7 @@ const OWNER_KEY = "ev.cabinet.owner";
 /** The key a cached read is mirrored under: the same read by two users is two entries. */
 export const ownedResourceKey = (userId: string, key: string): string => `${RESOURCE_PREFIX}${userId}:${key}`;
 
-function storage(): Storage | null {
+function ownedStorage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.sessionStorage;
   } catch {
@@ -26,7 +27,7 @@ function storage(): Storage | null {
 
 /** Remove everything a user left in this tab. */
 export function sweepOwnedStorage(): void {
-  const store = storage();
+  const store = ownedStorage();
   if (!store) return;
   for (const key of Array.from({ length: store.length }, (_, index) => store.key(index))) {
     if (key !== null && (key === OWNER_KEY || OWNED_PREFIXES.some((prefix) => key.startsWith(prefix)))) store.removeItem(key);
@@ -35,7 +36,7 @@ export function sweepOwnedStorage(): void {
 
 /** Claim this tab's storage for `userId`, sweeping what another user left behind. */
 export function claimOwnedStorage(userId: string): void {
-  const store = storage();
+  const store = ownedStorage();
   if (!store) return;
   const owner = store.getItem(OWNER_KEY);
   if (owner === userId) return;

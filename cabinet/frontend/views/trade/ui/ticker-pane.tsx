@@ -15,19 +15,20 @@ import { Badge } from "@evinvest/uikit";
 import { bookSnapshotResource } from "@/entities/book/model/book-resource";
 import type { BookStreamStatus } from "@/entities/book/model/book-socket";
 import { cn } from "@/shared/lib/cn";
+import { type Nav, type Price, valenceClass } from "@/shared/lib/money";
 import { useResource } from "@/shared/lib/resource";
 import { Link } from "@/shared/ui/cabinet-link";
 import { ProductIcon, productTone } from "@/shared/ui/icons/products";
 import type { Product } from "@/views/invest/lib/product";
-import { formatChange, formatUnits, formatUsdt, isFall } from "@/views/trade/lib/format";
+import { formatChange, formatUnits, formatUsdt } from "@/views/trade/lib/format";
 import { TerminalTicker, TickerStat } from "@/views/trade/ui/terminal";
 
 export function TickerPane({ product, status }: { product: Product; status: BookStreamStatus }) {
   const t = useT();
   const locale = useLocale();
   const book = useResource(bookSnapshotResource, product.service).data ?? null;
-  const price = (value: string | undefined) => (value ? formatUsdt(value, locale) : "—");
-  const fall = isFall(book?.change_24h);
+  const price = (value: Price | Nav | null | undefined) => (value ? formatUsdt(value, locale) : "—");
+  const change = book?.change_24h ?? null;
 
   return (
     <TerminalTicker>
@@ -47,8 +48,8 @@ export function TickerPane({ product, status }: { product: Product; status: Book
         </span>
       </Link>
       <TickerStat label={t("trade.ticker.last", "Last")} value={price(book?.last_price)} className={book?.last_side === "sell" ? "text-accent-error" : book?.last_side === "buy" ? "text-positive" : undefined} />
-      <TickerStat label={t("trade.ticker.change", "24h change")} value={formatChange(book?.change_24h)} className={book?.change_24h ? (fall ? "text-accent-error" : "text-positive") : undefined} />
-      <TickerStat label={t("trade.ticker.volume", "24h volume")} value={book?.volume_24h ? formatUnits(book.volume_24h, locale) : "—"} />
+      <TickerStat label={t("trade.ticker.change", "24h change")} value={formatChange(change)} className={change === null ? undefined : valenceClass(change)} />
+      <TickerStat label={t("trade.ticker.volume", "24h volume")} value={book ? formatUnits(book.volume_24h, locale) : "—"} />
       <TickerStat label={t("trade.ticker.mid", "Mid")} value={price(book?.mid)} />
       <TickerStat label={t("trade.ticker.spread", "Spread")} value={price(book?.spread)} />
       <TickerStat label={t("trade.ticker.nav", "NAV")} value={price(book?.nav)} title={t("trade.ticker.navHint", "The book price is what holders trade at; NAV is the fund's own mark.")} />

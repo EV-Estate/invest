@@ -46,47 +46,6 @@ use crate::{
 pub struct InMemoryMoneyLedger {
 	state: Mutex<State>,
 }
-
-#[derive(Default)]
-struct State {
-	/// invest's own accounts; `fee` collectors are banking's and live in `collected`.
-	accounts: HashMap<(ScopeId, AccountLabel), Usdt>,
-	/// What each scope's `fee` collector received from sweeps (before banking forwarded it).
-	collected: HashMap<ScopeId, Usdt>,
-	/// `(main, treasury)`: banking's own, where every other scope's collected fees end.
-	treasury: Usdt,
-	compartments: HashMap<(ScopeId, String), Usdt>,
-	holds: HashMap<HoldId, Hold>,
-	/// (rpc, scope, key) → (the terms first asked, the answer given).
-	keys: HashMap<(&'static str, ScopeId, String), (String, Answer)>,
-	next_id: u64,
-	unimplemented: HashSet<&'static str>,
-	refusals: HashMap<&'static str, Refusal>,
-	/// rpc → how many more calls answer UNAVAILABLE.
-	outages: HashMap<&'static str, u32>,
-	/// The money-event log, oldest first; positions step by one here (banking's have gaps).
-	events: Vec<MoneyEvent>,
-	operations: HashMap<OperationId, Operation>,
-}
-
-/// A `RequestPayout` as banking stores it.
-#[derive(Clone)]
-struct Operation {
-	scope: ScopeId,
-	from: AccountLabel,
-	lines: Vec<PayoutLine>,
-	view: PendingOperation,
-}
-
-#[derive(Clone)]
-enum Answer {
-	Account(ScopeAccount),
-	Hold(Hold),
-	Payout(Payout),
-	Transfer(Transfer),
-	Operation(PendingOperation),
-}
-
 impl InMemoryMoneyLedger {
 	pub fn new() -> Self {
 		Self::default()
@@ -314,6 +273,27 @@ impl InMemoryMoneyLedger {
 	}
 }
 
+#[derive(Default)]
+struct State {
+	/// invest's own accounts; `fee` collectors are banking's and live in `collected`.
+	accounts: HashMap<(ScopeId, AccountLabel), Usdt>,
+	/// What each scope's `fee` collector received from sweeps (before banking forwarded it).
+	collected: HashMap<ScopeId, Usdt>,
+	/// `(main, treasury)`: banking's own, where every other scope's collected fees end.
+	treasury: Usdt,
+	compartments: HashMap<(ScopeId, String), Usdt>,
+	holds: HashMap<HoldId, Hold>,
+	/// (rpc, scope, key) → (the terms first asked, the answer given).
+	keys: HashMap<(&'static str, ScopeId, String), (String, Answer)>,
+	next_id: u64,
+	unimplemented: HashSet<&'static str>,
+	refusals: HashMap<&'static str, Refusal>,
+	/// rpc → how many more calls answer UNAVAILABLE.
+	outages: HashMap<&'static str, u32>,
+	/// The money-event log, oldest first; positions step by one here (banking's have gaps).
+	events: Vec<MoneyEvent>,
+	operations: HashMap<OperationId, Operation>,
+}
 impl State {
 	/// The answer a key already holds: the original for the same terms, a conflict for
 	/// others, `None` for a first use.
@@ -367,6 +347,24 @@ impl State {
 		*balance = balance.checked_add(amount).ok_or_else(|| MoneyLedgerError::Invalid("compartment overflows".into()))?;
 		Ok(())
 	}
+}
+
+/// A `RequestPayout` as banking stores it.
+#[derive(Clone)]
+struct Operation {
+	scope: ScopeId,
+	from: AccountLabel,
+	lines: Vec<PayoutLine>,
+	view: PendingOperation,
+}
+
+#[derive(Clone)]
+enum Answer {
+	Account(ScopeAccount),
+	Hold(Hold),
+	Payout(Payout),
+	Transfer(Transfer),
+	Operation(PendingOperation),
 }
 
 fn unexpected(rpc: &str) -> MoneyLedgerError {
@@ -688,7 +686,7 @@ mod tests {
 	}
 
 	fn subject() -> SubjectRef {
-		SubjectRef::new("subscription", uuid::Uuid::new_v4()).unwrap()
+		SubjectRef::try_new("subscription", uuid::Uuid::new_v4()).unwrap()
 	}
 
 	fn alloc() -> AccountLabel {
@@ -771,7 +769,7 @@ mod tests {
 			}],
 			reason: PayoutReason::Redemption,
 			key: key("p1"),
-			subject_ref: SubjectRef::new("redemption", uuid::Uuid::nil()).unwrap(),
+			subject_ref: SubjectRef::try_new("redemption", uuid::Uuid::nil()).unwrap(),
 		};
 		ledger.payout(&payout("2")).await.unwrap();
 		assert!(matches!(ledger.payout(&payout("3")).await, Err(MoneyLedgerError::IdempotencyConflict(_))));
@@ -806,7 +804,7 @@ mod tests {
 			from: alloc(),
 			amount: usdt("4"),
 			key: key("s1"),
-			subject_ref: SubjectRef::new("fee_settlement", uuid::Uuid::nil()).unwrap(),
+			subject_ref: SubjectRef::try_new("fee_settlement", uuid::Uuid::nil()).unwrap(),
 		};
 		ledger.sweep_fees(&sweep).await.unwrap();
 		ledger.sweep_fees(&sweep).await.unwrap();
@@ -854,7 +852,7 @@ mod tests {
 				amount: usdt("3"),
 			}],
 			key: key("q1"),
-			subject_ref: SubjectRef::new("redemption", uuid::Uuid::nil()).unwrap(),
+			subject_ref: SubjectRef::try_new("redemption", uuid::Uuid::nil()).unwrap(),
 			memo: String::new(),
 		};
 		let operation = ledger.request_payout(&request).await.unwrap();

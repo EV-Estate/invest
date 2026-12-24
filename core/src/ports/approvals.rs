@@ -11,6 +11,17 @@ use sha2::{Digest, Sha256};
 
 use crate::ports::catalog::KindLevel;
 
+#[async_trait]
+pub trait Approvals: Send + Sync {
+	/// Open `proposal` in the name of the person `proof` belongs to.
+	async fn propose(&self, proposal: &Proposal, proof: &UserProof) -> Result<ApprovalView, ApprovalsError>;
+	async fn get(&self, approval_id: &str) -> Result<ApprovalView, ApprovalsError>;
+	/// The passed proposals of invest's namespace that are due, oldest first. A pull claims
+	/// nothing: a proposal is served again until its outcome is reported.
+	async fn pull_approved(&self, limit: u32) -> Result<Vec<ApprovalView>, ApprovalsError>;
+	async fn report(&self, approval_id: &str, outcome: ApprovalOutcome, detail: &str) -> Result<(), ApprovalsError>;
+	async fn withdraw(&self, approval_id: &str, reason: &str) -> Result<ApprovalView, ApprovalsError>;
+}
 /// One typed value of a proposal, as concierge renders it to the voters.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ApprovalValue {
@@ -158,24 +169,15 @@ pub enum ApprovalsError {
 	/// The person confirms their sign-in again; the same request never passes.
 	#[error("concierge wants a fresh sign-in: {0}")]
 	ReauthRequired(String),
+	/// Without the requester too few active owners are left to decide.
+	#[error("concierge has too few owners to ask: {0}")]
+	NotEnoughOwners(String),
 	/// The namespace's cap on live proposals in one scope.
 	#[error("concierge is at its limit: {0}")]
 	Throttled(String),
 	/// Not reachable, too slow, or configured wrong: the same call later may succeed.
 	#[error("concierge is unavailable: {0}")]
 	Unavailable(String),
-}
-
-#[async_trait]
-pub trait Approvals: Send + Sync {
-	/// Open `proposal` in the name of the person `proof` belongs to.
-	async fn propose(&self, proposal: &Proposal, proof: &UserProof) -> Result<ApprovalView, ApprovalsError>;
-	async fn get(&self, approval_id: &str) -> Result<ApprovalView, ApprovalsError>;
-	/// The passed proposals of invest's namespace that are due, oldest first. A pull claims
-	/// nothing: a proposal is served again until its outcome is reported.
-	async fn pull_approved(&self, limit: u32) -> Result<Vec<ApprovalView>, ApprovalsError>;
-	async fn report(&self, approval_id: &str, outcome: ApprovalOutcome, detail: &str) -> Result<(), ApprovalsError>;
-	async fn withdraw(&self, approval_id: &str, reason: &str) -> Result<ApprovalView, ApprovalsError>;
 }
 
 /// concierge's `payload_hash` (§5.4): SHA-256, lowercase hex, of the kind, the scope, the

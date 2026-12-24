@@ -10,6 +10,7 @@ import type { MessageValues, Translate } from "@evinvest/i18n";
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { Alert, AlertDescription, AlertTitle } from "@evinvest/uikit";
 
+import type { ApiErrorCode } from "@/shared/contracts";
 import type { Order } from "@/shared/contracts/book";
 import { RequestError, errorMessage } from "@/shared/lib/api-client";
 import { SupportLink } from "@/shared/ui/support-link";
@@ -61,6 +62,21 @@ const placedWords = (t: Translate, args: MessageValues): Record<PlacedOutcome, s
   cancelled: t("trade.form.placed.cancelled", "Nothing crossed, so the order was cancelled.", args),
 });
 
+/** The caller's access is the reason, which support can raise. */
+const ACCESS_CODES: ReadonlySet<ApiErrorCode> = new Set(["access_required", "account_suspended", "forbidden"]);
+const REFUSALS: ReadonlySet<ApiErrorCode> = new Set([
+  ...ACCESS_CODES,
+  "account_pending",
+  "failed_precondition",
+  "insufficient_funds",
+  "insufficient_units",
+  "mandate_required",
+  "money_refused",
+  "product_closed",
+  "scope_frozen",
+  "user_frozen",
+]);
+
 export function OrderOutcome({ outcome }: { outcome: Outcome }) {
   const t = useT();
   const locale = useLocale();
@@ -68,30 +84,29 @@ export function OrderOutcome({ outcome }: { outcome: Outcome }) {
     const order = outcome.order;
     const stateLabel = orderStateLabel(order, t);
     const placed = placedOutcome(order);
-    const args = { filled: formatUnits(order.filled, locale), size: formatUnits(order.size, locale), avg: formatUsdt(order.avg_fill_price, locale), reason: order.reject_reason ?? "" };
+    const args = { filled: formatUnits(order.filled, locale), size: formatUnits(order.size, locale), avg: order.avg_fill_price === null ? "—" : formatUsdt(order.avg_fill_price, locale), reason: order.reject_reason };
     return (
       <div className="px-3 pb-3">
         <Alert tone={placed === "rejected" ? "error" : "neutral"}>
           {placed === "resting" ? <Clock className="size-4" /> : <CheckCircle2 className="size-4" />}
-          <AlertTitle>{stateLabel ?? (order.state ?? "")}</AlertTitle>
+          <AlertTitle>{stateLabel ?? order.state}</AlertTitle>
           <AlertDescription>{placedWords(t, args)[placed]}</AlertDescription>
         </Alert>
       </div>
     );
   }
-  // 412 is the hub's "not for you": book closed, access below `invest`, or a market order
-  // into an empty side. 409 is the retry key doing its job — the order already landed.
-  const status = outcome.error instanceof RequestError ? outcome.error.status : 0;
-  const refused = status === 412;
-  const title = refused ? t("trade.form.refusedTitle", "Order refused") : status === 409 ? t("trade.form.duplicateTitle", "Already submitted") : t("trade.form.failedTitle", "Order failed");
+  const code = outcome.error instanceof RequestError ? outcome.error.apiCode : null;
+  // `conflict` is the retry key doing its job: the order already landed.
+  const title = code === "conflict" ? t("trade.form.duplicateTitle", "Already submitted") : code !== null && REFUSALS.has(code) ? t("trade.form.refusedTitle", "Order refused") : t("trade.form.failedTitle", "Order failed");
+  const support = code !== null && ACCESS_CODES.has(code);
   return (
     <div className="px-3 pb-3">
       <Alert tone="error">
         <TriangleAlert className="size-4" />
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
-          {refused ? t("trade.form.refusedBody", "{detail} If you think you should be able to trade this product:", { detail: errorMessage(outcome.error, t) }) : errorMessage(outcome.error, t)}
-          {refused && (
+          {support ? t("trade.form.refusedBody", "{detail} If you think you should be able to trade this product:", { detail: errorMessage(outcome.error, t) }) : errorMessage(outcome.error, t)}
+          {support && (
             <>
               {" "}
               <SupportLink />

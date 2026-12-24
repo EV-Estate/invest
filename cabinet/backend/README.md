@@ -52,8 +52,10 @@ own can arrive too.
 ### Errors of the API
 
 `{ "error": "<text>", "code": "<code>" }`, whichever layer refused. `error` is prose and may
-change; `code` is the contract, listed in `error.rs` (`CODES`). A 409 is either `conflict` or
-`user_mismatch`: the page acts for another user than the one signed in now, and nothing was sent.
+change; `code` is the contract, listed in `error.rs` (`CODES`). A 409 is `conflict`,
+`user_mismatch` (the page acts for another user than the one signed in now, and nothing was sent), or
+`idempotency_conflict`. A refusal invest-core names in `x-invest-error-code` keeps that code; any other
+gets the general one of its HTTP status.
 
 ### Who asks does not vote (D24(1))
 
@@ -114,10 +116,20 @@ mutation. invest-core re-checks every act against its own projection. `SessionIn
 | ----- | ------ | ----------- |
 | auth | `auth/login`, `auth/session`, `auth/logout`, `auth/reauth`; `/cabinet/auth/callback` | — (concierge) |
 | catalog | `allocations`, `allocations/detail` | `AllocationsService` |
-| funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
+| funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscriptions`, `funds/fees`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
 | book | `book`, `book/trades`, `book/candles`, `book/policy`, `book/orders` (GET, POST), `book/orders/cancel`, `book/orders/history`, `book/fills`, `book/ws` | `BookService` |
 | console | `admin/allocations{,/register,/update,/state,/cap,/access,/backing,/holders,/treasury,/book,/issue,/retire,/grants,/grants/grant,/grants/revoke}`, `admin/fees/{policies,policy,policy/cancel,policy/acknowledge-notices,changes,shares,settle,assessments}`, `admin/valuation/{queue,post,settle,fail}`, `admin/revenue` | all four |
 | health | `health/live` (the probe), `health` (deep: invest-core + Postgres) | `grpc.health.v1` |
+
+Lists that grow page alike: `funds/subscriptions`, `funds/fees`, `funds/redemptions`,
+`book/orders/history`, `book/fills`, `admin/valuation/queue` and `admin/fees/assessments` take
+`?limit=` (absent or 0 = 100, at most 200) and `?cursor=` (the previous page's `next_cursor`, opaque)
+and answer `next_cursor`, `null` on the last page.
+
+`funds/subscribe` and `funds/redeem` require an `idempotency_key` in the body: a UUID the page makes for
+one intent and sends again with every retry. invest-core answers a repeat with the record the key
+already names (`contracts/proto/invest/v1/funds.proto`, RETRIES); the BFF refuses a missing or
+malformed one (`invalid_idempotency_key`).
 
 Changed against banking: `admin/revenue` is the `fee` line of invest-core's
 `ListAllocationTreasury`, the call behind `admin/allocations/treasury` (invest-core has no

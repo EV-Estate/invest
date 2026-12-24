@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
+
+const ANY = z.any();
 
 const user = (userId: string) => ({ userId, email: "x@example.com", emailVerified: true, status: "active", role: "investor", isAdmin: false, roleIsBreakGlass: false });
 const signedIn = (userId: string) => Response.json({ authenticated: true, permissions: [], user: user(userId) });
@@ -52,7 +55,7 @@ describe("a 401 from the BFF", () => {
     sessions = [() => signedIn("a")];
     answers = [refused, () => Response.json({ ok: 1 })];
     const { getJson, currentSession } = await page();
-    await expect(getJson("/api/x")).resolves.toEqual({ ok: 1 });
+    await expect(getJson("/api/x", ANY)).resolves.toEqual({ ok: 1 });
     expect(sent).toHaveLength(2);
     expect(currentSession().status).toBe("active");
   });
@@ -61,7 +64,7 @@ describe("a 401 from the BFF", () => {
     sessions = [() => signedIn("a"), guest];
     answers = [refused];
     const { getJson, changes, SessionExpiredError } = await page();
-    const results = await Promise.allSettled([getJson("/api/x"), getJson("/api/y"), getJson("/api/z")]);
+    const results = await Promise.allSettled([getJson("/api/x", ANY), getJson("/api/y", ANY), getJson("/api/z", ANY)]);
     for (const result of results) expect(result).toMatchObject({ status: "rejected", reason: expect.any(SessionExpiredError) });
     expect(changes).toEqual(["active", "guest"]);
   });
@@ -70,7 +73,7 @@ describe("a 401 from the BFF", () => {
     sessions = [() => signedIn("a")];
     answers = [refused];
     const { getJson, currentSession, SessionExpiredError } = await page();
-    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(SessionExpiredError);
     expect(sent).toHaveLength(2);
     expect(currentSession().status).toBe("guest");
   });
@@ -79,7 +82,7 @@ describe("a 401 from the BFF", () => {
     sessions = [() => signedIn("a"), () => new Response(null, { status: 503 })];
     answers = [refused];
     const { getJson, currentSession, RequestError } = await page();
-    await expect(getJson("/api/x")).rejects.toBeInstanceOf(RequestError);
+    await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(RequestError);
     expect(currentSession().status).toBe("active");
   });
 
@@ -87,7 +90,7 @@ describe("a 401 from the BFF", () => {
     sessions = [() => signedIn("a"), () => signedIn("b")];
     answers = [refused, () => Response.json({ ok: 1 })];
     const { postJson, SessionChangedError } = await page();
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionChangedError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionChangedError);
     expect(sent).toEqual(["POST /cabinet/api/orders"]);
   });
 });
@@ -96,7 +99,7 @@ it("should not send a known guest's request at all", async () => {
   sessions = [guest];
   answers = [refused];
   const { getJson, SessionExpiredError } = await page();
-  await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+  await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(SessionExpiredError);
   expect(sent).toEqual([]);
 });
 
@@ -116,7 +119,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
     answers = [() => Response.json({ ok: 1 })];
     const { postJson, currentUserId, SessionChangedError } = await pageOfA();
     cookieOf("b");
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionChangedError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionChangedError);
     expect(sent).toEqual([]);
     expect(currentUserId()).toBe("b");
   });
@@ -126,7 +129,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
     answers = [() => Response.json({ ok: 1 })];
     const { postJson } = await pageOfA();
     cookieOf("b");
-    await expect(postJson("/api/orders", {})).rejects.toMatchObject({ status: 503, code: "err.serverUnavailable" });
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toMatchObject({ status: 503, code: "err.serverUnavailable" });
     expect(sent).toEqual([]);
   });
 
@@ -135,7 +138,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
     answers = [() => Response.json({ ok: 1 })];
     const { postJson } = await pageOfA();
     cookieOf("a2");
-    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
+    await expect(postJson("/api/orders", {}, ANY)).resolves.toEqual({ ok: 1 });
     expect(sentCsrf).toEqual(["csrf-a2"]);
   });
 
@@ -149,7 +152,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
       () => Response.json({ ok: 1 }),
     ];
     const { postJson, SessionChangedError } = await pageOfA();
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionChangedError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionChangedError);
     expect(sent).toHaveLength(1);
   });
 
@@ -162,7 +165,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
       },
     ];
     const { getJson, SessionChangedError } = await pageOfA();
-    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionChangedError);
+    await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(SessionChangedError);
   });
 
   it("should not end the newer session for a replay the older one was refused", async () => {
@@ -175,7 +178,7 @@ describe("a session cookie replaced by another tab, unheard", () => {
       },
     ];
     const { postJson, currentSession, SessionExpiredError } = await pageOfA();
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionExpiredError);
     expect(currentSession().status).toBe("active");
   });
 });
@@ -185,8 +188,8 @@ describe("the user a mutation is for", () => {
     sessions = [() => signedIn("a")];
     answers = [() => Response.json({ ok: 1 })];
     const { getJson, postJson } = await page();
-    await postJson("/api/orders", {});
-    await getJson("/api/x");
+    await postJson("/api/orders", {}, ANY);
+    await getJson("/api/x", ANY);
     expect(sentExpected).toEqual(["a", null]);
   });
 
@@ -194,7 +197,7 @@ describe("the user a mutation is for", () => {
     sessions = [() => new Response(null, { status: 503 })];
     answers = [() => Response.json({ ok: 1 })];
     const { postJson } = await page();
-    await postJson("/api/orders", {});
+    await postJson("/api/orders", {}, ANY);
     expect(sentExpected).toEqual([null]);
   });
 
@@ -202,7 +205,7 @@ describe("the user a mutation is for", () => {
     sessions = [() => signedIn("a"), () => signedIn("b")];
     answers = [() => Response.json({ error: "another account is signed in now; reload the page", code: "user_mismatch" }, { status: 409 })];
     const { postJson, currentUserId, changes, SessionChangedError } = await page();
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionChangedError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionChangedError);
     expect(sent).toHaveLength(1);
     expect(changes).toEqual(["active", "loading", "active"]);
     expect(currentUserId()).toBe("b");
@@ -212,7 +215,7 @@ describe("the user a mutation is for", () => {
     sessions = [() => signedIn("a")];
     answers = [() => Response.json({ error: "already pending", code: "conflict" }, { status: 409 })];
     const { postJson, changes } = await page();
-    await expect(postJson("/api/orders", {})).rejects.toMatchObject({ name: "RequestError", status: 409, message: "already pending", apiCode: "conflict" });
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toMatchObject({ name: "RequestError", status: 409, message: "already pending", apiCode: "conflict" });
     expect(changes).toEqual(["active"]);
   });
 });
@@ -222,7 +225,7 @@ describe("an error of the BFF", () => {
     sessions = [() => signedIn("a")];
     answers = [() => Response.json(body, { status })];
     const { getJson, postJson, currentSession } = await page();
-    const error: unknown = await (method === "GET" ? getJson("/api/x") : postJson("/api/x", {})).catch((cause: unknown) => cause);
+    const error: unknown = await (method === "GET" ? getJson("/api/x", ANY) : postJson("/api/x", {}, ANY)).catch((cause: unknown) => cause);
     return { error, state: currentSession().status };
   };
 
@@ -240,7 +243,7 @@ describe("an error of the BFF", () => {
     sessions = [() => signedIn("a"), guest];
     answers = [() => Response.json({ error: "unauthenticated", code: "unauthenticated" }, { status: 401 })];
     const { postJson, currentSession, SessionExpiredError } = await page();
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionExpiredError);
     expect(sent).toHaveLength(1);
     expect(currentSession().status).toBe("guest");
   });
@@ -278,8 +281,8 @@ describe("cookies that outlive or miss their session", () => {
     const reads = counted(guest);
     answers = [refused];
     const { getJson, sessionCookieMoved, changes, SessionExpiredError } = await page();
-    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
-    await expect(getJson("/api/y")).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/y", ANY)).rejects.toBeInstanceOf(SessionExpiredError);
     expect(sent).toEqual([]);
     expect(reads.count).toBe(1);
     expect(sessionCookieMoved()).toBe(false);
@@ -293,8 +296,8 @@ describe("cookies that outlive or miss their session", () => {
     });
     answers = [() => Response.json({ ok: 1 })];
     const { postJson, changes } = await page();
-    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
-    await postJson("/api/orders", {});
+    await expect(postJson("/api/orders", {}, ANY)).resolves.toEqual({ ok: 1 });
+    await postJson("/api/orders", {}, ANY);
     expect(sentCsrf).toEqual(["minted", "minted"]);
     // The new token could as well be another sign-in's, so it is asked about once more.
     expect(reads.count).toBe(2);
@@ -309,9 +312,9 @@ describe("cookies that outlive or miss their session", () => {
     });
     answers = [() => Response.json({ ok: 1 })];
     const { postJson, changes } = await page();
-    await postJson("/api/orders", {});
+    await postJson("/api/orders", {}, ANY);
     cookieIs(null);
-    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
+    await expect(postJson("/api/orders", {}, ANY)).resolves.toEqual({ ok: 1 });
     expect(sentCsrf).toEqual(["csrf-a", "minted"]);
     expect(reads.count).toBe(3);
     expect(changes).toEqual(["active"]);
@@ -322,9 +325,9 @@ describe("cookies that outlive or miss their session", () => {
     const reads = counted(() => signedIn("a"), guest);
     answers = [() => Response.json({ ok: 1 }), refused];
     const { getJson, postJson, sessionCookieMoved, changes, SessionExpiredError } = await page();
-    await getJson("/api/x");
-    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
-    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+    await getJson("/api/x", ANY);
+    await expect(postJson("/api/orders", {}, ANY)).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getJson("/api/x", ANY)).rejects.toBeInstanceOf(SessionExpiredError);
     expect(sent).toHaveLength(2);
     expect(reads.count).toBe(2);
     expect(sessionCookieMoved()).toBe(false);

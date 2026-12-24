@@ -14,6 +14,8 @@ export const TAG = {
   positions: "positions",
   /** The caller's own redemption requests. */
   redemptions: "redemptions",
+  /** The caller's own subscriptions, in flight and done. */
+  subscriptions: "subscriptions",
   /** The registry of investable funds. Operator-owned; changes rarely. */
   catalog: "catalog",
   /** Per-fund NAV. Moves only when an operator posts a valuation. */

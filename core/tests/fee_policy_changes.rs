@@ -21,7 +21,7 @@
 //! an active row above them cannot exist to be lowered.
 
 use invest_core::{
-	application::{allocations as allocations_app, fees as fee_app, funds as funds_app},
+	application::{allocations as allocations_app, fees as fee_app},
 	infrastructure::fee_policy_changes::PgFeePolicyChanges,
 	ports::{
 		AllocationRegistry,
@@ -46,6 +46,9 @@ const YEAR: i64 = 365 * 24 * 60 * 60;
 /// Slack for the second or two between a test's `now()` and the one the write path stamps.
 const CLOCK_SLACK: i64 = 30;
 
+/// The statement every transaction over a product's terms opens with, exactly as
+/// `lock_product` sends it and `pg_stat_activity` echoes it back.
+const PRODUCT_LOCK_STATEMENT: &str = "SELECT service FROM allocations WHERE service = $1 FOR UPDATE";
 type Harness = common::Engine;
 
 async fn harness() -> Option<Harness> {
@@ -83,7 +86,7 @@ fn usdt(decimal: &str) -> Usdt {
 }
 
 fn policy(management: u32, performance: u32, hurdle: u32, basis: ManagementBasis, period: CrystallizationPeriod) -> FeePolicy {
-	FeePolicy::new(management, performance, hurdle, basis, period).unwrap()
+	FeePolicy::try_new(management, performance, hurdle, basis, period).unwrap()
 }
 
 /// Below the house terms, so a rise back to them tightens without needing the owners.
@@ -141,7 +144,7 @@ async fn person(h: &Harness) -> UserId {
 async fn holder(h: &Harness, service: &ServiceId, amount: &str) -> UserId {
 	let user = person(h).await;
 	h.money.fund(&ScopeId::invest(), &common::auth_subject(user), usdt(amount));
-	funds_app::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now())
+	common::subscribe(&h.fund_ports(), &h.subscriptions, &h.users, user, service.clone(), usdt(amount), now())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -307,10 +310,6 @@ async fn wait_for_lock_waiters(pool: &PgPool, n: i64) {
 	}
 	panic!("expected {n} transaction(s) to queue on the product lock; none did within 10s");
 }
-
-/// The statement every transaction over a product's terms opens with, exactly as
-/// `lock_product` sends it and `pg_stat_activity` echoes it back.
-const PRODUCT_LOCK_STATEMENT: &str = "SELECT service FROM allocations WHERE service = $1 FOR UPDATE";
 
 /// A promotion in flight, as the lock sees it: a transaction holding the product's row
 /// with nothing committed yet. The caller decides what it changes, then commits it.

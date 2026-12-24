@@ -389,6 +389,26 @@ impl Relay {
 	}
 }
 
+/// One [`Relay::drain_batch`] step — how the caller decides to continue, idle, back
+/// off, or abandon the drain.
+pub enum DrainStep {
+	/// The backlog is empty (or nothing can advance) — idle until a nudge/poll.
+	Drained,
+	/// A full batch applied and more rows may remain — re-check shutdown, keep draining.
+	More,
+	/// Stopped on a transient failure — back off, then retry from the same `seq`.
+	Throttle,
+	/// The fence probe failed: the lock backend is gone and the session lock with it — a
+	/// standby may already be draining. Stop and re-acquire; **never** keep applying.
+	LostLock,
+}
+/// The transfer id of an issuance's mint leg, derived from the issuance id the way
+/// [`plan_issuance`] derives it — exposed so a data move that posts its mints itself
+/// stamps the ids the relay would have, and a reconciler recomputing a transfer from a
+/// `unit_issuances` row finds them like any other.
+pub fn issuance_mint_id(issuance_id: Uuid) -> u128 {
+	tid(issuance_id, ISSUE_MINT)
+}
 /// Stamp an issuance `applied` and, when the holder is a user, add its cost basis to
 /// their `fund_positions` projection — idempotently, under a per-event `saga_steps`
 /// marker, in one transaction. The
@@ -427,20 +447,6 @@ async fn project_issuance(pool: &PgPool, row: &OutboxRow) -> Result<(), sqlx::Er
 	}
 	tx.commit().await?;
 	Ok(())
-}
-
-/// One [`Relay::drain_batch`] step — how the caller decides to continue, idle, back
-/// off, or abandon the drain.
-pub enum DrainStep {
-	/// The backlog is empty (or nothing can advance) — idle until a nudge/poll.
-	Drained,
-	/// A full batch applied and more rows may remain — re-check shutdown, keep draining.
-	More,
-	/// Stopped on a transient failure — back off, then retry from the same `seq`.
-	Throttle,
-	/// The fence probe failed: the lock backend is gone and the session lock with it — a
-	/// standby may already be draining. Stop and re-acquire; **never** keep applying.
-	LostLock,
 }
 
 enum Outcome {
@@ -554,14 +560,6 @@ fn plan_issuance(event: IssuanceEvent, aggregate_id: Uuid, reference: u128) -> R
 /// same id.
 fn tid(aggregate_id: Uuid, salt: &[u8]) -> u128 {
 	Uuid::new_v5(&aggregate_id, salt).as_u128()
-}
-
-/// The transfer id of an issuance's mint leg, derived from the issuance id the way
-/// [`plan_issuance`] derives it — exposed so a data move that posts its mints itself
-/// stamps the ids the relay would have, and a reconciler recomputing a transfer from a
-/// `unit_issuances` row finds them like any other.
-pub fn issuance_mint_id(issuance_id: Uuid) -> u128 {
-	tid(issuance_id, ISSUE_MINT)
 }
 
 async fn record_saga_step(pool: &PgPool, event_id: Uuid, leg: i32, role: &str, transfer_id: u128) -> Result<(), sqlx::Error> {

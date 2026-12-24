@@ -19,9 +19,9 @@ import { retireUnits } from "@/entities/admin/api/admin-client";
 import type { Allocation } from "@/shared/contracts/admin";
 import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
-import { formatUnits } from "@/shared/lib/money";
+import { formatUnits, parseUnits } from "@/shared/lib/money";
 import { revalidateTag } from "@/shared/lib/resource";
-import type { SubmissionKey } from "@/views/admin/allocations/lib/issuance";
+import type { SubmissionKey } from "@/shared/lib/idempotency";
 import { EMPTY_RETIRE_DRAFT, afterRetired, retireAllowed, retireKeyFor, retireUnitsBody, type RetireDraft } from "@/views/admin/allocations/lib/retire";
 import { IssuanceResult, type IssuanceOutcome } from "@/views/admin/allocations/ui/issuance-result";
 import { RetireForm } from "@/views/admin/allocations/ui/retire-form";
@@ -42,6 +42,7 @@ export function RetireAction({ allocation }: { allocation: Allocation }) {
   const submission = useRef<SubmissionKey | null>(null);
 
   const live = allocation.state !== "closed";
+  const typed = parseUnits(draft.units);
   const holderLabel = draft.holder?.label ?? "";
 
   const send = async () => {
@@ -90,9 +91,9 @@ export function RetireAction({ allocation }: { allocation: Allocation }) {
         </>
       )}
       {step === "editing" && <RetireForm draft={draft} onChange={setDraft} onReview={() => setStep("confirming")} onCancel={() => { setStep("closed"); setError(null); }} />}
-      {step === "confirming" && draft.holder && (
+      {step === "confirming" && draft.holder && typed.ok && (
         <div className="space-y-2 rounded-lg border border-border bg-secondary p-3">
-          <p className="text-xs tabular-nums">{t("admin.alloc.retire.confirm", "Retire {units} units from {holder} — the supply shrinks. No cash moves.", { units: formatUnits(draft.units.trim(), locale), holder: holderLabel })}</p>
+          <p className="text-xs tabular-nums">{t("admin.alloc.retire.confirm", "Retire {units} units from {holder} — the supply shrinks. No cash moves.", { units: formatUnits(typed.value, locale), holder: holderLabel })}</p>
           {live && (
             <p className="flex items-start gap-2 text-xs text-accent-warn">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> {t("admin.alloc.retire.forceConfirm", "Forced: the product is not closed.")}

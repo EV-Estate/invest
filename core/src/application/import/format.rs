@@ -210,6 +210,27 @@ pub struct ImportFile {
 	pub header: Header,
 	pub entries: Vec<Entry>,
 }
+impl ImportFile {
+	/// Allocation records by slug, plus the reserved pair, which exist from migration 0001.
+	pub fn scope_of(&self) -> HashMap<String, String> {
+		let mut map = HashMap::from([("fee".to_owned(), "invest".to_owned()), ("fund".to_owned(), "invest".to_owned())]);
+		for e in &self.entries {
+			if let Record::Allocation(a) = &e.record {
+				map.insert(a.service.clone(), a.scope.clone());
+			}
+		}
+		map
+	}
+
+	/// Every `share_holding` as `(account, base units)`, in file order.
+	pub fn holdings(&self) -> impl Iterator<Item = (LedgerAccountKey, u128, &Entry)> {
+		self.entries.iter().filter_map(|e| match &e.record {
+			// `check_record` already proved the key and the units parse.
+			Record::Holding(h) => Some((holding_key(h).ok()?, h.units.parse().ok()?, e)),
+			_ => None,
+		})
+	}
+}
 
 /// The ledger account a `share_holding` record names.
 pub fn holding_key(rec: &HoldingRec) -> Result<LedgerAccountKey, String> {
@@ -284,6 +305,43 @@ pub fn parse(text: &str) -> Result<ImportFile, FileErrors> {
 	}
 }
 
+/// Base units as decimal digits; fits `u128` because the ledger takes no more.
+pub fn units(field: &str, raw: &str, positive: bool) -> Result<u128, String> {
+	if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+		return Err(format!("{field} must be an integer string of digits, got \"{raw}\""));
+	}
+	let value: u128 = raw.parse().map_err(|_| format!("{field} \"{raw}\" does not fit 128 bits"))?;
+	if raw.len() > 1 && raw.starts_with('0') {
+		return Err(format!("{field} \"{raw}\" has leading zeros"));
+	}
+	if positive && value == 0 {
+		return Err(format!("{field} must be positive"));
+	}
+	Ok(value)
+}
+/// An RFC 3339 instant in UTC (`…Z`), returned as a string that sorts chronologically.
+/// UTC only: the exporter converts, and ordering never depends on offsets.
+pub fn timestamp(raw: &str) -> Result<String, String> {
+	let bad = || format!("\"{raw}\" is not an RFC 3339 UTC instant like 2026-10-16T12:00:00Z");
+	let body = raw.strip_suffix('Z').ok_or_else(bad)?;
+	let (main, frac) = match body.split_once('.') {
+		Some((m, f)) if !f.is_empty() && f.len() <= 9 && f.bytes().all(|b| b.is_ascii_digit()) => (m, f),
+		Some(_) => return Err(bad()),
+		None => (body, ""),
+	};
+	let b = main.as_bytes();
+	let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+	let shape =
+		b.len() == 19 && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18].iter().all(|&i| digit(i)) && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' && b[16] == b':';
+	if !shape {
+		return Err(bad());
+	}
+	let n = |r: std::ops::Range<usize>| main[r].parse::<u32>().unwrap_or(99);
+	if !((1..=12).contains(&n(5..7)) && (1..=31).contains(&n(8..10)) && n(11..13) < 24 && n(14..16) < 60 && n(17..19) < 61) {
+		return Err(bad());
+	}
+	Ok(format!("{main}.{frac:0<9}"))
+}
 fn parse_header(raw: &str) -> Result<Header, String> {
 	let value: Value = serde_json::from_str(raw).map_err(|e| format!("malformed header: {e}"))?;
 	let obj = value.as_object().ok_or("header must be a JSON object")?;
@@ -422,21 +480,6 @@ fn slug(raw: &str) -> Result<ServiceId, String> {
 	Ok(id)
 }
 
-/// Base units as decimal digits; fits `u128` because the ledger takes no more.
-pub fn units(field: &str, raw: &str, positive: bool) -> Result<u128, String> {
-	if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-		return Err(format!("{field} must be an integer string of digits, got \"{raw}\""));
-	}
-	let value: u128 = raw.parse().map_err(|_| format!("{field} \"{raw}\" does not fit 128 bits"))?;
-	if raw.len() > 1 && raw.starts_with('0') {
-		return Err(format!("{field} \"{raw}\" has leading zeros"));
-	}
-	if positive && value == 0 {
-		return Err(format!("{field} must be positive"));
-	}
-	Ok(value)
-}
-
 fn one_of(field: &str, raw: &str, allowed: &[&str]) -> Result<(), String> {
 	if allowed.contains(&raw) {
 		Ok(())
@@ -456,30 +499,6 @@ fn text(field: &str, raw: &str, max: usize) -> Result<(), String> {
 	} else {
 		Err(format!("{field} must be 1..{max} characters"))
 	}
-}
-
-/// An RFC 3339 instant in UTC (`…Z`), returned as a string that sorts chronologically.
-/// UTC only: the exporter converts, and ordering never depends on offsets.
-pub fn timestamp(raw: &str) -> Result<String, String> {
-	let bad = || format!("\"{raw}\" is not an RFC 3339 UTC instant like 2026-10-16T12:00:00Z");
-	let body = raw.strip_suffix('Z').ok_or_else(bad)?;
-	let (main, frac) = match body.split_once('.') {
-		Some((m, f)) if !f.is_empty() && f.len() <= 9 && f.bytes().all(|b| b.is_ascii_digit()) => (m, f),
-		Some(_) => return Err(bad()),
-		None => (body, ""),
-	};
-	let b = main.as_bytes();
-	let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
-	let shape =
-		b.len() == 19 && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18].iter().all(|&i| digit(i)) && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' && b[16] == b':';
-	if !shape {
-		return Err(bad());
-	}
-	let n = |r: std::ops::Range<usize>| main[r].parse::<u32>().unwrap_or(99);
-	if !((1..=12).contains(&n(5..7)) && (1..=31).contains(&n(8..10)) && n(11..13) < 24 && n(14..16) < 60 && n(17..19) < 61) {
-		return Err(bad());
-	}
-	Ok(format!("{main}.{frac:0<9}"))
 }
 
 fn check_record(record: &Record) -> Result<(), String> {
@@ -649,28 +668,6 @@ fn validate(entries: &[Entry], errors: &mut Vec<LineError>) {
 	}
 	for service in with_units.difference(&with_supply) {
 		err(0, format!("\"{service}\" has holdings but no SharesOutstanding (61) record"));
-	}
-}
-
-impl ImportFile {
-	/// Allocation records by slug, plus the reserved pair, which exist from migration 0001.
-	pub fn scope_of(&self) -> HashMap<String, String> {
-		let mut map = HashMap::from([("fee".to_owned(), "invest".to_owned()), ("fund".to_owned(), "invest".to_owned())]);
-		for e in &self.entries {
-			if let Record::Allocation(a) = &e.record {
-				map.insert(a.service.clone(), a.scope.clone());
-			}
-		}
-		map
-	}
-
-	/// Every `share_holding` as `(account, base units)`, in file order.
-	pub fn holdings(&self) -> impl Iterator<Item = (LedgerAccountKey, u128, &Entry)> {
-		self.entries.iter().filter_map(|e| match &e.record {
-			// `check_record` already proved the key and the units parse.
-			Record::Holding(h) => Some((holding_key(h).ok()?, h.units.parse().ok()?, e)),
-			_ => None,
-		})
 	}
 }
 

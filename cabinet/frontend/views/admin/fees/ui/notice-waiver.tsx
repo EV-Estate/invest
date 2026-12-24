@@ -18,7 +18,6 @@
 import { MailWarning } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type { Translate } from "@evinvest/i18n";
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { Alert, AlertDescription, AlertTitle, Button, Spinner } from "@evinvest/uikit";
 
@@ -95,8 +94,8 @@ function GivenUpNotices({ change, givenUp, queued, waiver }: { change: FeePolicy
       // on none after all, the change is no longer scheduled — or the change only loosens
       // the terms and needs no act. The hub says which in a sentence of its own; the same
       // reread that answers a success brings in the figures it refused on.
-      if (e instanceof RequestError && e.status === 409) revalidateTag(TAG.adminFees);
-      setProblem(waiverProblem(e, t));
+      if (e instanceof RequestError && e.apiCode === "conflict") revalidateTag(TAG.adminFees);
+      setProblem(feeRefusal(e, { kind: "waive", change }, t) ?? stripTransportPrefix(errorMessage(e, t)));
     } finally {
       setBusy(false);
     }
@@ -150,16 +149,6 @@ function GivenUpNotices({ change, givenUp, queued, waiver }: { change: FeePolicy
       </AlertDescription>
     </Alert>
   );
-}
-
-// The hub's refusals in its own words: a 409 names which figure moved (`errorMessage`
-// relays hub prose verbatim, see `api-client.ts`), and only a bare 403 — not the stale
-// page's `csrf`, which carries a key of its own — is the "not yours to acknowledge" one.
-function waiverProblem(e: unknown, t: Translate): string {
-  const known = feeRefusal(e, t);
-  if (known) return known;
-  if (e instanceof RequestError && e.status === 403 && !e.code) return t("admin.fees.notices.err.forbidden", "Only the person who requested this change can take responsibility for it.");
-  return stripTransportPrefix(errorMessage(e, t));
 }
 
 /** The waiver as one line of history — who, and over how many — under the row's state.

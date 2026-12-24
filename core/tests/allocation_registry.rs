@@ -27,7 +27,7 @@ use invest_core::{
 use invest_domain::{
 	allocations::{Allocation, AllocationAccess, AllocationBacking, AllocationEvent, AllocationIcon, AllocationId, AllocationState},
 	balance::{LedgerAccountKey, ServiceId, TransferCode},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	issuance::{IdempotencyKey, IssuanceSource, IssuanceState, UnitHolder, UnitIssuance, UnitIssuanceId},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
@@ -323,7 +323,7 @@ async fn funded_user(h: &Harness, cash: &str) -> UserId {
 }
 
 async fn subscribe(h: &Harness, user: UserId, service: &ServiceId, cash: &str) -> Result<SubscriptionRecord, DomainError> {
-	funds_app::subscribe(&fund_ports(h), &h.subscriptions, &h.users, user, service.clone(), usdt(cash), now_unix()).await
+	common::subscribe(&fund_ports(h), &h.subscriptions, &h.users, user, service.clone(), usdt(cash), now_unix()).await
 }
 
 #[tokio::test]
@@ -341,7 +341,10 @@ async fn a_subscription_past_the_unit_cap_is_refused_before_any_money_moves() {
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 
 	let err = subscribe(&h, user, &service, "1").await.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("unit cap")), "got {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::CapacityExceeded, message: ref m } if m.contains("unit cap")),
+		"got {err:?}"
+	);
 
 	// Refused before banking was asked to hold anything: the remaining 100 is still the
 	// user's, and the product did not quietly issue a 101st unit.
@@ -374,7 +377,7 @@ async fn narrowing_the_cap_below_the_issued_supply_stops_issuance_without_trappi
 	assert!(subscribe(&h, user, &service, "1").await.is_err(), "no further issuance");
 
 	// The asymmetry the lifecycle gate has: the holder still gets out in full.
-	funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), shares("100"), now_unix())
+	common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, user, service.clone(), shares("100"), now_unix())
 		.await
 		.expect("a narrowed cap must never block a redemption");
 }
@@ -554,7 +557,10 @@ async fn an_issuance_is_gated_by_the_registry_the_holder_and_the_cap() {
 	// against a cap of 25 leaves room for 5, not 6.
 	h.allocations.set_unit_cap(&service, shares("25")).await.unwrap();
 	let err = issue(&h, &service, owner.clone(), "6", None, "over").await.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("unit cap")), "got {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::CapacityExceeded, message: ref m } if m.contains("unit cap")),
+		"got {err:?}"
+	);
 	issue(&h, &service, owner, "5", None, "fits").await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	assert_eq!(units_of(&h, LedgerAccountKey::SharesOutstanding(service.clone())).await, shares("25"));
@@ -583,7 +589,10 @@ async fn capping_at_the_issued_supply_closes_the_product_to_further_units() {
 	// Opened to everyone, and still no further unit fits.
 	open_to_everyone(&h, &service).await;
 	let err = issue(&h, &service, owner, "1", None, "one-more").await.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("unit cap")), "got {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::CapacityExceeded, message: ref m } if m.contains("unit cap")),
+		"got {err:?}"
+	);
 
 	// The asymmetry every gate here has: the investor still gets out — once the fund
 	// holds cash for the units. The mint flipped the product to `in_kind`; the operator
@@ -1270,7 +1279,16 @@ async fn a_row_written_by_a_pod_that_predates_the_access_column_lands_locked() {
 	assert_eq!(h.allocations.find(&service).await.unwrap().unwrap().access(), AllocationAccess::View);
 	let user = provisioned_user(&h).await;
 	let err = subscribable(&h, user, &service).await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(_)), "listed but locked: {err:?}");
+	assert!(
+		matches!(
+			err,
+			DomainError::Refused {
+				code: RefusalCode::AccessRequired,
+				..
+			}
+		),
+		"listed but locked: {err:?}"
+	);
 }
 
 #[tokio::test]
@@ -1611,7 +1629,7 @@ async fn a_redemption_is_refused_on_an_in_kind_product_until_the_operator_declar
 	// redemption runs before anything is recorded or any unit reserved.
 	let err = redeemable(&h, &service).await.unwrap_err();
 	assert!(
-		matches!(err, DomainError::Precondition(ref m) if m.contains("not backed by fund cash") && m.contains("book")),
+		matches!(err, DomainError::Refused { code: RefusalCode::NotRedeemable, message: ref m } if m.contains("not backed by fund cash") && m.contains("book")),
 		"got {err:?}"
 	);
 	assert_eq!(

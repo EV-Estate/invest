@@ -4,32 +4,55 @@ use axum::{
 	http::{HeaderValue, StatusCode, header},
 	response::{IntoResponse, Response},
 };
+use invest_contracts::REFUSAL_CODE_METADATA;
+use invest_domain::error::{DomainError, RefusalClass, RefusalCode};
 use serde_json::json;
 use tonic::{Code, Status};
 
 use crate::session::SessionError;
 
 /// Every `code` an error of this BFF may carry. The frontend's contract: add, never rename.
-pub const CODES: [&str; 19] = [
+pub const CODES: [&str; 40] = [
+	"access_required",
+	"account_pending",
+	"account_suspended",
 	"bad_request",
+	"below_minimum",
+	"capacity_exceeded",
 	"conflict",
 	"csrf",
 	"failed_precondition",
 	"forbidden",
+	"idempotency_conflict",
+	"insufficient_fund_cash",
+	"insufficient_funds",
+	"insufficient_units",
 	"internal",
+	"invalid_cursor",
+	"invalid_idempotency_key",
+	"mandate_required",
 	"method_not_allowed",
+	"money_refused",
+	"money_unavailable",
+	"not_enough_owners",
 	"not_found",
 	"not_implemented",
+	"not_redeemable",
 	"payload_too_large",
+	"product_closed",
 	"rate_limited",
 	"reauth_required",
+	"scope_frozen",
 	"session_unavailable",
+	"stale_nav",
 	"timeout",
 	"too_many_feeds",
 	"unauthenticated",
 	"unavailable",
 	"upstream_failed",
+	"user_frozen",
 	"user_mismatch",
+	"valuation_cooldown",
 ];
 
 /// How invest-core starts the message of a refusal only a confirmed sign-in cures
@@ -49,6 +72,8 @@ pub enum ApiError {
 	UserMismatch,
 	/// Client input rejected before any upstream call (400).
 	BadRequest(String),
+	/// Client input refused here for a reason invest-core has a code for.
+	Refused { code: RefusalCode, message: String },
 	/// The caller holds as many of a bounded resource as one session may — book sockets (429).
 	TooMany,
 	/// The act needs the person to confirm their sign-in first (403 `reauth_required`): the
@@ -61,7 +86,7 @@ pub enum ApiError {
 	Grpc(Status),
 	/// A read failed upstream — map the code, but surface a fixed generic message
 	/// (GET reads never leak upstream detail, e.g. "positions unavailable").
-	ReadFailed { code: Code, message: String },
+	ReadFailed { code: Code, refusal: Option<RefusalCode>, message: String },
 	/// A failure on this side — the session store, randomness (500). The report is logged
 	/// and sent to error monitoring; the browser gets a fixed string.
 	Internal(color_eyre::Report),
@@ -72,6 +97,7 @@ impl ApiError {
 	pub fn read(status: Status, message: &str) -> Self {
 		ApiError::ReadFailed {
 			code: status.code(),
+			refusal: refusal_of(&status),
 			message: message.to_string(),
 		}
 	}
@@ -91,6 +117,12 @@ pub async fn coded(response: Response) -> Response {
 	let message = status.canonical_reason().unwrap_or("request failed").to_lowercase();
 	Response::from_parts(parts, Body::from(json!({ "error": message, "code": code_for(status) }).to_string()))
 }
+/// The specific code invest-core gave a refusal. A word this build does not know is left out,
+/// and the answer falls back to the code of its status.
+fn refusal_of(status: &Status) -> Option<RefusalCode> {
+	status.metadata().get(REFUSAL_CODE_METADATA)?.to_str().ok().and_then(|word| RefusalCode::parse(word).ok())
+}
+
 /// Codes invest-core uses for client-correctable conditions, whose `message()` is safe to
 /// relay verbatim to the browser. Everything else (Internal/Unknown/Unavailable/DataLoss
 /// and transport errors) is replaced with a generic string so internal detail never leaks.
@@ -152,6 +184,16 @@ impl From<SessionError> for ApiError {
 	}
 }
 
+/// For input this BFF checks with invest's own domain types.
+impl From<DomainError> for ApiError {
+	fn from(err: DomainError) -> Self {
+		match err {
+			DomainError::Refused { code, message } => ApiError::Refused { code, message },
+			other => ApiError::BadRequest(other.to_string()),
+		}
+	}
+}
+
 impl From<Status> for ApiError {
 	fn from(s: Status) -> Self {
 		if s.code() == Code::FailedPrecondition && s.message().starts_with(REAUTH_REQUIRED) {
@@ -168,6 +210,16 @@ impl IntoResponse for ApiError {
 			ApiError::Csrf => (StatusCode::FORBIDDEN, "csrf", "csrf".to_string()),
 			ApiError::UserMismatch => (StatusCode::CONFLICT, "user_mismatch", "another account is signed in now; reload the page".to_string()),
 			ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, "bad_request", m),
+			ApiError::Refused { code, message } => {
+				let status = match code.class() {
+					RefusalClass::Validation => StatusCode::BAD_REQUEST,
+					RefusalClass::Conflict => StatusCode::CONFLICT,
+					RefusalClass::Forbidden => StatusCode::FORBIDDEN,
+					RefusalClass::Precondition => StatusCode::PRECONDITION_FAILED,
+					RefusalClass::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+				};
+				(status, code.as_str(), message)
+			}
 			ApiError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too_many_feeds", "too many open book feeds".to_string()),
 			ApiError::ReauthRequired => (StatusCode::FORBIDDEN, "reauth_required", "reauth_required".to_string()),
 			ApiError::SessionUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "session_unavailable", "sign-in is unavailable, try again".to_string()),
@@ -175,9 +227,9 @@ impl IntoResponse for ApiError {
 				tracing::error!(error = ?report, "internal error behind a cabinet request");
 				(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error".to_string())
 			}
-			ApiError::ReadFailed { code, message } => {
+			ApiError::ReadFailed { code, refusal, message } => {
 				let status = http_status_for(code);
-				(status, code_for(status), message)
+				(status, refusal.map_or_else(|| code_for(status), RefusalCode::as_str), message)
 			}
 			ApiError::Grpc(s) => {
 				// Only codes invest-core uses to express client-correctable conditions carry their
@@ -192,7 +244,7 @@ impl IntoResponse for ApiError {
 					"request failed".to_string()
 				};
 				let status = http_status_for(s.code());
-				(status, code_for(status), detail)
+				(status, refusal_of(&s).map_or_else(|| code_for(status), RefusalCode::as_str), detail)
 			}
 		};
 		(status, Json(json!({ "error": message, "code": code }))).into_response()
@@ -245,6 +297,34 @@ mod tests {
 			assert_eq!(body["code"], code);
 			assert!(CODES.contains(&code), "{code} is part of the contract");
 		}
+	}
+
+	/// invest-core's code reaches the browser on a mutation and on a read, and the status
+	/// stays the one the gRPC code maps to.
+	#[tokio::test]
+	async fn every_refusal_of_invest_core_keeps_its_code() {
+		let status = |word: &str| {
+			let mut status = Status::failed_precondition("why");
+			status.metadata_mut().insert(REFUSAL_CODE_METADATA, word.parse().unwrap());
+			status
+		};
+		let answered = async |err: ApiError| {
+			let resp = err.into_response();
+			let http = resp.status();
+			let body: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+			(http, body["code"].as_str().unwrap().to_owned())
+		};
+		for code in RefusalCode::ALL {
+			assert!(CODES.contains(&code.as_str()), "{} is part of the contract", code.as_str());
+			let expected = (StatusCode::PRECONDITION_FAILED, code.as_str().to_owned());
+			assert_eq!(answered(ApiError::from(status(code.as_str()))).await, expected);
+			assert_eq!(answered(ApiError::read(status(code.as_str()), "subscriptions unavailable")).await, expected);
+		}
+		assert_eq!(
+			answered(ApiError::from(status("a_word_from_a_newer_core"))).await,
+			(StatusCode::PRECONDITION_FAILED, "failed_precondition".to_owned()),
+			"an unknown word is not passed on"
+		);
 	}
 
 	#[tokio::test]

@@ -27,7 +27,7 @@ use invest_core::{
 	application::{allocations as allocations_app, fees as fee_app, funds as funds_app, issuance as issuance_app, treasury::DEFAULT_TOP_HOLDERS},
 	infrastructure::money::Unconfigured,
 	ports::{
-		RedemptionRepository,
+		PageRequest, RedemptionRepository,
 		fees::{FeePolicyChanges, FeeSettlements, PositionAccruals},
 		money::{AccountLabel, ScopeId},
 		nav::NavMarks,
@@ -37,7 +37,7 @@ use invest_core::{
 use invest_domain::{
 	allocations::{AllocationAccess, AllocationIcon},
 	balance::{LedgerAccountKey, ServiceId, ValuationId},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	fees::FeePolicy,
 	issuance::UnitHolder,
 	money::{Nav, Shares, Usdt},
@@ -50,6 +50,7 @@ mod common;
 
 const SUITE: &str = "ownership fee test";
 
+const YEAR: i64 = 365 * 24 * 60 * 60;
 type Harness = common::Engine;
 
 async fn harness() -> Option<Harness> {
@@ -102,8 +103,6 @@ async fn grant_fee_units(h: &Harness, holder: UserId, units: &str) {
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 }
 
-const YEAR: i64 = 365 * 24 * 60 * 60;
-
 fn fee_account() -> AccountLabel {
 	AccountLabel::allocation(&ServiceId::fee()).unwrap()
 }
@@ -153,7 +152,7 @@ fn unique_service() -> ServiceId {
 async fn invest(h: &Harness, scope: &ScopeId, service: &ServiceId, amount: &str) -> UserId {
 	let investor = person(h).await;
 	h.money.fund(scope, &common::auth_subject(investor), usdt(amount));
-	funds_app::subscribe(&fund_ports(h), &h.subscriptions, &h.users, investor, service.clone(), usdt(amount), now_unix())
+	common::subscribe(&fund_ports(h), &h.subscriptions, &h.users, investor, service.clone(), usdt(amount), now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -495,16 +494,19 @@ async fn a_redemption_of_fee_units_the_allocations_cash_cannot_cover_is_refused_
 	let uncovered = units_worth_at_least(cash_before.checked_add(usdt("1")).unwrap(), price);
 	assert!(uncovered <= granted, "the owner's stake ({granted}) outweighs the cash ({cash_before})");
 
-	let err = funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, owner, ServiceId::fee(), uncovered, now_unix())
+	let err = common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, owner, ServiceId::fee(), uncovered, now_unix())
 		.await
 		.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("cannot cover")), "refused as a shortfall: {err:?}");
-	assert!(h.redemptions.list_by_user(owner).await.unwrap().is_empty(), "refused, not queued");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::InsufficientFundCash, message: ref m } if m.contains("cannot cover")),
+		"refused as a shortfall: {err:?}"
+	);
+	assert!(h.redemptions.list_by_user(owner, &PageRequest::default()).await.unwrap().items.is_empty(), "refused, not queued");
 	assert_eq!(units_of(&h, LedgerAccountKey::UserShares(ServiceId::fee(), owner)).await, granted, "nothing was reserved");
 
 	let settlement = settle_fee_shares(&h, &service, UserId::new()).await.unwrap();
 	assert_eq!(settlement.cash(), Nav::SEED.value(fee_class).unwrap());
-	let redemption = funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, owner, ServiceId::fee(), uncovered, now_unix())
+	let redemption = common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, owner, ServiceId::fee(), uncovered, now_unix())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -545,16 +547,16 @@ async fn a_fee_holder_who_marked_a_product_cannot_redeem_fee_units_for_seven_day
 		.await
 		.unwrap();
 
-	let err = funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, poster, ServiceId::fee(), shares("1"), now_unix())
+	let err = common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, poster, ServiceId::fee(), shares("1"), now_unix())
 		.await
 		.expect_err("the poster's fee units are priced off their own mark");
 	assert!(
-		matches!(err, DomainError::Precondition(ref m) if m.contains("posted a valuation") && m.contains(service.as_str())),
+		matches!(err, DomainError::Refused { code: RefusalCode::ValuationCooldown, message: ref m } if m.contains("posted a valuation") && m.contains(service.as_str())),
 		"refused by the cooldown, naming the product: {err:?}"
 	);
-	assert!(h.redemptions.list_by_user(poster).await.unwrap().is_empty(), "refused, not queued");
+	assert!(h.redemptions.list_by_user(poster, &PageRequest::default()).await.unwrap().items.is_empty(), "refused, not queued");
 
-	let redemption = funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, bystander, ServiceId::fee(), shares("1"), now_unix())
+	let redemption = common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, bystander, ServiceId::fee(), shares("1"), now_unix())
 		.await
 		.expect("the cooldown binds the poster, not the allocation");
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -571,7 +573,7 @@ async fn a_fee_holder_who_marked_a_product_cannot_redeem_fee_units_for_seven_day
 	funds_app::post_fund_valuation(&h.allocations, &h.nav, h.ledger.as_ref(), service.clone(), aum, "another-operator", now_unix())
 		.await
 		.unwrap();
-	funds_app::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, poster, ServiceId::fee(), shares("1"), now_unix())
+	common::request_redemption(&fund_ports(&h), &h.redemptions, &h.users, poster, ServiceId::fee(), shares("1"), now_unix())
 		.await
 		.expect("an aged-out mark no longer binds its poster");
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
@@ -598,7 +600,7 @@ async fn the_admin_who_marked_a_product_cannot_settle_its_fee_class_for_seven_da
 
 	let err = settle_fee_shares(&h, &service, poster).await.expect_err("the poster must not crystallize their own mark");
 	assert!(
-		matches!(err, DomainError::Precondition(ref m) if m.contains("posted a valuation")),
+		matches!(err, DomainError::Refused { code: RefusalCode::ValuationCooldown, message: ref m } if m.contains("posted a valuation")),
 		"refused by the cooldown: {err:?}"
 	);
 	assert_eq!(units_of(&h, LedgerAccountKey::FeeShares(service.clone())).await, fee_class, "the fee class is untouched");

@@ -36,37 +36,38 @@ use evbanking_contracts::scope::v1::{MintServiceTokenRequest, scope_auth_service
 use tokio::{sync::watch, time::Instant};
 use tonic::{Code, Request, Status, metadata::MetadataValue, transport::Channel};
 
-type Bearer = MetadataValue<tonic::metadata::Ascii>;
-
 /// Upper bound of a token's refresh margin; the margin is a fifth of the lifetime banking
 /// actually granted, so a short TTL does not mean a mint per call.
 const MAX_MARGIN_SECS: i64 = 60;
 const MIN_MARGIN_SECS: i64 = 5;
-
 /// A token that arrives with less life than this is banking's clock or TTL gone wrong, not a
 /// token to use.
 const MIN_LIFETIME_SECS: i64 = 5;
-
 /// A held token with less than this left is treated as expired: it would lapse in flight.
 const USABLE_FLOOR_SECS: i64 = 2;
-
 /// banking's limit is one mint per 5 s per client. No mint starts sooner than this after the
 /// last start, and after a failure none starts sooner than this after the failure.
 const MIN_MINT_INTERVAL: Duration = Duration::from_secs(5);
-
 /// Attempts at one mint series and the pause before the second (doubled for each further).
 const MINT_ATTEMPTS: u32 = 3;
 const MINT_BACKOFF: Duration = Duration::from_millis(250);
-
 /// The whole series, backoffs included, so a hung banking cannot keep callers waiting.
 const SERIES_TIMEOUT: Duration = Duration::from_secs(6);
-
 /// Deadline on one mint call.
 const MINT_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// How much of banking's message an error carries.
 const MESSAGE_LIMIT: usize = 200;
+type Bearer = MetadataValue<tonic::metadata::Ascii>;
 
+/// Where tokens come from: banking's `MintServiceToken` in production, a fake in tests.
+#[async_trait]
+pub trait TokenMinter: Send + Sync {
+	async fn mint(&self) -> Result<MintedToken, Status>;
+}
+/// The unix clock, a port so a test can walk a token to its expiry.
+pub trait UnixClock: Send + Sync {
+	fn now_unix(&self) -> i64;
+}
 /// A token and the unix second it stops being valid.
 #[derive(Clone)]
 pub struct MintedToken {
@@ -84,17 +85,6 @@ impl fmt::Debug for MintedToken {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("MintedToken").field("token", &"<redacted>").field("expires_at", &self.expires_at).finish()
 	}
-}
-
-/// Where tokens come from: banking's `MintServiceToken` in production, a fake in tests.
-#[async_trait]
-pub trait TokenMinter: Send + Sync {
-	async fn mint(&self) -> Result<MintedToken, Status>;
-}
-
-/// The unix clock, a port so a test can walk a token to its expiry.
-pub trait UnixClock: Send + Sync {
-	fn now_unix(&self) -> i64;
 }
 
 pub struct HostClock;
@@ -118,58 +108,9 @@ pub struct Lease {
 	pub(crate) generation: u64,
 }
 
-struct Held {
-	header: Bearer,
-	expires_at: i64,
-	margin: i64,
-	generation: u64,
-}
-
-impl Held {
-	fn remaining(&self, now: i64) -> i64 {
-		// `expires_at` is banking's number; a hostile or broken one must not overflow.
-		self.expires_at.saturating_sub(now)
-	}
-
-	fn lease(&self) -> Lease {
-		Lease {
-			header: self.header.clone(),
-			generation: self.generation,
-		}
-	}
-}
-
-#[derive(Default)]
-struct Cache {
-	held: Option<Held>,
-	inflight: bool,
-	/// No mint starts before this.
-	not_before: Option<Instant>,
-	/// The last reason a bearer could not be had; cleared by the next good token.
-	failed: Option<String>,
-	generations: u64,
-	epoch: u64,
-}
-
-struct Failure {
-	reason: String,
-	/// A code no retry cures — a certificate banking does not know, no grant, no such RPC.
-	permanent: bool,
-}
-
-struct Inner {
-	minter: Arc<dyn TokenMinter>,
-	clock: Arc<dyn UnixClock>,
-	cache: Mutex<Cache>,
-	/// Bumped whenever a mint finishes, for the callers waiting on it.
-	done: watch::Sender<u64>,
-	permanent_failures: AtomicU64,
-}
-
 pub struct TokenSource {
 	inner: Arc<Inner>,
 }
-
 impl TokenSource {
 	pub fn new(minter: Arc<dyn TokenMinter>, clock: Arc<dyn UnixClock>) -> Self {
 		Self {
@@ -252,12 +193,58 @@ impl TokenSource {
 	}
 }
 
+struct Held {
+	header: Bearer,
+	expires_at: i64,
+	margin: i64,
+	generation: u64,
+}
+
+impl Held {
+	fn remaining(&self, now: i64) -> i64 {
+		// `expires_at` is banking's number; a hostile or broken one must not overflow.
+		self.expires_at.saturating_sub(now)
+	}
+
+	fn lease(&self) -> Lease {
+		Lease {
+			header: self.header.clone(),
+			generation: self.generation,
+		}
+	}
+}
+
+#[derive(Default)]
+struct Cache {
+	held: Option<Held>,
+	inflight: bool,
+	/// No mint starts before this.
+	not_before: Option<Instant>,
+	/// The last reason a bearer could not be had; cleared by the next good token.
+	failed: Option<String>,
+	generations: u64,
+	epoch: u64,
+}
 impl Cache {
 	fn can_start_mint(&self) -> bool {
 		!self.inflight && self.not_before.is_none_or(|at| Instant::now() >= at)
 	}
 }
 
+struct Failure {
+	reason: String,
+	/// A code no retry cures — a certificate banking does not know, no grant, no such RPC.
+	permanent: bool,
+}
+
+struct Inner {
+	minter: Arc<dyn TokenMinter>,
+	clock: Arc<dyn UnixClock>,
+	cache: Mutex<Cache>,
+	/// Bumped whenever a mint finishes, for the callers waiting on it.
+	done: watch::Sender<u64>,
+	permanent_failures: AtomicU64,
+}
 impl Inner {
 	fn lock(&self) -> MutexGuard<'_, Cache> {
 		// The cache holds plain data and is never left half-written across a panic point.
@@ -372,7 +359,10 @@ impl TokenMinter for GrpcMinter {
 mod tests {
 	use std::{
 		collections::VecDeque,
-		sync::atomic::{AtomicI64, AtomicU32},
+		sync::{
+			Arc, Mutex,
+			atomic::{AtomicI64, AtomicU32},
+		},
 	};
 
 	use super::*;

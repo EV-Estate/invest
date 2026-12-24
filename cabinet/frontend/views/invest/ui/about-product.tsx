@@ -15,23 +15,22 @@ import { TriangleAlert } from "lucide-react";
 
 import { Card, CardContent } from "@evinvest/uikit";
 
-import type { FeePolicy, FundNav } from "@/shared/contracts";
-import type { Liquidity } from "@/views/invest/lib/catalog-card";
-import type { Product } from "@/views/invest/lib/product";
+import { isInKind } from "@/views/invest/lib/product";
 import { Note } from "@/views/invest/ui/atoms";
-import { FactRow, ProductFacts } from "@/views/invest/ui/product-facts";
+import { FactRow, ProductFacts, type ProductTerms } from "@/views/invest/ui/product-facts";
 
-export function AboutProduct({ product, policy, nav, liquidity, inKind }: { product: Product; policy: FeePolicy | null | undefined; nav: FundNav | null; liquidity: Liquidity | undefined; inKind: boolean }) {
+export function AboutProduct(terms: ProductTerms) {
   const t = useT();
+  const { product } = terms;
   return (
     <Card className="h-fit">
       <CardContent className="space-y-4 py-6">
         <p className="text-sm font-semibold">{t("invest.about.title", "About this product")}</p>
         {product.summary && <p className="text-sm leading-relaxed text-ink-soft">{product.summary}</p>}
         <dl className="space-y-2.5 border-t border-border pt-4 text-sm">
-          <FactRow label={t("invest.facts.backing", "Backing")}>{(inKind ? t("invest.facts.backingInKind", "Asset held off-platform") : t("invest.facts.backingCash", "Cash held by the fund"))}</FactRow>
+          <FactRow label={t("invest.facts.backing", "Backing")}>{(isInKind(product) ? t("invest.facts.backingInKind", "Asset held off-platform") : t("invest.facts.backingCash", "Cash held by the fund"))}</FactRow>
         </dl>
-        <ProductFacts policy={policy} nav={nav} liquidity={liquidity} extended className="space-y-2.5 text-sm" />
+        <ProductFacts {...terms} extended className="space-y-2.5 text-sm" />
       </CardContent>
     </Card>
   );

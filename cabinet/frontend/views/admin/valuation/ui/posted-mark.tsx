@@ -22,7 +22,7 @@ export function PostedMark({ mark, onClose }: { mark: FundNav; onClose: () => vo
       <AlertTitle>{t("admin.valuation.postedTitle", "Marked")}</AlertTitle>
       <AlertDescription className="gap-3 text-ink">
         <p className="leading-relaxed tabular-nums">
-          {t("admin.valuation.postedBody", "NAV {nav} at {aum} USDT AUM", { nav: formatNav(mark.nav, locale), aum: formatExactUsdt(mark.aum, locale) })}
+          {t("admin.valuation.postedBody", "NAV {nav} at {aum} USDT AUM", { nav: formatNav(mark.nav, locale), aum: mark.aum === null ? "—" : formatExactUsdt(mark.aum, locale) })}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="ghost" onClick={onClose}>

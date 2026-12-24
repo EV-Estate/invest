@@ -26,7 +26,7 @@ use invest_core::{
 	},
 	infrastructure::book::PgBook,
 	ports::{
-		AllocationRegistry,
+		AllocationRegistry, PageRequest,
 		book::{BookStore, OrderEscrow, OrderRecord, PlaceOutcome},
 		ledger::LedgerTransfer,
 		money::{AccountLabel, HoldState, MoneyEventKind, MoneyKey, MoneyLedger, Refusal, ReserveRequest, ScopeId, SubjectRef},
@@ -37,7 +37,7 @@ use invest_domain::{
 	allocations::{AllocationAccess, AllocationBacking, AllocationIcon},
 	balance::{LedgerAccountKey, ServiceId, TransferCode},
 	book::{BookPolicy, CancelReason, CandleResolution, ClientOrderId, Locked, Order, OrderId, OrderKind, OrderState, Price, PriceTimeEngine, Side, Tif},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	issuance::{IdempotencyKey, UnitHolder},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
@@ -129,7 +129,7 @@ async fn listed_product(h: &Harness) -> ServiceId {
 /// an in-kind mint that flips the product to `in_kind` — the same shape as `service_arb` in
 /// production — and an unacknowledged book on such a product takes no order.
 async fn open_book(h: &Harness, service: &ServiceId, fee_bps: u32) {
-	let policy = BookPolicy::new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+	let policy = BookPolicy::try_new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, service, policy).await.unwrap();
 }
 
@@ -316,9 +316,9 @@ async fn a_crossing_limit_buy_settles_delivery_versus_payment_with_the_takers_fe
 	let tape = book_app::list_trades(&h.book, &service, 10).await.unwrap();
 	assert_eq!(tape.len(), 1);
 	assert_eq!((tape[0].trade.price, tape[0].trade.size, tape[0].trade.taker_side), (price("1.5"), shares("10"), Side::Buy));
-	let mine = book_app::list_user_trades(&h.book, buyer, Some(&service), 10).await.unwrap();
+	let mine = book_app::list_user_trades(&h.book, buyer, Some(&service), &PageRequest::default()).await.unwrap().items;
 	assert_eq!((mine[0].side, mine[0].order_id, mine[0].fee), (Side::Buy, bid.order.id(), usdt("0.15")));
-	let theirs = book_app::list_user_trades(&h.book, seller, Some(&service), 10).await.unwrap();
+	let theirs = book_app::list_user_trades(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items;
 	assert_eq!(
 		(theirs[0].side, theirs[0].order_id, theirs[0].fee),
 		(Side::Sell, ask.order.id(), Usdt::ZERO),
@@ -331,7 +331,10 @@ async fn a_crossing_limit_buy_settles_delivery_versus_payment_with_the_takers_fe
 	assert_eq!(snapshot.change_24h_pct.as_deref(), Some("0.00"), "one trade: the reference is itself");
 	assert!(snapshot.revision >= 2, "a placement and a fill each bumped the revision");
 	assert_eq!(book_app::list_open_orders(&h.book, seller, None).await.unwrap().len(), 0);
-	assert_eq!(book_app::list_order_history(&h.book, seller, Some(&service), 10).await.unwrap().len(), 1);
+	assert_eq!(
+		book_app::list_order_history(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
 }
 
 #[tokio::test]
@@ -438,8 +441,14 @@ async fn a_post_only_order_rests_or_is_refused_and_a_self_trade_is_refused() {
 	let err = buy_result(&h, seller, &service, "1", "1").await.unwrap_err();
 	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("own")), "got {err:?}");
 	// Nothing was recorded for either refusal.
-	assert_eq!(book_app::list_order_history(&h.book, buyer, Some(&service), 10).await.unwrap().len(), 1);
-	assert_eq!(book_app::list_order_history(&h.book, seller, Some(&service), 10).await.unwrap().len(), 1);
+	assert_eq!(
+		book_app::list_order_history(&h.book, buyer, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
+	assert_eq!(
+		book_app::list_order_history(&h.book, seller, Some(&service), &PageRequest::default()).await.unwrap().items.len(),
+		1
+	);
 }
 
 async fn buy_result(h: &Harness, user: UserId, service: &ServiceId, at: &str, size: &str) -> Result<OrderRecord, DomainError> {
@@ -566,8 +575,11 @@ async fn a_buy_banking_will_not_hold_is_refused_and_never_recorded() {
 	h.money.refuse("Reserve", Refusal::MandateRequired);
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
 	h.money.serve("Reserve");
-	assert!(matches!(&err, DomainError::Precondition(reason) if reason == "mandate_required"), "got {err:?}");
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty());
+	assert!(
+		matches!(&err, DomainError::Refused { code: RefusalCode::MandateRequired, message: reason } if reason == "mandate_required"),
+		"got {err:?}"
+	);
+	assert!(book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty());
 	assert_eq!(cash_of(&h, buyer), usdt("100"));
 }
 
@@ -659,22 +671,57 @@ async fn a_fill_that_parks_releases_the_buyers_hold() {
 	// The seller takes the bid; before the relay escrows their units, they leave by
 	// another road, so the escrow and the fill both park.
 	sell(&h, seller, &service, "1", "10").await;
-	h.ledger
-		.post(&LedgerTransfer {
-			id: Uuid::new_v4().as_u128(),
-			debit: LedgerAccountKey::SharesOutstanding(service.clone()),
-			credit: LedgerAccountKey::UserShares(service.clone(), seller),
-			amount: shares("10").base_units(),
-			code: TransferCode::ShareBurn,
-			reference: 0,
-		})
-		.await
-		.unwrap();
+	take_units_away(&h, &service, seller, "10").await;
 	h.relay.drain().await;
 
 	assert_eq!(hold_of(&h, &bid).state, HoldState::Voided, "the buyer's hold is released");
 	assert_eq!(cash_of(&h, buyer), usdt("100"));
 	assert_eq!(units_of(&h, LedgerAccountKey::UserShares(service.clone(), buyer)).await, Shares::ZERO);
+}
+
+/// The book's escrow of a holder is one account for all of their sells. A fill whose own sell
+/// never got its units there must not deliver those of another.
+#[tokio::test]
+async fn a_fill_of_a_sell_that_was_never_escrowed_takes_no_other_orders_units() {
+	let Some(h) = harness().await else { return };
+	let service = tradable_product(&h, 0).await;
+	let (seller, buyer) = (provisioned_user(&h).await, provisioned_user(&h).await);
+	issue_units(&h, &service, seller, "20").await;
+	fund_user(&h, buyer, "100");
+	let resting = sell_escrowed(&h, seller, &service, "2", "10").await;
+	let bid = buy(&h, buyer, &service, "1", "10").await;
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+
+	sell(&h, seller, &service, "1", "10").await;
+	take_units_away(&h, &service, seller, "10").await;
+	h.relay.drain().await;
+
+	let trade = book_app::list_trades(&h.book, &service, 1).await.unwrap().remove(0);
+	assert!(busted_reason(&h, trade.trade.id.raw()).await.is_some(), "the fill is busted");
+	assert_eq!(
+		units_of(&h, LedgerAccountKey::BookShares(service.clone(), seller)).await,
+		shares("10"),
+		"the resting sell keeps its escrow"
+	);
+	assert_eq!(order(&h, &resting).await.order.state(), OrderState::Open);
+	assert_eq!(units_of(&h, LedgerAccountKey::UserShares(service.clone(), buyer)).await, Shares::ZERO);
+	assert_eq!((cash_of(&h, seller), cash_of(&h, buyer)), (Usdt::ZERO, usdt("100")));
+	assert_eq!(hold_of(&h, &bid).state, HoldState::Voided);
+}
+
+/// Units leave a holding by a road that neither the book nor a redemption sees.
+async fn take_units_away(h: &Harness, service: &ServiceId, holder: UserId, units: &str) {
+	h.ledger
+		.post(&LedgerTransfer {
+			id: Uuid::new_v4().as_u128(),
+			debit: LedgerAccountKey::SharesOutstanding(service.clone()),
+			credit: LedgerAccountKey::UserShares(service.clone(), holder),
+			amount: shares(units).base_units(),
+			code: TransferCode::ShareBurn,
+			reference: 0,
+		})
+		.await
+		.unwrap();
 }
 
 /// The matcher fills only orders whose escrow is in place and whose owner may deal: a sell
@@ -716,7 +763,7 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	issue_units(&h, &service, seller, "10").await;
 
 	// The operator closes the book: no new orders, whatever the allocation's state.
-	let closed = BookPolicy::new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let closed = BookPolicy::try_new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, &service, closed).await.unwrap();
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("closed")), "got {err:?}");
@@ -730,7 +777,10 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	// Access: `view` may look but not trade; `hidden` cannot even find the book.
 	h.allocations.set_access(&service, AllocationAccess::View).await.unwrap();
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("invest")), "got {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::AccessRequired, message: ref m } if m.contains("invest")),
+		"got {err:?}"
+	);
 	book_app::require_visible(&h.allocations, &service, seller, false).await.unwrap();
 	h.allocations.set_access(&service, AllocationAccess::Hidden).await.unwrap();
 	assert!(matches!(
@@ -755,7 +805,16 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	h.users.record(seller, &UserStanding { active: false, permissions: None }, Some(&subject)).await.unwrap();
 	let refused = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await;
 	h.users.record(seller, &UserStanding { active: true, permissions: None }, Some(&subject)).await.unwrap();
-	assert!(matches!(refused, Err(DomainError::Forbidden(_))), "got {refused:?}");
+	assert!(
+		matches!(
+			refused,
+			Err(DomainError::Refused {
+				code: RefusalCode::AccountSuspended,
+				..
+			})
+		),
+		"got {refused:?}"
+	);
 }
 
 #[tokio::test]
@@ -779,13 +838,19 @@ async fn the_grid_and_the_balance_are_checked_before_anything_is_written() {
 		"a limit order needs a price"
 	);
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "11").await.unwrap_err();
-	assert!(matches!(err, DomainError::Validation(ref m) if m.contains("units")), "more units than held: {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::InsufficientUnits, message: ref m } if m.contains("units")),
+		"more units than held: {err:?}"
+	);
 	// More cash than the compartment holds is banking's refusal of the hold.
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "11").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m == "insufficient_funds"), "more cash than held: {err:?}");
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::InsufficientFunds, message: ref m } if m == "insufficient_funds"),
+		"more cash than held: {err:?}"
+	);
 	assert_eq!(cash_of(&h, buyer), usdt("10"));
-	assert!(book_app::list_order_history(&h.book, seller, None, 10).await.unwrap().is_empty());
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty());
+	assert!(book_app::list_order_history(&h.book, seller, None, &PageRequest::default()).await.unwrap().items.is_empty());
+	assert!(book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty());
 }
 
 #[tokio::test]
@@ -810,17 +875,27 @@ async fn a_client_order_id_makes_a_retry_land_once_and_a_reuse_a_conflict() {
 }
 
 #[tokio::test]
-async fn a_raced_over_lock_is_refused_by_the_ledger_and_the_order_marked_rejected() {
+async fn an_over_lock_is_refused_by_the_ledger_and_the_order_marked_rejected() {
 	let Some(h) = harness().await else { return };
 	let service = tradable_product(&h, 0).await;
 	let seller = provisioned_user(&h).await;
-	issue_units(&h, &service, seller, "10").await;
+	issue_units(&h, &service, seller, "20").await;
 
-	// Two sells of the whole holding before the relay moves the first: both pass the
-	// optimistic Read-First (TigerBeetle still shows 10 free), both are recorded.
+	// The relay has moved neither: TigerBeetle still shows 20 free, the claims are counted.
 	let first = sell(&h, seller, &service, "1", "10").await;
 	let second = sell(&h, seller, &service, "1", "10").await;
-	assert_eq!(book_app::list_open_orders(&h.book, seller, Some(&service)).await.unwrap().len(), 2);
+	let over = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
+	assert!(
+		matches!(
+			over,
+			DomainError::Refused {
+				code: RefusalCode::InsufficientUnits,
+				..
+			}
+		),
+		"{over:?}"
+	);
+	take_units_away(&h, &service, seller, "10").await;
 
 	// The holding's non-negative flag refuses the second escrow; the relay parks the
 	// fact and takes the order off the book so nothing can ever fill against it.
@@ -929,7 +1004,7 @@ async fn the_policy_is_operator_set_and_bounded() {
 	let err = book_app::set_policy(&h.allocations, &h.book, &ghost, BookPolicy::default()).await.unwrap_err();
 	assert!(matches!(err, DomainError::NotFound { entity: "allocation", .. }), "got {err:?}");
 	// The grid can be widened, and the defaults answer for a product with no row.
-	let coarse = BookPolicy::new(true, 0, price("0.1"), shares("1"), 1000, false).unwrap();
+	let coarse = BookPolicy::try_new(true, 0, price("0.1"), shares("1"), 1000, false).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, coarse).await.unwrap();
 	assert_eq!(
 		(stored.policy.price_tick(), stored.policy.lot_size(), stored.policy.market_slippage_bps()),
@@ -960,13 +1035,13 @@ async fn an_in_kind_book_does_not_open_without_the_acknowledgement() {
 	assert_eq!(h.allocations.find(&service).await.unwrap().unwrap().backing(), AllocationBacking::InKind);
 	let before = book_app::policy(&h.book, &service).await.unwrap();
 
-	let unacknowledged = BookPolicy::new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let unacknowledged = BookPolicy::try_new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	let err = book_app::set_policy(&h.allocations, &h.book, &service, unacknowledged).await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("allow_unbacked_trading")), "got {err:?}");
 	let after = book_app::policy(&h.book, &service).await.unwrap();
 	assert_eq!((after.policy, after.updated_at), (before.policy, before.updated_at), "a refused policy is not written");
 
-	let closed = BookPolicy::new(false, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let closed = BookPolicy::try_new(false, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, closed).await.expect("closing needs no acknowledgement");
 	assert!(!stored.policy.book_open());
 	assert!(!stored.policy.allow_unbacked_trading());
@@ -981,7 +1056,7 @@ async fn an_in_kind_book_opens_once_unbacked_trading_is_acknowledged() {
 	let seller = provisioned_user(&h).await;
 	issue_units(&h, &service, seller, "10").await;
 
-	let acknowledged = BookPolicy::new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+	let acknowledged = BookPolicy::try_new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, acknowledged).await.unwrap();
 	assert!(stored.policy.book_open());
 	assert!(stored.policy.allow_unbacked_trading());
@@ -998,7 +1073,7 @@ async fn an_in_kind_book_opens_once_unbacked_trading_is_acknowledged() {
 async fn a_book_opened_on_cash_stops_when_the_units_turn_in_kind_until_acknowledged() {
 	let Some(h) = harness().await else { return };
 	let service = listed_product(&h).await;
-	let cash_only = BookPolicy::new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let cash_only = BookPolicy::try_new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, &service, cash_only)
 		.await
 		.expect("a cash product's book opens unacknowledged");
@@ -1027,7 +1102,10 @@ async fn a_buy_that_fails_after_its_hold_releases_the_hold() {
 	h.money.outage("GetHold", 1);
 	let err = place(&h, buyer, &service, Side::Buy, OrderKind::Limit, Tif::Gtc, Some("1"), "10").await.unwrap_err();
 	assert!(matches!(err, DomainError::Repository(_)), "{err:?}");
-	assert!(book_app::list_order_history(&h.book, buyer, None, 10).await.unwrap().is_empty(), "nothing written");
+	assert!(
+		book_app::list_order_history(&h.book, buyer, None, &PageRequest::default()).await.unwrap().items.is_empty(),
+		"nothing written"
+	);
 	assert_eq!(cash_of(&h, buyer), usdt("100"), "the hold was released");
 }
 
@@ -1046,8 +1124,11 @@ async fn a_seller_banking_cannot_name_may_not_sell() {
 		.unwrap();
 
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
-	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("money ledger")), "{err:?}");
-	assert!(book_app::list_order_history(&h.book, seller, None, 10).await.unwrap().is_empty());
+	assert!(
+		matches!(err, DomainError::Refused { code: RefusalCode::AccountPending, message: ref m } if m.contains("money ledger")),
+		"{err:?}"
+	);
+	assert!(book_app::list_order_history(&h.book, seller, None, &PageRequest::default()).await.unwrap().items.is_empty());
 }
 
 /// How many `order_released` facts the book wrote for an order — each one a void the relay
@@ -1190,7 +1271,7 @@ async fn a_hold_banking_voided_before_the_order_exists_cannot_back_one() {
 			amount: usdt("12"),
 			ttl_seconds: None,
 			key: MoneyKey::parse(&format!("book_order:{}:hold", id.raw().hyphenated())).unwrap(),
-			subject_ref: SubjectRef::new("book_order", id.raw()).unwrap(),
+			subject_ref: SubjectRef::try_new("book_order", id.raw()).unwrap(),
 		})
 		.await
 		.unwrap();
@@ -1216,7 +1297,7 @@ async fn a_hold_banking_voided_before_the_order_exists_cannot_back_one() {
 		scope: ScopeId::invest(),
 		hold: Some(hold.id.clone()),
 	};
-	let outcome = h.book.place(order, &PriceTimeEngine, &policy, Nav::SEED, &escrow).await.unwrap();
+	let outcome = h.book.place(order, &PriceTimeEngine, &policy, Nav::SEED, &escrow, h.ledger.as_ref()).await.unwrap();
 	assert!(matches!(outcome, PlaceOutcome::Rejected(_)), "{outcome:?}");
 	assert!(h.book.find_order(id).await.unwrap().is_none(), "nothing was written");
 }

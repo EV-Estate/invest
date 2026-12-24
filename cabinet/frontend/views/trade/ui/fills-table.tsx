@@ -30,17 +30,17 @@ export function FillsTable({ trades }: { trades: Trade[] }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {trades.map((trade, i) => {
+        {trades.map((trade) => {
           const sell = trade.user_side === "sell";
           // The caller was the taker exactly when their side is the side that crossed.
           const taker = trade.user_side !== "" && trade.user_side === trade.taker_side;
           return (
-            <TableRow key={trade.id ?? i}>
+            <TableRow key={trade.id}>
               <TableCell className={cn(CELL, "text-ink-soft")}>{formatWhen(trade.executed_at, locale)}</TableCell>
               <TableCell className={cn(CELL, "font-semibold", sell ? "text-accent-error" : "text-positive")}>{(sell ? t("trade.form.sell", "Sell") : t("trade.form.buy", "Buy"))}</TableCell>
               <TableCell className={cn(CELL, "text-right")}>{formatUsdt(trade.price, locale)}</TableCell>
               <TableCell className={cn(CELL, "text-right")}>{formatUnits(trade.size, locale)}</TableCell>
-              <TableCell className={cn(CELL, "text-right")}>{trade.fee ? formatUsdt(trade.fee, locale) : "—"}</TableCell>
+              <TableCell className={cn(CELL, "text-right")}>{trade.fee !== null ? formatUsdt(trade.fee, locale) : "—"}</TableCell>
               <TableCell className={cn(CELL, "text-ink-soft")}>{(taker ? t("trade.orders.taker", "Taker") : t("trade.orders.maker", "Maker"))}</TableCell>
             </TableRow>
           );

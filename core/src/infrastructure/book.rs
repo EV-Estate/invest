@@ -13,11 +13,11 @@
 //! taker's escrow lock, then each fill, then the release of whatever reached a terminal
 //! state — and the relay's strict `seq` order does the rest. A sell's units are moved into
 //! escrow by the relay AFTER this commit (Write-Last), so the order is on the book before
-//! its units have moved; the use case's Read-First is what keeps that honest, and
-//! TigerBeetle's non-negative flags are the backstop when two placements race it (see
-//! [`super::relay`], which marks such an order `rejected`). A buy's cash escrow is a hold
-//! banking placed before this transaction began; the row records it ([`OrderEscrow`]) for
-//! the relay to capture and void.
+//! its units have moved; the check under the units lock ([`super::units`]), which other sells
+//! and redemptions take too, is what keeps that honest, and TigerBeetle's non-negative flags
+//! are the backstop (see [`super::relay`], which marks an order they refuse `rejected`). A
+//! buy's cash escrow is a hold banking placed before this transaction began; the row records
+//! it ([`OrderEscrow`]) for the relay to capture and void.
 //!
 //! **Time priority is `seq`, not `created_at`.** `now()` is the transaction's start; two
 //! transactions that queued on the advisory lock carry it in the order they BEGAN, not
@@ -31,7 +31,7 @@ use invest_domain::{
 		BookEvent, BookPolicy, CancelReason, CandleResolution, ClientOrderId, IncomingOrder, Locked, MatchingEngine, Order, OrderId, OrderKind, OrderSnapshot, OrderState, Price, Rejection,
 		RestingOrder, Side, Tif, Trade, TradeId,
 	},
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Nav, Shares, Usdt},
 	users::UserId,
 };
@@ -39,8 +39,12 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::{
-	infrastructure::outbox,
-	ports::book::{BookDepth, BookLevel, BookPolicyRecord, BookStore, CancelOutcome, Candle, OrderEscrow, OrderRecord, PlaceOutcome, TakerFeeChange, TradeRecord, UserTrade},
+	infrastructure::{outbox, units},
+	ports::{
+		book::{BookDepth, BookLevel, BookPolicyRecord, BookStore, CancelOutcome, Candle, OrderEscrow, OrderRecord, PlaceOutcome, TakerFeeChange, TradeRecord, UserTrade},
+		ledger::Ledger,
+		page::{Page, PageRequest},
+	},
 };
 
 mod taker_fee;
@@ -90,11 +94,13 @@ const SELECT_OPEN_ORDERS: &str = "SELECT id, service, user_id, client_order_id, 
 	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) AND state IN ('open', 'partially_filled') ORDER BY seq ASC";
 const SELECT_ORDER_HISTORY: &str = "SELECT id, service, user_id, client_order_id, side, kind, tif, price, size, filled, notional_filled, fee_paid, reserved, state, reject_reason, cancel_reason, \
 	 EXTRACT(EPOCH FROM created_at)::bigint AS created_at, EXTRACT(EPOCH FROM updated_at)::bigint AS updated_at \
-	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) ORDER BY seq DESC LIMIT $3";
+	 FROM book_orders WHERE user_id = $1 AND ($2::text IS NULL OR service = $2) \
+	   AND ($3::uuid IS NULL OR seq < (SELECT seq FROM book_orders WHERE id = $3 AND user_id = $1)) ORDER BY seq DESC LIMIT $4";
 #[cfg(test)]
 const TRADE_COLUMNS: &str = "id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at";
 const SELECT_USER_TRADES: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
-	 FROM book_trades WHERE (buyer_id = $1 OR seller_id = $1) AND ($2::text IS NULL OR service = $2) ORDER BY seq DESC LIMIT $3";
+	 FROM book_trades WHERE (buyer_id = $1 OR seller_id = $1) AND ($2::text IS NULL OR service = $2) \
+	   AND ($3::uuid IS NULL OR seq < (SELECT seq FROM book_trades WHERE id = $3 AND (buyer_id = $1 OR seller_id = $1))) ORDER BY seq DESC LIMIT $4";
 const SELECT_TAPE: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
 	 FROM book_trades WHERE service = $1 ORDER BY seq DESC LIMIT $2";
 const SELECT_TRADE_BY_ID: &str = "SELECT id, service, buyer_id, seller_id, buy_order_id, sell_order_id, taker_side, price, size, notional, fee, EXTRACT(EPOCH FROM executed_at)::bigint AS executed_at \
@@ -117,6 +123,46 @@ impl PgBook {
 	}
 }
 
+/// Mark an order the ledger refused to escrow as `rejected` — the relay's write, after
+/// the `OrderPlaced` fact parked. The order stands on the book with nothing behind it
+/// until this lands, so it is taken off (no longer resting, never matched again) and the
+/// caller sees why.
+pub async fn mark_rejected(pool: &PgPool, order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+	let mut tx = pool.begin().await?;
+	reject_resting(&mut tx, order_id, reason).await?;
+	tx.commit().await
+}
+/// A sell's escrow is in place: the relay posted its lock, and the matcher may fill it.
+pub async fn mark_escrowed(pool: &PgPool, order_id: Uuid) -> Result<(), sqlx::Error> {
+	sqlx::query("UPDATE book_orders SET escrowed_at = now() WHERE id = $1 AND escrowed_at IS NULL")
+		.bind(order_id)
+		.execute(pool)
+		.await?;
+	Ok(())
+}
+/// Whether an order's escrow was ever in place — for a sell, whether its units sit in the
+/// book's escrow for the relay to hand back.
+pub async fn is_escrowed(pool: &PgPool, order_id: Uuid) -> Result<bool, sqlx::Error> {
+	let escrowed: Option<bool> = sqlx::query_scalar("SELECT escrowed_at IS NOT NULL FROM book_orders WHERE id = $1")
+		.bind(order_id)
+		.fetch_optional(pool)
+		.await?;
+	Ok(escrowed.unwrap_or(false))
+}
+/// Record a trade the relay undid before its units moved, and take the buy that it drew
+/// on off the book: its hold no longer stands behind further fills. One transaction.
+pub async fn bust_trade(pool: &PgPool, trade_id: Uuid, buy_order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+	let mut tx = pool.begin().await?;
+	sqlx::query("UPDATE book_trades SET busted_at = now(), bust_reason = $2 WHERE id = $1 AND busted_at IS NULL")
+		.bind(trade_id)
+		.bind(reason)
+		.execute(&mut *tx)
+		.await?;
+	// The buy's reason is shown to its owner, so it is a code; the trade's own `bust_reason`
+	// keeps the detail for an operator and is not served to any client.
+	reject_resting(&mut tx, buy_order_id, "fill_busted").await?;
+	tx.commit().await
+}
 #[derive(sqlx::FromRow)]
 struct OrderRow {
 	id: Uuid,
@@ -476,7 +522,7 @@ fn policy_from_row(row: &sqlx::postgres::PgRow) -> Result<BookPolicyRecord, Doma
 	let lot_size: String = row.try_get("lot_size").map_err(repo_err)?;
 	let taker_fee_bps: i32 = row.try_get("taker_fee_bps").map_err(repo_err)?;
 	let market_slippage_bps: i32 = row.try_get("market_slippage_bps").map_err(repo_err)?;
-	let policy = BookPolicy::new(
+	let policy = BookPolicy::try_new(
 		row.try_get("book_open").map_err(repo_err)?,
 		u32::try_from(taker_fee_bps).map_err(|_| DomainError::Repository("malformed taker fee".into()))?,
 		Price::from_base_units(parse_units(&price_tick, "price tick")?),
@@ -590,7 +636,7 @@ impl BookStore for PgBook {
 		raw.map(|price| parse_units(&price, "best price").map(Price::from_base_units)).transpose()
 	}
 
-	async fn place(&self, mut order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow) -> Result<PlaceOutcome, DomainError> {
+	async fn place(&self, mut order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow, ledger: &dyn Ledger) -> Result<PlaceOutcome, DomainError> {
 		let service = order.service().clone();
 		if (order.side() == Side::Buy) != escrow.hold.is_some() {
 			return Err(DomainError::Repository("a buy's escrow is a hold in banking, and only a buy's".into()));
@@ -600,8 +646,8 @@ impl BookStore for PgBook {
 			lock_hold(&mut tx, escrow.scope.as_str(), &hold.0).await.map_err(repo_err)?;
 		}
 		lock_book(&mut tx, &service).await?;
-		// A sell spends units, which redemptions serialize on the position row. A buy's cash
-		// is already held in banking, which serializes it there.
+		// A sell spends units: a fee charge serializes on the position row, a redemption on the
+		// units lock. A buy's cash is already held in banking, which serializes it there.
 		if order.side() == Side::Sell {
 			sqlx::query("SELECT 1 FROM fund_positions WHERE user_id = $1 AND service = $2 FOR UPDATE")
 				.bind(order.user().raw())
@@ -609,12 +655,16 @@ impl BookStore for PgBook {
 				.fetch_optional(&mut *tx)
 				.await
 				.map_err(repo_err)?;
+			units::lock_units(&mut tx, order.user(), &service).await?;
 		}
 		// The idempotency read, repeated under the lock: two concurrent retries of one
 		// request both passed the use case's unlocked read, and the second to arrive
 		// here must find the first's row rather than trip the unique constraint.
 		if let Some(existing) = find_by_client_id(&mut tx, order.user(), order.client_order_id()).await? {
 			return Ok(PlaceOutcome::Existing(existing));
+		}
+		if order.side() == Side::Sell && units::free_units(&mut tx, ledger, order.user(), &service).await? < order.size() {
+			return Err(DomainError::refused(RefusalCode::InsufficientUnits, "insufficient units to sell"));
 		}
 		// banking may have released the hold between the use case's read and this lock; its
 		// money event reached the consumer while there was no order to take off the book.
@@ -773,26 +823,30 @@ impl BookStore for PgBook {
 		rows.into_iter().map(OrderRow::into_record).collect()
 	}
 
-	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError> {
+	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError> {
 		let rows = sqlx::query_as::<_, OrderRow>(SELECT_ORDER_HISTORY)
 			.bind(user.raw())
 			.bind(service.map(ServiceId::as_str))
-			.bind(i64::from(limit))
+			.bind(page.cursor())
+			.bind(page.rows())
 			.fetch_all(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter().map(OrderRow::into_record).collect()
+		let records = rows.into_iter().map(OrderRow::into_record).collect::<Result<Vec<_>, _>>()?;
+		page.page(records, |record| record.order.id().raw())
 	}
 
-	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError> {
+	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError> {
 		let rows = sqlx::query_as::<_, TradeRow>(SELECT_USER_TRADES)
 			.bind(user.raw())
 			.bind(service.map(ServiceId::as_str))
-			.bind(i64::from(limit))
+			.bind(page.cursor())
+			.bind(page.rows())
 			.fetch_all(&self.pool)
 			.await
 			.map_err(repo_err)?;
-		rows.into_iter()
+		let fills = rows
+			.into_iter()
 			.map(|row| {
 				let record = row.into_record()?;
 				let trade = &record.trade;
@@ -805,7 +859,8 @@ impl BookStore for PgBook {
 				let fee = if trade.taker_side == side { trade.fee } else { Usdt::ZERO };
 				Ok(UserTrade { trade: record, side, order_id, fee })
 			})
-			.collect()
+			.collect::<Result<Vec<_>, DomainError>>()?;
+		page.page(fills, |fill| fill.trade.trade.id.raw())
 	}
 
 	async fn depth(&self, service: &ServiceId, depth: u32) -> Result<BookDepth, DomainError> {
@@ -971,50 +1026,6 @@ pub(crate) async fn reject_buy_on_released_hold(conn: &mut PgConnection, order_i
 		return Ok(None);
 	}
 	reject_resting(conn, order_id, reason).await
-}
-
-/// Mark an order the ledger refused to escrow as `rejected` — the relay's write, after
-/// the `OrderPlaced` fact parked. The order stands on the book with nothing behind it
-/// until this lands, so it is taken off (no longer resting, never matched again) and the
-/// caller sees why.
-pub async fn mark_rejected(pool: &PgPool, order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
-	let mut tx = pool.begin().await?;
-	reject_resting(&mut tx, order_id, reason).await?;
-	tx.commit().await
-}
-
-/// A sell's escrow is in place: the relay posted its lock, and the matcher may fill it.
-pub async fn mark_escrowed(pool: &PgPool, order_id: Uuid) -> Result<(), sqlx::Error> {
-	sqlx::query("UPDATE book_orders SET escrowed_at = now() WHERE id = $1 AND escrowed_at IS NULL")
-		.bind(order_id)
-		.execute(pool)
-		.await?;
-	Ok(())
-}
-
-/// Whether an order's escrow was ever in place — for a sell, whether its units sit in the
-/// book's escrow for the relay to hand back.
-pub async fn is_escrowed(pool: &PgPool, order_id: Uuid) -> Result<bool, sqlx::Error> {
-	let escrowed: Option<bool> = sqlx::query_scalar("SELECT escrowed_at IS NOT NULL FROM book_orders WHERE id = $1")
-		.bind(order_id)
-		.fetch_optional(pool)
-		.await?;
-	Ok(escrowed.unwrap_or(false))
-}
-
-/// Record a trade the relay undid before its units moved, and take the buy that it drew
-/// on off the book: its hold no longer stands behind further fills. One transaction.
-pub async fn bust_trade(pool: &PgPool, trade_id: Uuid, buy_order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
-	let mut tx = pool.begin().await?;
-	sqlx::query("UPDATE book_trades SET busted_at = now(), bust_reason = $2 WHERE id = $1 AND busted_at IS NULL")
-		.bind(trade_id)
-		.bind(reason)
-		.execute(&mut *tx)
-		.await?;
-	// The buy's reason is shown to its owner, so it is a code; the trade's own `bust_reason`
-	// keeps the detail for an operator and is not served to any client.
-	reject_resting(&mut tx, buy_order_id, "fill_busted").await?;
-	tx.commit().await
 }
 
 #[cfg(test)]

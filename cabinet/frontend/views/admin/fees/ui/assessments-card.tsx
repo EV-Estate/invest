@@ -57,8 +57,8 @@ export function AssessmentsCard({ service }: { service: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((a, i) => (
-                <TableRow key={`${a.assessed_at}-${i}`}>
+              {rows.map((a) => (
+                <TableRow key={a.id}>
                   <TableCell className="text-ink-soft">{ago(a.assessed_at, t)}</TableCell>
                   <TableCell>{triggerLabel(a.trigger, t)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatUsdt(a.management, locale)}</TableCell>
@@ -67,7 +67,7 @@ export function AssessmentsCard({ service }: { service: string }) {
                   {/* Non-zero means the holding could not cover the charge and the rest
                       rides to the next one. Worth its own column: it is the only reason
                       a charge collects less than it assessed. */}
-                  <TableCell className={cn("text-right tabular-nums", Number(a.debt_carried) > 0 ? "text-accent-warn" : "text-ink-soft")}>
+                  <TableCell className={cn("text-right tabular-nums", a.debt_carried > 0n ? "text-accent-warn" : "text-ink-soft")}>
                     {formatUsdt(a.debt_carried, locale)}
                   </TableCell>
                 </TableRow>

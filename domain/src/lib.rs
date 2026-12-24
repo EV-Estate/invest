@@ -1,3 +1,4 @@
+#![feature(default_field_values)]
 //! invest's domain crate.
 //!
 //! The single source of truth for invest's domain types. `invest-core` depends on it,
@@ -51,6 +52,7 @@ pub mod fees;
 pub mod issuance;
 pub mod money;
 pub mod redemptions;
+pub mod request_key;
 pub mod subscriptions;
 pub mod users;
 

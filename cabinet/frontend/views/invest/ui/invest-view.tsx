@@ -16,17 +16,17 @@ import { useMemo } from "react";
 
 import { Card, CardContent, Skeleton } from "@evinvest/uikit";
 
+import { summariseHoldings } from "@/entities/fund/lib/holdings";
 import { allocationsResource, positionsResource, redemptionsResource } from "@/entities/fund/model/fund-resource";
-import { errorMessage } from "@/shared/lib/api-client";
-import { type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
+import { cn } from "@/shared/lib/cn";
+import { bothReads, type Read, type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
 import { useHydrated } from "@/shared/lib/use-hydrated";
-import type { AllocationList, PositionList, RedemptionList } from "@/shared/contracts";
+import type { Allocation, AllocationList, Position, PositionList, RedemptionList } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
 import { StaggerItem } from "@/shared/ui/motion";
-import { SectionLabel, PageFrame } from "@/shared/ui/page-frame";
-import { ResourceError } from "@/shared/ui/resource-error";
-import { isZero, toBaseUnits } from "@/views/invest/lib/format";
-import { buildProducts, type Product } from "@/views/invest/lib/product";
+import { PAGE_GAP, PageFrame, SectionLabel } from "@/shared/ui/page-frame";
+import { ReadState } from "@/shared/ui/read-state";
+import { buildProducts, heldPosition } from "@/views/invest/lib/product";
 import { PortfolioBand } from "@/views/invest/ui/portfolio-band";
 import type { ProductCardSeed } from "@/views/invest/ui/product-card";
 import { SeededProductCard } from "@/views/invest/ui/seeded-product-card";
@@ -50,21 +50,7 @@ export function InvestView({ initial }: { initial?: InvestSeed }) {
   const redemptionList = useSeededResource(redemptionsResource, initial?.redemptions);
   const hydrated = useHydrated();
 
-  const positions = positionList.data?.positions ?? null;
-  const catalog = catalogList.data?.allocations ?? null;
-  const redemptions = redemptionList.data?.redemptions ?? [];
-  // Only a positions read that has never succeeded is worth an alert; a failed refresh over
-  // holdings already on screen is not something to interrupt the page for.
-  const error = positionList.data ? null : positionList.error ? errorMessage(positionList.error, t) : null;
-
-  const products = useMemo<Product[] | null>(() => (catalog && positions ? buildProducts(catalog, positions) : null), [catalog, positions]);
-
-  const held = products?.filter((p) => p.position && !isZero(p.position.units)) ?? [];
-  const totals = held.reduce(
-    (acc, p) => ({ value: acc.value + toBaseUnits(p.position?.value), cost: acc.cost + toBaseUnits(p.position?.cost_basis) }),
-    { value: 0n, cost: 0n },
-  );
-  const queued = redemptions.filter((r) => r.state === "queued");
+  const reads = bothReads(catalogList, positionList);
 
   return (
     // An arrival only for what the browser draws: over cards already in the HTML it would hide
@@ -79,43 +65,54 @@ export function InvestView({ initial }: { initial?: InvestSeed }) {
         <TipAnchor anchor="invest.overview" />
       </StaggerItem>
 
-      {error && <ResourceError variant="alert" title={t("err.positionsLoad", "Couldn't load your positions")} message={error} />}
-
-      {!products ? (
-        <StaggerItem className="space-y-4">
-          <Skeleton className="h-28 w-full" />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Skeleton className="h-96 w-full" />
-            <Skeleton className="h-96 w-full" />
-          </div>
-        </StaggerItem>
-      ) : (
-        <>
-          <PortfolioBand invested={totals.value} cost={totals.cost} funds={held.length} queued={queued.length} />
-
-          <StaggerItem as="section" className="space-y-3">
-            <SectionLabel className="flex items-center gap-2">
-              {t("invest.products", "Products")}
-              {products.length > 0 && <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold text-primary-ink">{products.length}</span>}
-            </SectionLabel>
-            {products.length === 0 ? (
-              <Card>
-                <CardContent className="flex flex-col items-center gap-2 py-16 text-center text-ink-soft">
-                  <Sparkles className="size-6" />
-                  <p className="text-sm">{t("invest.noFunds", "No funds are open for subscription right now.")}</p>
-                  <p className="max-w-sm text-xs">{t("invest.noFundsHint", "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.")}</p>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-4 lg:grid-cols-2">
-                {products.map((product) => (
-                  <SeededProductCard key={product.service} product={product} seeds={initial?.cards} />
-                ))}
-              </div>
-            )}
+      <ReadState
+        read={reads}
+        className={cn("flex flex-col", PAGE_GAP)}
+        skeleton={
+          <StaggerItem className="space-y-4">
+            <Skeleton className="h-28 w-full" />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Skeleton className="h-96 w-full" />
+              <Skeleton className="h-96 w-full" />
+            </div>
           </StaggerItem>
-        </>
-      )}
+        }
+      >
+        {([catalog, positions]) => <Catalog catalog={catalog.allocations} positions={positions.positions} redemptions={redemptionList} cards={initial?.cards} />}
+      </ReadState>
     </PageFrame>
+  );
+}
+function Catalog({ catalog, positions, redemptions, cards }: { catalog: Allocation[]; positions: Position[]; redemptions: Read<RedemptionList>; cards: InvestSeed["cards"] }) {
+  const t = useT();
+  const products = useMemo(() => buildProducts(catalog, positions), [catalog, positions]);
+  const held = products.flatMap((product) => heldPosition(product) ?? []);
+
+  return (
+    <>
+      <PortfolioBand holdings={summariseHoldings(held)} funds={held.length} queued={redemptions} />
+
+      <StaggerItem as="section" className="space-y-3">
+        <SectionLabel className="flex items-center gap-2">
+          {t("invest.products", "Products")}
+          {products.length > 0 && <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold text-primary-ink">{products.length}</span>}
+        </SectionLabel>
+        {products.length === 0 ? (
+          <Card>
+            <CardContent className="flex flex-col items-center gap-2 py-16 text-center text-ink-soft">
+              <Sparkles className="size-6" />
+              <p className="text-sm">{t("invest.noFunds", "No funds are open for subscription right now.")}</p>
+              <p className="max-w-sm text-xs">{t("invest.noFundsHint", "A fund appears here once it is registered and opened for subscription. Nothing you hold is affected.")}</p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {products.map((product) => (
+              <SeededProductCard key={product.service} product={product} seeds={cards} />
+            ))}
+          </div>
+        )}
+      </StaggerItem>
+    </>
   );
 }

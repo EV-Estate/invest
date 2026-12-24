@@ -96,6 +96,7 @@ impl From<iv::FeeSettlement> for FeeSettlement {
 /// `debt_carried`.
 #[derive(Serialize)]
 pub struct FeeAssessment {
+	pub id: String,
 	pub service: String,
 	pub trigger: String,
 	pub nav: String,
@@ -112,6 +113,7 @@ pub struct FeeAssessment {
 impl From<iv::FeeAssessment> for FeeAssessment {
 	fn from(a: iv::FeeAssessment) -> Self {
 		Self {
+			id: a.id,
 			service: a.service,
 			trigger: a.trigger,
 			nav: a.nav,
@@ -127,7 +129,13 @@ impl From<iv::FeeAssessment> for FeeAssessment {
 	}
 }
 
-list_dto! { FeeAssessmentList from iv::FeeAssessmentList { assessments: Vec<FeeAssessment> } }
+list_dto! {
+	/// A page: `next_cursor` is `null` on the last one, here and on every other page.
+	FeeAssessmentList from iv::FeeAssessmentList as l {
+		assessments: Vec<FeeAssessment>,
+		next_cursor: Option<String> = non_empty(l.next_cursor),
+	}
+}
 
 // ── allocations (the registry of investable products) ─────────────
 
@@ -325,7 +333,13 @@ impl From<iv::UnitHolders> for UnitHolders {
 #[derive(Serialize)]
 pub struct Position {
 	pub service: String,
+	/// The holding account. Units of a pending redemption are still in it.
 	pub units: String,
+	/// What the holder may redeem or sell now.
+	pub units_free: String,
+	/// Every other unit they own: in resting sells and in pending redemptions. invest-core
+	/// calls this `units_committed`; its own `units_in_orders` is the book's part alone.
+	pub units_in_orders: String,
 	pub nav: String,
 	pub value: String,
 	pub cost_basis: String,
@@ -338,6 +352,8 @@ impl From<iv::Position> for Position {
 		Self {
 			service: p.service,
 			units: p.units,
+			units_free: p.units_free,
+			units_in_orders: p.units_committed,
 			nav: p.nav,
 			value: p.value,
 			cost_basis: p.cost_basis,
@@ -357,11 +373,12 @@ pub struct Subscription {
 	pub nav: String,
 	pub units: String,
 	/// New beside banking's shape: an invest subscription is a saga across banking's cash
-	/// and invest's units, so it answers `pending` and settles later — the cabinet should
+	/// and invest's units, so it answers `reserved` and settles later — the cabinet should
 	/// not read the answer as minted.
 	pub state: String,
 	/// Why it failed; empty otherwise.
 	pub failure_reason: String,
+	pub created_at: String,
 }
 
 impl From<iv::Subscription> for Subscription {
@@ -374,7 +391,15 @@ impl From<iv::Subscription> for Subscription {
 			units: s.units,
 			state: s.state,
 			failure_reason: s.failure_reason,
+			created_at: s.created_at.to_string(),
 		}
+	}
+}
+
+list_dto! {
+	SubscriptionList from iv::SubscriptionList as l {
+		subscriptions: Vec<Subscription>,
+		next_cursor: Option<String> = non_empty(l.next_cursor),
 	}
 }
 
@@ -406,7 +431,12 @@ impl From<iv::Redemption> for Redemption {
 	}
 }
 
-list_dto! { RedemptionList from iv::RedemptionList { redemptions: Vec<Redemption> } }
+list_dto! {
+	RedemptionList from iv::RedemptionList as l {
+		redemptions: Vec<Redemption>,
+		next_cursor: Option<String> = non_empty(l.next_cursor),
+	}
+}
 
 #[derive(Serialize)]
 pub struct FundNav {
@@ -723,6 +753,14 @@ impl From<iv::Order> for Order {
 
 list_dto! { OrderList from iv::OrderList { orders: Vec<Order> } }
 
+list_dto! {
+	/// The order history; the open orders ([`OrderList`]) do not page.
+	OrderPage from iv::OrderList as l {
+		orders: Vec<Order>,
+		next_cursor: Option<String> = non_empty(l.next_cursor),
+	}
+}
+
 /// One fill. On the public tape `user_side`, `order_id` and `fee` are empty; on the
 /// caller's own tape they are the caller's side, their order and what they paid as taker
 /// (empty when they were the maker). A counterparty is never disclosed on either.
@@ -757,6 +795,14 @@ impl From<iv::Trade> for Trade {
 }
 
 list_dto! { TradeList from iv::TradeList { trades: Vec<Trade> } }
+
+list_dto! {
+	/// The caller's own fills; the public tape ([`TradeList`]) does not page.
+	TradePage from iv::TradeList as l {
+		trades: Vec<Trade>,
+		next_cursor: Option<String> = non_empty(l.next_cursor),
+	}
+}
 
 /// One aggregated price level of one side.
 #[derive(Serialize)]
@@ -1023,11 +1069,13 @@ pub struct RedemptionQueueItem {
 #[derive(Serialize)]
 pub struct RedemptionQueue {
 	pub items: Vec<RedemptionQueueItem>,
+	pub next_cursor: Option<String>,
 }
 
 impl From<iv::RedemptionQueue> for RedemptionQueue {
 	fn from(q: iv::RedemptionQueue) -> Self {
 		Self {
+			next_cursor: non_empty(q.next_cursor),
 			items: q
 				.items
 				.into_iter()

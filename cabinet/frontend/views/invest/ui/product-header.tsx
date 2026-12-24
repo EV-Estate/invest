@@ -28,6 +28,7 @@ export function ProductHeader({ product, nav, held, panel, onPanel, bookSeed }: 
   const closed = isClosed(product);
   const stale = nav?.stale ?? false;
   const blocked = blockedReasonKey(product, nav);
+  // Without a NAV neither form can say what the money buys, nor whether dealing is paused.
   return (
     <StaggerItem as="header" className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 space-y-1">
@@ -47,9 +48,9 @@ export function ProductHeader({ product, nav, held, panel, onPanel, bookSeed }: 
         {/* The secondary market, beside the primary one: trading units with other holders
             is a different act from subscribing, priced by the book rather than the NAV. */}
         <TradeLink service={product.service} seed={bookSeed} />
-        {!closed && <SubscribeControl blocked={blocked !== null} panel={panel} onPanel={onPanel} />}
+        {!closed && <SubscribeControl blocked={blocked !== null || nav === null} panel={panel} onPanel={onPanel} />}
         {held && (
-          <Button type="button" variant="outline" disabled={stale} onClick={() => onPanel((p) => (p === "redeem" ? null : "redeem"))}>
+          <Button type="button" variant="outline" disabled={stale || nav === null} onClick={() => onPanel((p) => (p === "redeem" ? null : "redeem"))}>
             <ArrowDownToLine className="size-4" />
             {panel === "redeem" ? t("ui.close", "Close") : t("invest.redeem", "Redeem")}
           </Button>

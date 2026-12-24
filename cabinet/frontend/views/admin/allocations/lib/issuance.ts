@@ -5,8 +5,8 @@
 
 import type { IssueUnitsBody } from "@/entities/admin/api/admin-client";
 
-// Relative and with the extension: the node test runner resolves no `@/` alias.
-import { isPositiveWireDecimal, isWireDecimal } from "../../../../shared/lib/money.ts";
+import { keyForFingerprint, type SubmissionKey } from "@/shared/lib/idempotency";
+import { parseUnits, parseUsdt, toWire } from "@/shared/lib/money";
 
 /** Who the units land on — always a person (#245): the company is not a holder, and the
  *  reserved `fee` / `fund` allocations are seated by the owners' consilium, never by an
@@ -41,32 +41,39 @@ export function afterIssued(draft: IssueDraft): IssueDraft {
  *  that need only be well-formed. `null` means send it. */
 export type IssueDraftProblem = "holder" | "units" | "costBasis";
 
-// The wire's decimal rule lives with the money policies; these are the form's short names
-// for it, kept so the retirement's model reads the same as this one.
-export const isDecimal = isWireDecimal;
+/** The amount as the body carries it, or `null` for one that does not parse or is not positive. */
+export function unitsWire(raw: string): string | null {
+  const typed = parseUnits(raw);
+  return typed.ok ? toWire(typed.value) : null;
+}
 
-export const isPositive = isPositiveWireDecimal;
+/** The same for a cost basis. Zero is a legitimate one: a stake in an asset the holder
+ *  already owned cost them nothing. */
+export function costBasisWire(raw: string): string | null {
+  const typed = parseUsdt(raw);
+  if (typed.ok) return toWire(typed.value);
+  return typed.reason === "zero" ? "0" : null;
+}
 
 export function issueDraftProblem(draft: IssueDraft): IssueDraftProblem | null {
   if (draft.holder === null) return "holder";
-  if (!isPositive(draft.units)) return "units";
-  // Zero is a legitimate basis — a stake in an asset the holder already owned cost them
-  // nothing — so this only asks that the field parse, not that it be positive.
-  if (draft.costBasis.trim() !== "" && !isDecimal(draft.costBasis)) return "costBasis";
+  if (unitsWire(draft.units) === null) return "units";
+  if (draft.costBasis.trim() !== "" && costBasisWire(draft.costBasis) === null) return "costBasis";
   return null;
 }
 
 /** The wire body for a sendable draft, or `null` for one that is not — the form disables
  *  its button on the same rule, so a `null` here is a coding error and not a user one. */
 export function issueUnitsBody(service: string, draft: IssueDraft, idempotencyKey: string): IssueUnitsBody | null {
-  if (issueDraftProblem(draft) !== null || draft.holder === null) return null;
-  const costBasis = draft.costBasis.trim();
+  const units = unitsWire(draft.units);
+  if (issueDraftProblem(draft) !== null || draft.holder === null || units === null) return null;
+  const costBasis = costBasisWire(draft.costBasis);
   return {
     service,
     user_id: draft.holder.userId,
-    units: draft.units.trim(),
+    units,
     idempotency_key: idempotencyKey,
-    ...(costBasis === "" ? {} : { cost_basis: costBasis }),
+    ...(costBasis === null ? {} : { cost_basis: costBasis }),
   };
 }
 
@@ -76,14 +83,7 @@ export function issueUnitsBody(service: string, draft: IssueDraft, idempotencyKe
  * failure is a new decision and gets a new key, while a resend of the identical body after
  * a timeout must reuse the old one, or the double click the key exists to absorb lands
  * two mints.
- *
- * `crypto.randomUUID()` is 36 characters, inside the hub's 1..64 bound.
  */
-export interface SubmissionKey {
-  key: string;
-  fingerprint: string;
-}
-
 export function submissionFingerprint(service: string, draft: IssueDraft): string {
   // The label is display only — the same person under a changed name is the same mint.
   return JSON.stringify([service, draft.holder?.userId ?? null, draft.units.trim(), draft.costBasis.trim()]);
@@ -91,11 +91,4 @@ export function submissionFingerprint(service: string, draft: IssueDraft): strin
 
 export function submissionKeyFor(previous: SubmissionKey | null, service: string, draft: IssueDraft, mint: () => string = () => crypto.randomUUID()): SubmissionKey {
   return keyForFingerprint(previous, submissionFingerprint(service, draft), mint);
-}
-
-/** The retry contract on its own, for any form whose body can be fingerprinted — the
- *  retirement (`./retire.ts`) shares the mint's key space and its rule. */
-export function keyForFingerprint(previous: SubmissionKey | null, fingerprint: string, mint: () => string = () => crypto.randomUUID()): SubmissionKey {
-  if (previous && previous.fingerprint === fingerprint) return previous;
-  return { key: mint(), fingerprint };
 }

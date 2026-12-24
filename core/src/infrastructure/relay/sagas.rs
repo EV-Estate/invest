@@ -103,6 +103,9 @@ const PROJECTION_LEG: i32 = 100;
 const PAYOUT_REQUEST_LEG: i32 = 101;
 const PAYOUT_REQUESTED: &[u8] = b"redeem:payout:requested";
 
+/// Why a redemption failed when its units were not there to burn — moved by a road the
+/// request could not see. The relay's park carries the detail.
+const UNITS_UNAVAILABLE: &str = "units_unavailable";
 /// The idempotency key of one money step: `<aggregate type>:<id>:<step>`. Derived, never
 /// minted, so a redelivery asks banking the same question and gets the original answer.
 fn money_key(kind: &str, id: Uuid, step: &str) -> Result<MoneyKey, Outcome> {
@@ -110,7 +113,7 @@ fn money_key(kind: &str, id: Uuid, step: &str) -> Result<MoneyKey, Outcome> {
 }
 
 fn subject_ref(kind: &str, id: Uuid) -> Result<SubjectRef, Outcome> {
-	SubjectRef::new(kind, id).map_err(|err| Outcome::park(format!("subject ref: {err}")))
+	SubjectRef::try_new(kind, id).map_err(|err| Outcome::park(format!("subject ref: {err}")))
 }
 
 fn alloc_label(service: &ServiceId) -> Result<AccountLabel, Outcome> {
@@ -611,6 +614,14 @@ impl Relay {
 					Ok(None) => return self.bust_fill(row, &bust, escrow, "the seller has no banking subject".into()).await,
 					Err(err) => return Outcome::Retry(format!("seller subject read: {err}")),
 				};
+				// A lock is relayed before the fills it backs, so one that is missing now was
+				// refused for good. The seller's escrow account is shared by all of their sells:
+				// the ledger would deliver this fill out of another order's units.
+				match book::is_escrowed(&self.pool, sell_order_id.raw()).await {
+					Ok(true) => {}
+					Ok(false) => return self.bust_fill(row, &bust, escrow, "the sell order's units were never escrowed".into()).await,
+					Err(err) => return Outcome::Retry(format!("sell order escrow read: {err}")),
+				}
 				let units = TwoPhase {
 					pending: LedgerTransfer {
 						id: tid(id, BOOK_FILL_UNITS),
@@ -874,10 +885,6 @@ async fn settle_subscription(pool: &PgPool, row: &OutboxRow, user: UserId, servi
 		.await?;
 	tx.commit().await
 }
-
-/// Why a redemption failed when its units were not there to burn — moved by a road the
-/// request could not see. The relay's park carries the detail.
-const UNITS_UNAVAILABLE: &str = "units_unavailable";
 
 /// The payout went to the owners: wait on `operation`, the burn still pending. Only from
 /// `settling`. `true` when the row waits on exactly this operation now (stamped here, or by

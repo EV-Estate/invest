@@ -49,6 +49,10 @@ use crate::{
 	ports::money::{MoneyEvent, MoneyEventKind, MoneyEventSource, MoneyLedger, MoneyLedgerError, OperationId, PendingOperationState, ScopeId, machine_reason},
 };
 
+/// Tries an event gets before it is parked and the stream moves on.
+pub const MAX_EVENT_ATTEMPTS: u32 = 5;
+/// How often the redemptions awaiting approval are re-asked about (see the module doc).
+pub const VERDICT_SWEEP: Duration = Duration::from_secs(60);
 /// Fixed key for the consumer's session-level `pg_advisory_lock`. ASCII "EVINMNY_"; only
 /// stability matters, as for the relay's key.
 const MONEY_EVENTS_LOCK_KEY: i64 = 0x4556_494e_4d4e_595f_u64 as i64;
@@ -56,14 +60,8 @@ const MONEY_EVENTS_LOCK_KEY: i64 = 0x4556_494e_4d4e_595f_u64 as i64;
 /// Events asked for per pull. banking caps it at its own ceiling anyway.
 const PAGE: u32 = 256;
 
-/// Tries an event gets before it is parked and the stream moves on.
-pub const MAX_EVENT_ATTEMPTS: u32 = 5;
-
 /// The wait between pulls once caught up.
 const POLL: Duration = Duration::from_secs(2);
-
-/// How often the redemptions awaiting approval are re-asked about (see the module doc).
-pub const VERDICT_SWEEP: Duration = Duration::from_secs(60);
 
 /// What stopped a pass: banking or Postgres could not answer. The pass is retried from the
 /// stored cursor; nothing it applied is applied twice.
@@ -95,24 +93,6 @@ pub struct MoneyEventsConsumer {
 	relay: Arc<Notify>,
 	feed: Arc<BookFeed>,
 }
-
-/// What one event asks of invest, decided before the transaction that applies it.
-enum Effect {
-	/// Nothing of invest's: move the cursor past it.
-	Pass,
-	/// Take the buy standing on this hold off the book.
-	RejectBuy { order: Uuid, hold: String, reason: String },
-	/// Apply the operation's verdict to the redemption waiting on it.
-	Verdict { operation: String, verdict: OwnedVerdict },
-	/// Not readable by this build: park it.
-	Park { code: i32 },
-}
-
-enum OwnedVerdict {
-	Executed,
-	Refused(String),
-}
-
 impl MoneyEventsConsumer {
 	pub fn new(pool: PgPool, source: Arc<dyn MoneyEventSource>, money: Arc<dyn MoneyLedger>, relay: Arc<Notify>, feed: Arc<BookFeed>) -> Self {
 		Self { pool, source, money, relay, feed }
@@ -505,6 +485,23 @@ impl MoneyEventsConsumer {
 			PendingOperationState::Failed => Some(OwnedVerdict::Refused(machine_reason(&operation.failure_reason, "payout_failed"))),
 		})
 	}
+}
+
+/// What one event asks of invest, decided before the transaction that applies it.
+enum Effect {
+	/// Nothing of invest's: move the cursor past it.
+	Pass,
+	/// Take the buy standing on this hold off the book.
+	RejectBuy { order: Uuid, hold: String, reason: String },
+	/// Apply the operation's verdict to the redemption waiting on it.
+	Verdict { operation: String, verdict: OwnedVerdict },
+	/// Not readable by this build: park it.
+	Park { code: i32 },
+}
+
+enum OwnedVerdict {
+	Executed,
+	Refused(String),
 }
 
 impl OwnedVerdict {

@@ -16,6 +16,7 @@ import { TrendingDown, TrendingUp } from "lucide-react";
 import { Badge, Card, CardContent } from "@evinvest/uikit";
 
 import { bookPolicyResource } from "@/entities/book/model/book-resource";
+import { ownedUnits } from "@/entities/fund/lib/holdings";
 import { feePolicyResource, fundNavResource } from "@/entities/fund/model/fund-resource";
 import { cn } from "@/shared/lib/cn";
 import { type Valence, VALENCE_CLASS } from "@/shared/lib/money";
@@ -23,13 +24,14 @@ import { type ResourceSeed, useSeededResource } from "@/shared/lib/resource";
 import type { FeePolicy, FundNav } from "@/shared/contracts";
 import type { BookPolicy } from "@/shared/contracts/book";
 import { ProductIcon, productTone } from "@/shared/ui/icons/products";
-import { cardCta, liquidity } from "@/views/invest/lib/catalog-card";
-import { formatSignedUsdt, formatUnits, formatUsdt, isZero, valence } from "@/views/invest/lib/format";
-import { isClosed, isInKind, isLocked, type Product } from "@/views/invest/lib/product";
+import { ReadFigure } from "@/shared/ui/read-state";
+import { cardCta } from "@/views/invest/lib/catalog-card";
+import { formatSignedUsdt, formatUnits, formatUsdt, valence } from "@/views/invest/lib/format";
+import { heldPosition, isClosed, isInKind, isLocked, type Product } from "@/views/invest/lib/product";
 import { SupplyBar } from "@/views/invest/ui/atoms";
 import { BackingBadge } from "@/views/invest/ui/backing-badge";
 import { ProductCta } from "@/views/invest/ui/product-cta";
-import { MarkDate, ProductFacts } from "@/views/invest/ui/product-facts";
+import { MarkDate, ProductFacts, type ProductTerms } from "@/views/invest/ui/product-facts";
 
 /** This card's three reads as the server made them; any one may be missing. */
 export interface ProductCardSeed {
@@ -42,41 +44,22 @@ export function ProductCard({ product, seed }: { product: Product; seed?: Produc
   const navRead = useSeededResource(fundNavResource, seed?.nav, product.service);
   const feeRead = useSeededResource(feePolicyResource, seed?.fee, product.service);
   const bookRead = useSeededResource(bookPolicyResource, seed?.book, product.service);
-  return (
-    <ProductCardBody
-      product={product}
-      nav={navRead.data ?? null}
-      navFailed={navRead.error !== null && !navRead.data}
-      // `undefined` while the read is in flight, `null` once it has answered — with nothing,
-      // or with an error, which the facts rows show as an absence rather than as a claim.
-      policy={feeRead.isLoading ? undefined : (feeRead.data ?? null)}
-      bookOpen={bookRead.isLoading ? undefined : (bookRead.data?.book_open ?? false)}
-    />
-  );
+  return <ProductCardBody product={product} nav={navRead} fee={feeRead} book={bookRead} />;
 }
 
-interface ProductCardBodyProps {
-  product: Product;
-  nav: FundNav | null;
-  navFailed: boolean;
-  policy: FeePolicy | null | undefined;
-  bookOpen: boolean | undefined;
-}
-
-export function ProductCardBody({ product, nav, navFailed, policy, bookOpen }: ProductCardBodyProps) {
+export function ProductCardBody({ product, nav: navRead, fee, book }: ProductTerms) {
   const t = useT();
   const locale = useLocale();
 
-  const held = product.position && !isZero(product.position.units) ? product.position : null;
+  const nav = navRead.data;
+  const held = heldPosition(product);
   const closed = isClosed(product);
   const locked = isLocked(product);
   // One badge slot, so a stale mark takes the place of "Open" rather than joining it: the
   // page's `ProductBadges` has room for both, the card's title row does not.
   const stale = nav?.stale ?? false;
   const trend = held ? valence(held.pnl) : "flat";
-  // An unread book is a closed one for the CTA: "Details" is the honest offer until the
-  // terminal is known to accept an order.
-  const cta = cardCta({ product, nav, bookOpen: bookOpen ?? false });
+  const cta = cardCta({ product, nav, bookOpen: book.data?.book_open });
 
   return (
     <Card>
@@ -104,12 +87,12 @@ export function ProductCardBody({ product, nav, navFailed, policy, bookOpen }: P
         </div>
 
         <div className="flex flex-wrap gap-x-6 gap-y-3 border-y border-border py-3.5">
-          <CardStat label={t("invest.navPerUnit", "NAV / unit")} value={nav ? formatUsdt(nav.nav, locale) : "—"} large>
-            {navFailed ? t("err.fundRefresh", "Couldn't refresh this fund") : <MarkDate nav={nav} />}
+          <CardStat label={t("invest.navPerUnit", "NAV / unit")} value={<ReadFigure read={navRead}>{(mark) => formatUsdt(mark.nav, locale)}</ReadFigure>} large>
+            {nav ? <MarkDate nav={nav} /> : navRead.error !== null && t("err.fundRefresh", "Couldn't refresh this fund")}
           </CardStat>
           {held ? (
             <>
-              <CardStat label={t("invest.yourUnits", "Your units")} value={formatUnits(held.units, locale)} />
+              <CardStat label={t("invest.yourUnits", "Your units")} value={formatUnits(ownedUnits(held), locale)} />
               <CardStat label={t("invest.value", "Value")} value={formatUsdt(held.value, locale)} />
               <CardStat
                 label={t("invest.pnl", "P&L")}
@@ -126,7 +109,7 @@ export function ProductCardBody({ product, nav, navFailed, policy, bookOpen }: P
           )}
         </div>
 
-        <ProductFacts policy={policy} nav={nav} liquidity={liquidity(product, bookOpen)} className="space-y-1.5 text-xs" />
+        <ProductFacts product={product} fee={fee} nav={navRead} book={book} className="space-y-1.5 text-xs" />
 
         {nav && <SupplyBar issued={nav.units_outstanding} cap={nav.unit_cap} />}
 
@@ -136,7 +119,7 @@ export function ProductCardBody({ product, nav, navFailed, policy, bookOpen }: P
   );
 }
 
-function CardStat({ label, value, large, tone, icon, children }: { label: string; value: string; large?: boolean; tone?: Valence; icon?: React.ReactNode; children?: React.ReactNode }) {
+function CardStat({ label, value, large, tone, icon, children }: { label: string; value: React.ReactNode; large?: boolean; tone?: Valence; icon?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <p className="text-xs text-ink-soft">{label}</p>

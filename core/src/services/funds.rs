@@ -15,14 +15,15 @@ use invest_domain::{
 	balance::ServiceId,
 	money::{Shares, Usdt},
 	redemptions::Redemption,
+	request_key::RequestKey,
 };
 use tonic::{Request, Response, Status};
 
 use crate::{
 	AppState,
-	application::funds as funds_app,
-	ports::{RedemptionRecord, SubscriptionRecord},
-	services::support::{active_caller, caller_id, holds_permission, map_err, parse_redemption_id, require_permission, unix_now},
+	application::funds::{self as funds_app, RedeemRequest, SubscribeRequest},
+	ports::{PageRequest, RedemptionRecord, SubscriptionRecord},
+	services::support::{caller_id, holds_permission, map_err, optional, parse_redemption_id, require_permission, unix_now},
 };
 
 #[derive(Clone)]
@@ -39,17 +40,17 @@ impl FundsSvc {
 #[tonic::async_trait]
 impl FundsService for FundsSvc {
 	async fn subscribe(&self, request: Request<pb::SubscribeRequest>) -> Result<Response<pb::Subscription>, Status> {
-		let user = active_caller(&self.state, &request).await?;
+		let user = caller_id(&request)?;
 		let req = request.into_inner();
 		let service = ServiceId::parse(&req.service).map_err(map_err)?;
 		let amount = Usdt::parse_decimal(&req.amount).map_err(map_err)?;
+		let key = request_key(&req.idempotency_key, "subscribe")?;
 		let record = funds_app::subscribe(
 			&self.state.fund_ports(),
 			self.state.subscriptions.as_ref(),
 			self.state.users.as_ref(),
 			user,
-			service,
-			amount,
+			SubscribeRequest { service, cash: amount, key },
 			unix_now(),
 		)
 		.await
@@ -59,29 +60,32 @@ impl FundsService for FundsSvc {
 
 	async fn list_subscriptions(&self, request: Request<pb::ListSubscriptionsRequest>) -> Result<Response<pb::SubscriptionList>, Status> {
 		let user = caller_id(&request)?;
-		let records = funds_app::list_subscriptions(self.state.subscriptions.as_ref(), user).await.map_err(map_err)?;
+		let req = request.get_ref();
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let records = funds_app::list_subscriptions(self.state.subscriptions.as_ref(), user, &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::SubscriptionList {
-			subscriptions: records.iter().map(subscription_to_proto).collect(),
+			subscriptions: records.items.iter().map(subscription_to_proto).collect(),
+			next_cursor: records.next_cursor(),
 		}))
 	}
 
 	async fn redeem(&self, request: Request<pb::RedeemRequest>) -> Result<Response<pb::Redemption>, Status> {
-		let user = active_caller(&self.state, &request).await?;
+		let user = caller_id(&request)?;
 		let req = request.into_inner();
 		let service = ServiceId::parse(&req.service).map_err(map_err)?;
 		let units = Shares::parse_decimal(&req.units).map_err(map_err)?;
-		let redemption = funds_app::request_redemption(
+		let key = request_key(&req.idempotency_key, "redeem")?;
+		let record = funds_app::request_redemption(
 			&self.state.fund_ports(),
 			self.state.redemptions.as_ref(),
 			self.state.users.as_ref(),
 			user,
-			service,
-			units,
+			RedeemRequest { service, units, key },
 			unix_now(),
 		)
 		.await
 		.map_err(map_err)?;
-		Ok(Response::new(redemption_to_proto(&redemption, None)))
+		Ok(Response::new(redemption_record_to_proto(&record)))
 	}
 
 	async fn cancel_redemption(&self, request: Request<pb::CancelRedemptionRequest>) -> Result<Response<pb::Redemption>, Status> {
@@ -95,9 +99,12 @@ impl FundsService for FundsSvc {
 
 	async fn list_redemptions(&self, request: Request<pb::ListRedemptionsRequest>) -> Result<Response<pb::RedemptionList>, Status> {
 		let user = caller_id(&request)?;
-		let records = funds_app::list_redemptions(self.state.redemptions.as_ref(), user).await.map_err(map_err)?;
+		let req = request.get_ref();
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let records = funds_app::list_redemptions(self.state.redemptions.as_ref(), user, &page).await.map_err(map_err)?;
 		Ok(Response::new(pb::RedemptionList {
-			redemptions: records.iter().map(redemption_record_to_proto).collect(),
+			redemptions: records.items.iter().map(redemption_record_to_proto).collect(),
+			next_cursor: records.next_cursor(),
 		}))
 	}
 
@@ -135,9 +142,13 @@ impl FundsService for FundsSvc {
 
 	async fn list_redemption_queue(&self, request: Request<pb::ListRedemptionQueueRequest>) -> Result<Response<pb::RedemptionQueue>, Status> {
 		require_permission(&self.state, &request, Permission::AllocationManage).await?;
-		let queued = self.state.redemptions.list_queued().await.map_err(map_err)?;
+		let req = request.get_ref();
+		let page = PageRequest::parse(req.limit, &req.cursor).map_err(map_err)?;
+		let queued = self.state.redemptions.queue_page(&page).await.map_err(map_err)?;
 		Ok(Response::new(pb::RedemptionQueue {
+			next_cursor: queued.next_cursor(),
 			items: queued
+				.items
 				.into_iter()
 				.map(|q| pb::RedemptionQueueItem {
 					redemption_id: q.id.to_string(),
@@ -253,6 +264,17 @@ impl FundsService for FundsSvc {
 	}
 }
 
+/// The request's key. An absent one is accepted: a BFF older than the field is still served
+/// while the two roll out, and invest-core goes first. The log line is how an operator learns
+/// that nobody sends such requests any more and the field can become required.
+fn request_key(raw: &str, operation: &'static str) -> Result<Option<RequestKey>, Status> {
+	let Some(raw) = optional(raw) else {
+		tracing::warn!(operation, "a money request came without an idempotency key");
+		return Ok(None);
+	};
+	RequestKey::parse(raw).map(Some).map_err(map_err)
+}
+
 fn subscription_to_proto(record: &SubscriptionRecord) -> pb::Subscription {
 	let subscription = &record.subscription;
 	pb::Subscription {
@@ -293,6 +315,8 @@ fn position_to_proto(view: &funds_app::PositionView) -> pb::Position {
 		pnl: signed_diff(view.value, view.cost_basis),
 		nav_as_of: view.nav_as_of,
 		units_in_orders: view.units_in_orders.to_decimal_string(),
+		units_free: view.units_free.to_decimal_string(),
+		units_committed: view.units_committed.to_decimal_string(),
 	}
 }
 

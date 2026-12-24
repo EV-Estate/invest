@@ -13,6 +13,12 @@ use serde::Serialize;
 
 use super::format::{ImportFile, Record, timestamp, units};
 
+const CODES: [(AccountCode, &str); 4] = [
+	(AccountCode::UserShares, "UserShares"),
+	(AccountCode::SharesOutstanding, "SharesOutstanding"),
+	(AccountCode::FeeShares, "FeeShares"),
+	(AccountCode::BookShares, "BookShares"),
+];
 /// Logical account key → posted balance in base units. A key that is absent holds zero.
 pub type Balances = BTreeMap<String, u128>;
 
@@ -148,25 +154,6 @@ pub fn watched_keys(file: &ImportFile, extra_non_invest: &[String]) -> Vec<Ledge
 	keys.into_values().collect()
 }
 
-const CODES: [(AccountCode, &str); 4] = [
-	(AccountCode::UserShares, "UserShares"),
-	(AccountCode::SharesOutstanding, "SharesOutstanding"),
-	(AccountCode::FeeShares, "FeeShares"),
-	(AccountCode::BookShares, "BookShares"),
-];
-
-fn of_service(key: &LedgerAccountKey) -> &str {
-	match key {
-		LedgerAccountKey::UserShares(s, _) | LedgerAccountKey::BookShares(s, _) | LedgerAccountKey::SharesOutstanding(s) | LedgerAccountKey::FeeShares(s) => s.as_str(),
-	}
-}
-
-/// Σ of one account code of one service over `view`, restricted to the accounts `keys` names.
-fn sum_over<'a>(view: &Balances, keys: impl Iterator<Item = &'a LedgerAccountKey>, service: &str, code: AccountCode) -> u128 {
-	keys.filter(|k| of_service(k) == service && k.account_code() == code)
-		.fold(0u128, |acc, k| acc.saturating_add(view.get(&k.logical_key()).copied().unwrap_or(0)))
-}
-
 pub fn reconcile(file: &ImportFile, after: &Balances, anchors: &[Anchor], mode: Mode) -> Report {
 	let from_file = balances_from_file(file);
 	let scopes = file.scope_of();
@@ -276,6 +263,17 @@ pub fn reconcile(file: &ImportFile, after: &Balances, anchors: &[Anchor], mode: 
 		allocations,
 		checks,
 	}
+}
+fn of_service(key: &LedgerAccountKey) -> &str {
+	match key {
+		LedgerAccountKey::UserShares(s, _) | LedgerAccountKey::BookShares(s, _) | LedgerAccountKey::SharesOutstanding(s) | LedgerAccountKey::FeeShares(s) => s.as_str(),
+	}
+}
+
+/// Σ of one account code of one service over `view`, restricted to the accounts `keys` names.
+fn sum_over<'a>(view: &Balances, keys: impl Iterator<Item = &'a LedgerAccountKey>, service: &str, code: AccountCode) -> u128 {
+	keys.filter(|k| of_service(k) == service && k.account_code() == code)
+		.fold(0u128, |acc, k| acc.saturating_add(view.get(&k.logical_key()).copied().unwrap_or(0)))
 }
 
 /// `ownership` records declare the holders of `fee` and `fund`; they must be exactly the

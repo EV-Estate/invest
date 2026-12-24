@@ -13,16 +13,23 @@ use invest_domain::{
 	error::DomainError,
 	money::{Nav, Shares},
 	redemptions::{Redemption, RedemptionId},
+	request_key::RequestKey,
 	users::UserId,
+};
+
+use crate::ports::{
+	page::{Page, PageRequest},
+	subscriptions::Opened,
 };
 
 #[async_trait]
 pub trait RedemptionRepository: Repository<Aggregate = Redemption> + Reader<Aggregate = Redemption> {
 	/// Persist a brand-new redemption (`Queued`) + its `Requested` event — the relay
-	/// reserves a pending burn of the units. Takes a `FOR UPDATE` lock on the user's
-	/// `fund_positions` row to serialize concurrent requests at the Postgres layer
-	/// (TigerBeetle's non-negative flag is the actual over-redeem backstop).
-	async fn open(&self, redemption: &mut Redemption) -> Result<(), DomainError>;
+	/// reserves a pending burn of the units. Takes the lock on the user's units of the product
+	/// that a sell takes too, and refuses units another request already claims (TigerBeetle's non-negative flag is the backstop). The user's `key`
+	/// is taken in the same transaction, and looked up before the units are counted: a retry
+	/// must find its own redemption, not be refused for the units that one claimed.
+	async fn open(&self, redemption: &mut Redemption, key: Option<RequestKey>) -> Result<Opened<RedemptionRecord>, DomainError>;
 
 	/// Settle a queued redemption at the settle-time `nav`: apply [`Redemption::settle`]
 	/// under the row lock and persist + drain the `Settled` event — the relay pays the cash,
@@ -53,13 +60,20 @@ pub trait RedemptionRepository: Repository<Aggregate = Redemption> + Reader<Aggr
 	/// Load a redemption by id (no lock; for queries).
 	async fn find_by_id(&self, id: RedemptionId) -> Result<Option<Redemption>, DomainError>;
 
+	/// The redemption `user` opened under `key`.
+	async fn find_by_key(&self, user: UserId, key: RequestKey) -> Result<Option<RedemptionRecord>, DomainError>;
+
 	/// A user's redemptions (projection), newest first, each with the reason banking gave
 	/// when it refused the payout.
-	async fn list_by_user(&self, user: UserId) -> Result<Vec<RedemptionRecord>, DomainError>;
+	async fn list_by_user(&self, user: UserId, page: &PageRequest) -> Result<Page<RedemptionRecord>, DomainError>;
 
 	/// The cross-user queue of redemptions awaiting settle (state `queued`), oldest
-	/// first — the operator "clear the queue" read.
+	/// first, whole — what a fee settlement must leave cash for.
 	async fn list_queued(&self) -> Result<Vec<QueuedRedemption>, DomainError>;
+
+	/// The same queue a page at a time — the operator "clear the queue" read. A cursor stays
+	/// good after its redemption has left the queue.
+	async fn queue_page(&self, page: &PageRequest) -> Result<Page<QueuedRedemption>, DomainError>;
 }
 
 /// A redemption as the store holds it: the aggregate plus the reason the relay recorded

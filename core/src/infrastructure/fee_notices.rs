@@ -40,18 +40,60 @@ use crate::{
 /// Fixed key for the sender's session advisory lock ("EVINNTC_").
 const NOTICE_LOCK_KEY: i64 = 0x4556_494e_4e54_435f_u64 as i64;
 
-fn repo_err(err: sqlx::Error) -> DomainError {
-	DomainError::Repository(err.to_string())
-}
-
 pub struct PgFeeNotices {
 	pool: PgPool,
 }
-
 impl PgFeeNotices {
 	pub fn new(pool: PgPool) -> Self {
 		Self { pool }
 	}
+}
+
+/// [`fee_notices::round`] every [`ROUND_INTERVAL`], as the one sender.
+pub struct FeeNoticeSender {
+	pool: PgPool,
+	outbox: PgFeeNotices,
+	notifier: Arc<dyn HolderNotifier>,
+}
+impl FeeNoticeSender {
+	/// `pool` holds the lock connection and the claim's: give it two connections of its own,
+	/// apart from request traffic.
+	pub fn new(pool: PgPool, notifier: Arc<dyn HolderNotifier>) -> Self {
+		Self {
+			outbox: PgFeeNotices::new(pool.clone()),
+			pool,
+			notifier,
+		}
+	}
+
+	pub async fn run(&self, shutdown: CancellationToken) {
+		singleton::run_under_lock("fee notices", NOTICE_LOCK_KEY, &self.pool, shutdown, || self.work()).await;
+	}
+
+	async fn work(&self) {
+		let mut ticks = tokio::time::interval(ROUND_INTERVAL);
+		ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+		loop {
+			ticks.tick().await;
+			// The database is away: the next round starts again from the same rows.
+			if let Err(err) = self.round(now_unix()).await {
+				error!("fee notices: the round failed, will retry: {err}");
+			}
+		}
+	}
+
+	/// One round, outside the lock — for tests that drive the sender step by step.
+	pub async fn round(&self, now_unix: i64) -> Result<NoticeRound, DomainError> {
+		let ports = NoticePorts {
+			outbox: &self.outbox,
+			notifier: self.notifier.as_ref(),
+		};
+		fee_notices::round(&ports, now_unix).await
+	}
+}
+
+fn repo_err(err: sqlx::Error) -> DomainError {
+	DomainError::Repository(err.to_string())
 }
 
 #[async_trait]
@@ -217,49 +259,5 @@ impl NoticeClaim for PgNoticeClaim {
 			Some(reason),
 		)
 		.await
-	}
-}
-
-/// [`fee_notices::round`] every [`ROUND_INTERVAL`], as the one sender.
-pub struct FeeNoticeSender {
-	pool: PgPool,
-	outbox: PgFeeNotices,
-	notifier: Arc<dyn HolderNotifier>,
-}
-
-impl FeeNoticeSender {
-	/// `pool` holds the lock connection and the claim's: give it two connections of its own,
-	/// apart from request traffic.
-	pub fn new(pool: PgPool, notifier: Arc<dyn HolderNotifier>) -> Self {
-		Self {
-			outbox: PgFeeNotices::new(pool.clone()),
-			pool,
-			notifier,
-		}
-	}
-
-	pub async fn run(&self, shutdown: CancellationToken) {
-		singleton::run_under_lock("fee notices", NOTICE_LOCK_KEY, &self.pool, shutdown, || self.work()).await;
-	}
-
-	async fn work(&self) {
-		let mut ticks = tokio::time::interval(ROUND_INTERVAL);
-		ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-		loop {
-			ticks.tick().await;
-			// The database is away: the next round starts again from the same rows.
-			if let Err(err) = self.round(now_unix()).await {
-				error!("fee notices: the round failed, will retry: {err}");
-			}
-		}
-	}
-
-	/// One round, outside the lock — for tests that drive the sender step by step.
-	pub async fn round(&self, now_unix: i64) -> Result<NoticeRound, DomainError> {
-		let ports = NoticePorts {
-			outbox: &self.outbox,
-			notifier: self.notifier.as_ref(),
-		};
-		fee_notices::round(&ports, now_unix).await
 	}
 }

@@ -15,6 +15,10 @@
 pub mod allocation;
 pub mod book;
 
+/// The response metadata in which invest-core names a refusal a client must tell apart
+/// (`invest_domain::error::RefusalCode`), beside the status it answers with.
+pub const REFUSAL_CODE_METADATA: &str = "x-invest-error-code";
+
 /// Generated tonic code for the `invest.v1` proto package (clients + servers + message
 /// types), pulled in via `tonic::include_proto!("invest.v1")`.
 pub mod invest {

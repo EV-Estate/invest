@@ -27,7 +27,11 @@ use invest_domain::{
 };
 use uuid::Uuid;
 
-use crate::ports::money::{HoldId, ScopeId};
+use crate::ports::{
+	ledger::Ledger,
+	money::{HoldId, ScopeId},
+	page::{Page, PageRequest},
+};
 
 /// Whether an order row exists — the one question the hold reaper asks of the book, so it
 /// can be tested without a whole [`BookStore`].
@@ -95,9 +99,11 @@ pub trait BookStore: Send + Sync {
 	///
 	/// A rejection by the engine writes nothing. A `client_order_id` the caller already
 	/// used (a race two concurrent retries lose to each other) writes nothing either and
-	/// answers with the standing row. `escrow` is where the order's money is: the scope its
-	/// fills settle in, and for a buy the hold banking already placed.
-	async fn place(&self, order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow) -> Result<PlaceOutcome, DomainError>;
+	/// answers with the standing row. A sell is refused `insufficient_units` when the holding
+	/// on `ledger`, less what other requests already claim of it, does not cover it: decided
+	/// here, under the lock a redemption takes too. `escrow` is where the order's money is: the
+	/// scope its fills settle in, and for a buy the hold banking already placed.
+	async fn place(&self, order: Order, engine: &dyn MatchingEngine, policy: &BookPolicy, nav: Nav, escrow: &OrderEscrow, ledger: &dyn Ledger) -> Result<PlaceOutcome, DomainError>;
 
 	/// Take a resting order off the book under the book's write lock, bumping the
 	/// revision and draining the release of its unspent escrow. Idempotent on an order
@@ -108,11 +114,11 @@ pub trait BookStore: Send + Sync {
 	/// The caller's resting orders, oldest first, optionally on one allocation.
 	async fn list_open(&self, user: UserId, service: Option<&ServiceId>) -> Result<Vec<OrderRecord>, DomainError>;
 
-	/// The caller's orders in every state, newest first, at most `limit`.
-	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<OrderRecord>, DomainError>;
+	/// The caller's orders in every state, newest first.
+	async fn list_history(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<OrderRecord>, DomainError>;
 
-	/// The caller's own fills from either side, newest first, at most `limit`.
-	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, limit: u32) -> Result<Vec<UserTrade>, DomainError>;
+	/// The caller's own fills from either side, newest first.
+	async fn list_user_trades(&self, user: UserId, service: Option<&ServiceId>, page: &PageRequest) -> Result<Page<UserTrade>, DomainError>;
 
 	/// The aggregated book: `depth` levels a side plus the tape's last trade and the
 	/// trailing-day figures.

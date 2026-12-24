@@ -30,33 +30,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	balance::ServiceId,
-	error::DomainError,
+	error::{DomainError, RefusalCode},
 	money::{Shares, contains_url},
 	users::UserId,
 };
 
-/// The longest accepted display title.
-const MAX_TITLE_LEN: usize = 120;
-/// The longest accepted catalog one-liner.
-const MAX_SUMMARY_LEN: usize = 280;
 /// The authorised unit supply a product is registered with: 100,000,000 units.
 ///
 /// High enough that it never surprises an operator who did not think about it, finite so
 /// that "unlimited" is never the stored answer — the registry always has a number to show
 /// and to refuse against. An operator narrows it (to a thousand, say) before opening.
 pub const DEFAULT_UNIT_CAP: Shares = Shares::from_base_units(100_000_000 * 1_000_000_000_000_000_000);
-
-/// A unique allocation id (UUID). Minted by the application layer.
-///
-/// A surrogate: the allocation's *natural* key is its [`ServiceId`] slug, which is what
-/// every other context and the whole wire surface uses. The slug is a `String` newtype
-/// and so cannot satisfy `Identifier: Copy`, hence the UUID — it exists to satisfy the
-/// `Entity`/event-log plumbing (`event_log.aggregate_id`), never to be an alternative
-/// public handle. Look allocations up by [`ServiceId`].
-pub type AllocationId = Id<AllocationTag>;
-/// Phantom tag making [`AllocationId`] a distinct, incompatible identity type.
-pub struct AllocationTag;
-
 /// The surrogate id of the reserved **fee** allocation ([`ServiceId::fee`]).
 ///
 /// Fixed rather than minted, because the row is written by migration `0001`, not by an
@@ -68,6 +52,21 @@ pub const FEE_ALLOCATION_ID: AllocationId = AllocationId::from_raw(uuid::Uuid::f
 /// The surrogate id of the reserved **fund** allocation ([`ServiceId::fund`]):
 /// `uuid5(NAMESPACE_OID, "evbanking:allocation:fund")`. See [`FEE_ALLOCATION_ID`].
 pub const FUND_ALLOCATION_ID: AllocationId = AllocationId::from_raw(uuid::Uuid::from_u128(0x7533b905_9200_5ffb_b053_844c9c8da99a));
+/// The longest accepted display title.
+const MAX_TITLE_LEN: usize = 120;
+/// The longest accepted catalog one-liner.
+const MAX_SUMMARY_LEN: usize = 280;
+
+/// A unique allocation id (UUID). Minted by the application layer.
+///
+/// A surrogate: the allocation's *natural* key is its [`ServiceId`] slug, which is what
+/// every other context and the whole wire surface uses. The slug is a `String` newtype
+/// and so cannot satisfy `Identifier: Copy`, hence the UUID — it exists to satisfy the
+/// `Entity`/event-log plumbing (`event_log.aggregate_id`), never to be an alternative
+/// public handle. Look allocations up by [`ServiceId`].
+pub type AllocationId = Id<AllocationTag>;
+/// Phantom tag making [`AllocationId`] a distinct, incompatible identity type.
+pub struct AllocationTag;
 
 /// The fixed id a reserved slug's registry row carries, `None` for an ordinary product
 /// (whose id the application layer mints).
@@ -536,16 +535,19 @@ impl Allocation {
 	pub fn ensure_capacity(&self, issued: Shares, minting: Shares) -> Result<(), DomainError> {
 		let after = issued
 			.checked_add(minting)
-			.ok_or_else(|| DomainError::Validation(format!("allocation '{}' cannot mint that many units", self.service)))?;
+			.ok_or_else(|| DomainError::refused(RefusalCode::CapacityExceeded, format!("allocation '{}' cannot mint that many units", self.service)))?;
 		if after > self.unit_cap {
 			let remaining = self.unit_cap.checked_sub(issued).unwrap_or(Shares::ZERO);
-			return Err(DomainError::Validation(format!(
-				"allocation '{}' has {} units left of its {} unit cap — this subscription would mint {}",
-				self.service,
-				remaining.to_decimal_string(),
-				self.unit_cap.to_decimal_string(),
-				minting.to_decimal_string(),
-			)));
+			return Err(DomainError::refused(
+				RefusalCode::CapacityExceeded,
+				format!(
+					"allocation '{}' has {} units left of its {} unit cap — this subscription would mint {}",
+					self.service,
+					remaining.to_decimal_string(),
+					self.unit_cap.to_decimal_string(),
+					minting.to_decimal_string(),
+				),
+			));
 		}
 		Ok(())
 	}
@@ -611,10 +613,10 @@ impl Allocation {
 	pub fn ensure_cash_backed(&self) -> Result<(), DomainError> {
 		match self.backing {
 			AllocationBacking::Cash => Ok(()),
-			AllocationBacking::InKind => Err(DomainError::Precondition(format!(
-				"units of '{}' are not backed by fund cash — sell them on the book instead of redeeming",
-				self.service
-			))),
+			AllocationBacking::InKind => Err(DomainError::refused(
+				RefusalCode::NotRedeemable,
+				format!("units of '{}' are not backed by fund cash — sell them on the book instead of redeeming", self.service),
+			)),
 		}
 	}
 
@@ -667,15 +669,26 @@ impl Allocation {
 	pub fn ensure_subscribable(&self, caller_access: AllocationAccess) -> Result<(), DomainError> {
 		match self.state {
 			AllocationState::Open => {}
-			AllocationState::Draft => return Err(DomainError::Validation(format!("allocation '{}' is not open for subscriptions yet", self.service))),
-			AllocationState::Closed => return Err(DomainError::Validation(format!("allocation '{}' is closed to new subscriptions", self.service))),
+			AllocationState::Draft =>
+				return Err(DomainError::refused(
+					RefusalCode::ProductClosed,
+					format!("allocation '{}' is not open for subscriptions yet", self.service),
+				)),
+			AllocationState::Closed =>
+				return Err(DomainError::refused(
+					RefusalCode::ProductClosed,
+					format!("allocation '{}' is closed to new subscriptions", self.service),
+				)),
 		}
 		if !caller_access.permits_investing() {
-			return Err(DomainError::Precondition(format!(
-				"allocation '{}' is not open to you for investment — an operator must grant you '{}' access",
-				self.service,
-				AllocationAccess::Invest.as_str(),
-			)));
+			return Err(DomainError::refused(
+				RefusalCode::AccessRequired,
+				format!(
+					"allocation '{}' is not open to you for investment — an operator must grant you '{}' access",
+					self.service,
+					AllocationAccess::Invest.as_str(),
+				),
+			));
 		}
 		Ok(())
 	}
@@ -686,7 +699,7 @@ impl Allocation {
 	pub fn ensure_redeemable(&self) -> Result<(), DomainError> {
 		match self.state {
 			AllocationState::Open | AllocationState::Closed => Ok(()),
-			AllocationState::Draft => Err(DomainError::Validation(format!("allocation '{}' has never been open", self.service))),
+			AllocationState::Draft => Err(DomainError::refused(RefusalCode::ProductClosed, format!("allocation '{}' has never been open", self.service))),
 		}
 	}
 
@@ -731,44 +744,6 @@ impl Allocation {
 	pub fn icon(&self) -> AllocationIcon {
 		self.icon
 	}
-}
-
-fn validate_title(raw: &str) -> Result<String, DomainError> {
-	let title = raw.trim();
-	if title.is_empty() {
-		return Err(DomainError::Validation("allocation title must not be empty".into()));
-	}
-	if title.chars().count() > MAX_TITLE_LEN {
-		return Err(DomainError::Validation(format!("allocation title must be at most {MAX_TITLE_LEN} characters")));
-	}
-	// The title is printed into consent and approval mail. Concierge refuses a URL there,
-	// which leaves the consilium waiting for an invitation that is never sent; an address
-	// it lets through, but a mail client still renders it as a link. A bare domain stays
-	// allowed: products are legitimately named after their sites (`Aquafix.ae`).
-	if contains_url(title) || title.contains('@') {
-		return Err(DomainError::Validation("allocation title must not contain a link or an address".into()));
-	}
-	Ok(title.to_owned())
-}
-
-fn validate_summary(raw: &str) -> Result<String, DomainError> {
-	let summary = raw.trim();
-	if summary.chars().count() > MAX_SUMMARY_LEN {
-		return Err(DomainError::Validation(format!("allocation summary must be at most {MAX_SUMMARY_LEN} characters")));
-	}
-	Ok(summary.to_owned())
-}
-
-impl Entity for Allocation {
-	type Id = AllocationId;
-
-	fn id(&self) -> AllocationId {
-		self.id
-	}
-}
-
-impl AggregateRoot for Allocation {
-	const NAME: &'static str = "allocation";
 }
 
 /// Facts raised by the [`Allocation`] aggregate. Audit only — the relay never sees
@@ -851,6 +826,43 @@ pub enum AllocationEvent {
 		user_id: UserId,
 		revoked_by: UserId,
 	},
+}
+fn validate_title(raw: &str) -> Result<String, DomainError> {
+	let title = raw.trim();
+	if title.is_empty() {
+		return Err(DomainError::Validation("allocation title must not be empty".into()));
+	}
+	if title.chars().count() > MAX_TITLE_LEN {
+		return Err(DomainError::Validation(format!("allocation title must be at most {MAX_TITLE_LEN} characters")));
+	}
+	// The title is printed into consent and approval mail. Concierge refuses a URL there,
+	// which leaves the consilium waiting for an invitation that is never sent; an address
+	// it lets through, but a mail client still renders it as a link. A bare domain stays
+	// allowed: products are legitimately named after their sites (`Aquafix.ae`).
+	if contains_url(title) || title.contains('@') {
+		return Err(DomainError::Validation("allocation title must not contain a link or an address".into()));
+	}
+	Ok(title.to_owned())
+}
+
+fn validate_summary(raw: &str) -> Result<String, DomainError> {
+	let summary = raw.trim();
+	if summary.chars().count() > MAX_SUMMARY_LEN {
+		return Err(DomainError::Validation(format!("allocation summary must be at most {MAX_SUMMARY_LEN} characters")));
+	}
+	Ok(summary.to_owned())
+}
+
+impl Entity for Allocation {
+	type Id = AllocationId;
+
+	fn id(&self) -> AllocationId {
+		self.id
+	}
+}
+
+impl AggregateRoot for Allocation {
+	const NAME: &'static str = "allocation";
 }
 
 impl DomainEvent for AllocationEvent {
@@ -1039,7 +1051,16 @@ mod tests {
 		allocation.open();
 		assert!(allocation.is_listed_for(allocation.access()));
 		let err = allocation.ensure_subscribable(allocation.access()).unwrap_err();
-		assert!(matches!(err, DomainError::Precondition(_)), "locked is a precondition, not bad input: {err:?}");
+		assert!(
+			matches!(
+				err,
+				DomainError::Refused {
+					code: RefusalCode::AccessRequired,
+					..
+				}
+			),
+			"locked is its own refusal: {err:?}"
+		);
 	}
 
 	#[test]
@@ -1061,11 +1082,21 @@ mod tests {
 		// Closed wins over locked: the answer that stays true after any grant.
 		allocation.close();
 		let err = allocation.ensure_subscribable(AllocationAccess::View).unwrap_err();
-		assert!(matches!(err, DomainError::Validation(ref m) if m.contains("closed")), "{err:?}");
+		assert!(
+			matches!(err, DomainError::Refused { code: RefusalCode::ProductClosed, ref message } if message.contains("closed")),
+			"{err:?}"
+		);
 
 		allocation.open();
-		assert!(matches!(allocation.ensure_subscribable(AllocationAccess::Hidden).unwrap_err(), DomainError::Precondition(_)));
-		assert!(matches!(allocation.ensure_subscribable(AllocationAccess::View).unwrap_err(), DomainError::Precondition(_)));
+		for access in [AllocationAccess::Hidden, AllocationAccess::View] {
+			assert!(matches!(
+				allocation.ensure_subscribable(access).unwrap_err(),
+				DomainError::Refused {
+					code: RefusalCode::AccessRequired,
+					..
+				}
+			));
+		}
 		assert!(allocation.ensure_subscribable(AllocationAccess::Invest).is_ok());
 	}
 
@@ -1154,7 +1185,10 @@ mod tests {
 		assert!(allocation.ensure_capacity(issued, Shares::parse_decimal("1").unwrap()).is_ok());
 		// One base unit more is not. The message names the headroom the caller has left.
 		let err = allocation.ensure_capacity(issued, Shares::from_base_units(1_000_000_000_000_000_000 + 1)).unwrap_err();
-		assert!(matches!(err, DomainError::Validation(ref m) if m.contains("1 units left")), "{err:?}");
+		assert!(
+			matches!(err, DomainError::Refused { code: RefusalCode::CapacityExceeded, ref message } if message.contains("1 units left")),
+			"{err:?}"
+		);
 	}
 
 	#[test]
@@ -1330,7 +1364,7 @@ mod tests {
 		assert!(allocation.ensure_redeemable().is_ok());
 		let err = allocation.ensure_cash_backed().unwrap_err();
 		assert!(
-			matches!(err, DomainError::Precondition(ref m) if m.contains("not backed by fund cash") && m.contains("book")),
+			matches!(err, DomainError::Refused { code: RefusalCode::NotRedeemable, ref message } if message.contains("not backed by fund cash") && message.contains("book")),
 			"{err:?}"
 		);
 

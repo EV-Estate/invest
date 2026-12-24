@@ -32,21 +32,6 @@ use crate::ports::{
 	money::{AccountLabel, MoneyKey, MoneyLedger, ScopeId},
 };
 
-/// The one gate every operator write runs first: a reserved allocation is the platform's
-/// own money, held by people the owners seated, and nothing about it is one administrator's
-/// to change. Opening the catalog's `invest` to themselves would let them buy in past the
-/// quorum; closing it, changing its backing or its cap would let them lock the holders in.
-/// `Forbidden`, not `Validation`: the request is well-formed and the caller is not
-/// entitled to it.
-pub(crate) fn refuse_on_reserved(service: &ServiceId) -> Result<(), DomainError> {
-	if service.is_reserved() {
-		return Err(DomainError::Forbidden(format!(
-			"'{service}' is a reserved allocation: its holders are seated by the owners' approval, and its state, access, backing and cap are not an operator's to change"
-		)));
-	}
-	Ok(())
-}
-
 /// Register `service` as a new investable product, in `draft` and at the default
 /// access level (`view`: listed once opened, locked until an operator says otherwise),
 /// with its cash in `scope`. A slug already in the registry is a
@@ -57,7 +42,6 @@ pub async fn register(allocations: &dyn AllocationRegistry, service: ServiceId, 
 	allocations.register(&mut allocation, scope).await?;
 	Ok(allocation)
 }
-
 /// Replace an allocation's presentation fields — title, summary and icon. State and
 /// identity are untouched. `icon: None` leaves the stored pick alone (the request never
 /// mentioned it); `Some` sets it, including a `Some(default)` reset.
@@ -65,14 +49,12 @@ pub async fn update_details(allocations: &dyn AllocationRegistry, service: &Serv
 	refuse_on_reserved(service)?;
 	allocations.update_details(service, title, summary, icon).await
 }
-
 /// Resize an allocation's authorised unit supply (idempotent). Lifecycle is untouched:
 /// this bounds how many units may still be minted, not whether the product is open.
 pub async fn set_unit_cap(allocations: &dyn AllocationRegistry, service: &ServiceId, unit_cap: Shares) -> Result<Allocation, DomainError> {
 	refuse_on_reserved(service)?;
 	allocations.set_unit_cap(service, unit_cap).await
 }
-
 /// Open an allocation for subscriptions (idempotent).
 ///
 /// Its cash account `(<scope>, alloc:<slug>)` is opened in banking first: every capture,
@@ -87,21 +69,18 @@ pub async fn open(allocations: &dyn AllocationRegistry, money: &dyn MoneyLedger,
 	money.open_account(&scope, &label, &MoneyKey::parse(&format!("open:{label}"))?).await?;
 	allocations.open(service).await
 }
-
 /// Close an allocation to new subscriptions (idempotent). Redemptions keep working —
 /// see [`Allocation::ensure_redeemable`].
 pub async fn close(allocations: &dyn AllocationRegistry, service: &ServiceId) -> Result<Allocation, DomainError> {
 	refuse_on_reserved(service)?;
 	allocations.close(service).await
 }
-
 /// Set an allocation's default access level (idempotent). Lifecycle and grants are
 /// untouched: this decides who the product deals with by default, not whether it deals.
 pub async fn set_access(allocations: &dyn AllocationRegistry, service: &ServiceId, access: AllocationAccess) -> Result<Allocation, DomainError> {
 	refuse_on_reserved(service)?;
 	allocations.set_access(service, access).await
 }
-
 /// Declare what stands behind an allocation's units (idempotent): `cash`, so holders
 /// may redeem, or `in_kind`, so they may not and exit through the book. The operator's
 /// command; the first in-kind mint sets `in_kind` through the same port on its own.
@@ -109,7 +88,6 @@ pub async fn set_backing(allocations: &dyn AllocationRegistry, service: &Service
 	refuse_on_reserved(service)?;
 	allocations.set_backing(service, backing).await
 }
-
 /// Raise one investor above the default on `service`. A repeat grant overwrites the
 /// level; `hidden` is refused (a grant only ever adds).
 pub async fn grant_access(
@@ -122,25 +100,21 @@ pub async fn grant_access(
 	refuse_on_reserved(service)?;
 	allocations.grant_access(service, user, level, granted_by).await
 }
-
 /// Take one investor's grant back (idempotent); they hold the default again.
 pub async fn revoke_access(allocations: &dyn AllocationRegistry, service: &ServiceId, user: UserId, revoked_by: UserId) -> Result<(), DomainError> {
 	refuse_on_reserved(service)?;
 	allocations.revoke_access(service, user, revoked_by).await
 }
-
 /// Every standing grant on `service`. `NotFound` if never registered.
 pub async fn list_grants(allocations: &dyn AllocationRegistry, service: &ServiceId) -> Result<Vec<AllocationAccessGrant>, DomainError> {
 	allocations.list_grants(service).await
 }
-
 /// One allocation by service id, in any state, caller-agnostic. `NotFound` if never
 /// registered. For anything shown to a caller, use [`get_for`] — this is the internal
 /// resolver the valuation and issuance paths use, where no investor is looking.
 pub async fn get(allocations: &dyn AllocationRegistry, service: &ServiceId) -> Result<Allocation, DomainError> {
 	allocations.find(service).await?.ok_or_else(|| not_found(service))
 }
-
 /// One allocation as `caller` sees it. `NotFound` if never registered — and, unless
 /// `unrestricted`, also when the caller's effective level is `hidden`: a product the
 /// caller may not see answers exactly as an unregistered slug does, so the catalog
@@ -154,13 +128,11 @@ pub async fn get_for(allocations: &dyn AllocationRegistry, service: &ServiceId, 
 	}
 	Ok(record)
 }
-
 /// The catalog as `caller` sees it: `open` products at effective level `view` or
 /// above. `include_unlisted` lifts both filters (permission-gated at the boundary).
 pub async fn list_for(allocations: &dyn AllocationRegistry, caller: UserId, include_unlisted: bool) -> Result<Vec<AllocationRecord>, DomainError> {
 	allocations.list_for(caller, include_unlisted).await
 }
-
 /// Resolve `service` as `user` and assert it takes new money *from them*. The single
 /// gate standing between a well-formed slug and a fund existing, now on two axes: an
 /// unregistered service — or one hidden from this user — is `NotFound`; a draft/closed
@@ -178,7 +150,6 @@ pub async fn require_subscribable(allocations: &dyn AllocationRegistry, service:
 	record.allocation.ensure_subscribable(record.caller_access)?;
 	Ok(record.allocation)
 }
-
 /// Resolve `service` and assert investors can still exit it **for cash**. Deliberately
 /// laxer than [`require_subscribable`] on the two axes it shares: a `closed` allocation
 /// passes, and the caller's access is not consulted at all — refusing here would lock
@@ -194,6 +165,20 @@ pub async fn require_redeemable(allocations: &dyn AllocationRegistry, service: &
 	let allocation = get(allocations, service).await?;
 	allocation.ensure_redeemable()?;
 	allocation.ensure_cash_backed()
+}
+/// The one gate every operator write runs first: a reserved allocation is the platform's
+/// own money, held by people the owners seated, and nothing about it is one administrator's
+/// to change. Opening the catalog's `invest` to themselves would let them buy in past the
+/// quorum; closing it, changing its backing or its cap would let them lock the holders in.
+/// `Forbidden`, not `Validation`: the request is well-formed and the caller is not
+/// entitled to it.
+pub(crate) fn refuse_on_reserved(service: &ServiceId) -> Result<(), DomainError> {
+	if service.is_reserved() {
+		return Err(DomainError::Forbidden(format!(
+			"'{service}' is a reserved allocation: its holders are seated by the owners' approval, and its state, access, backing and cap are not an operator's to change"
+		)));
+	}
+	Ok(())
 }
 
 fn not_found(service: &ServiceId) -> DomainError {

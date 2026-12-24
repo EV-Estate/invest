@@ -24,6 +24,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{error::DomainError, users::UserId};
 
+const RESERVED_FEE: &str = "fee";
+const RESERVED_FUND: &str = "fund";
+/// Identity of one operator valuation mark (a `fund_valuations` row). Caller-minted,
+/// like every id.
+pub type ValuationId = Id<ValuationTag>;
 /// A service's stable identity — an allocation's slug (e.g. `"service_arb"`). Slug-shaped
 /// so it is safe in a logical account key and an authorization comparison.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -70,18 +75,12 @@ impl ServiceId {
 	}
 }
 
-const RESERVED_FEE: &str = "fee";
-const RESERVED_FUND: &str = "fund";
-
 impl core::fmt::Display for ServiceId {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.write_str(&self.0)
 	}
 }
 
-/// Identity of one operator valuation mark (a `fund_valuations` row). Caller-minted,
-/// like every id.
-pub type ValuationId = Id<ValuationTag>;
 /// Phantom tag making [`ValuationId`] a distinct, incompatible identity type.
 pub struct ValuationTag;
 

@@ -17,7 +17,7 @@ use invest_core::{
 	application::{
 		allocations as allocations_app, fee_approvals,
 		fee_notices::{self, MAX_ATTEMPTS},
-		fees as fee_app, funds as funds_app,
+		fees as fee_app,
 	},
 	infrastructure::{
 		concierge::{fake::InMemoryNotifier, notices::UnconfiguredNotifier},
@@ -43,6 +43,8 @@ use uuid::Uuid;
 
 mod common;
 
+/// One notice row: delivered, given up, withdrawn, attempts, next attempt, last error.
+type Row = (bool, bool, bool, i32, Option<i64>, Option<String>);
 struct Harness {
 	engine: common::Engine,
 	notifier: InMemoryNotifier,
@@ -78,7 +80,7 @@ fn now() -> i64 {
 /// The terms every fund here starts on: below the house envelope, so the house terms are an
 /// administrator's tightening.
 fn starting() -> FeePolicy {
-	FeePolicy::new(100, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
+	FeePolicy::try_new(100, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
 }
 
 /// Dearer, within the envelope: one administrator's call.
@@ -88,11 +90,11 @@ fn dearer() -> FeePolicy {
 
 /// Beyond the house envelope: the owners' to carry.
 fn owners_terms() -> FeePolicy {
-	FeePolicy::new(300, 2_500, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Quarterly).unwrap()
+	FeePolicy::try_new(300, 2_500, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Quarterly).unwrap()
 }
 
 fn cheaper() -> FeePolicy {
-	FeePolicy::new(50, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
+	FeePolicy::try_new(50, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
 }
 
 /// An open fund in invest's scope on the [`starting`] terms, titled `title`.
@@ -115,7 +117,7 @@ async fn holder(h: &Harness, service: &ServiceId, member: bool) -> UserId {
 	let user = common::active_user(&e.users).await;
 	let amount = Usdt::parse_decimal("1000").unwrap();
 	e.money.fund(&ScopeId::invest(), &common::auth_subject(user), amount);
-	funds_app::subscribe(&e.fund_ports(), &e.subscriptions, &e.users, user, service.clone(), amount, now())
+	common::subscribe(&e.fund_ports(), &e.subscriptions, &e.users, user, service.clone(), amount, now())
 		.await
 		.unwrap();
 	common::drain_to_quiescence(&e.relay, &e.pool).await;
@@ -145,9 +147,6 @@ async fn schedule(h: &Harness, requester: UserId, service: &ServiceId, policy: F
 async fn change_of(h: &Harness, change: &FeePolicyChange) -> FeePolicyChange {
 	h.engine.changes.find(change.id).await.unwrap().expect("the change row exists")
 }
-
-/// One notice row: delivered, given up, withdrawn, attempts, next attempt, last error.
-type Row = (bool, bool, bool, i32, Option<i64>, Option<String>);
 
 async fn notice_row(h: &Harness, change: &FeePolicyChange, user: UserId) -> Row {
 	sqlx::query_as(

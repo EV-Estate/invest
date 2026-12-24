@@ -5,6 +5,13 @@
 //! concrete set of these and invest only asks whether one is in it — wildcards and
 //! aliases are expanded on concierge's side, never here.
 
+/// The scope's admin seat: everything invest defines. Granted only by an executed
+/// `concierge:scope_admin_grant` (concierge docs/SCOPES-AND-APPROVALS.md §5.6); concierge
+/// grants that approval as exactly this name, so without the alias in the catalog the grant
+/// would hold nothing.
+pub const ADMIN_ALIAS: &str = "invest:admin";
+/// The operator seat an admin may hand out and take back (`GrantPermission`).
+pub const OPERATOR_ALIAS: &str = "invest:operator";
 /// One permission invest-core checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Permission {
@@ -36,14 +43,6 @@ impl Permission {
 		}
 	}
 }
-
-/// The scope's admin seat: everything invest defines. Granted only by an executed
-/// `concierge:scope_admin_grant` (concierge docs/SCOPES-AND-APPROVALS.md §5.6); concierge
-/// grants that approval as exactly this name, so without the alias in the catalog the grant
-/// would hold nothing.
-pub const ADMIN_ALIAS: &str = "invest:admin";
-/// The operator seat an admin may hand out and take back (`GrantPermission`).
-pub const OPERATOR_ALIAS: &str = "invest:operator";
 
 /// One alias of the catalog: a name a seat is granted, the permissions it stands for, and
 /// the aliases its holders may grant in turn.

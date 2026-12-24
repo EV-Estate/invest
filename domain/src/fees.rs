@@ -90,6 +90,19 @@ pub const MAX_PERFORMANCE_BPS: u32 = 5_000;
 /// has nobody to warn, and the change may take effect at once.
 pub const MIN_NOTICE_SECS: i64 = 24 * 60 * 60;
 
+/// The furthest ahead a change may be asked to bind: 366 days. Far enough for any real
+/// notice; near enough that a change cannot sit `scheduled` for years, quietly outliving
+/// the terms it was proposed against.
+pub const MAX_EFFECTIVE_FROM_HORIZON_SECS: i64 = 366 * 24 * 60 * 60;
+/// The longest reason an initiator may attach to a change of terms. Long enough for a real
+/// justification, short enough that the approval mail still reads as one.
+pub const MAX_REASON_BYTES: usize = 500;
+/// A unique fee-policy-change id (UUID). Minted by the application layer.
+pub type FeePolicyChangeId = Id<FeePolicyChangeTag>;
+/// A unique fee-assessment id (UUID). Minted by the application layer.
+pub type FeeAssessmentId = Id<FeeAssessmentTag>;
+/// A unique fee-settlement id (UUID). Minted by the application layer.
+pub type FeeSettlementId = Id<FeeSettlementTag>;
 /// What the management fee is charged on.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -192,7 +205,7 @@ impl FeePolicy {
 	/// on is never a term, and a cap in the constructor means no code path can even
 	/// represent one. The hurdle is capped at 100% only — it moves in the investor's favour,
 	/// so a high one is generous rather than dangerous.
-	pub fn new(management_bps: u32, performance_bps: u32, hurdle_bps: u32, basis: ManagementBasis, crystallization: CrystallizationPeriod) -> Result<Self, DomainError> {
+	pub fn try_new(management_bps: u32, performance_bps: u32, hurdle_bps: u32, basis: ManagementBasis, crystallization: CrystallizationPeriod) -> Result<Self, DomainError> {
 		if management_bps > MAX_MANAGEMENT_BPS {
 			return Err(DomainError::Validation(format!("management rate must be 0..={MAX_MANAGEMENT_BPS} bps")));
 		}
@@ -317,11 +330,6 @@ pub fn requirement_for(current: Option<&FeePolicy>, next: &FeePolicy) -> ChangeR
 	}
 }
 
-/// The furthest ahead a change may be asked to bind: 366 days. Far enough for any real
-/// notice; near enough that a change cannot sit `scheduled` for years, quietly outliving
-/// the terms it was proposed against.
-pub const MAX_EFFECTIVE_FROM_HORIZON_SECS: i64 = 366 * 24 * 60 * 60;
-
 /// When a change scheduled at `scheduled_at` may bind the holders: never before the
 /// operator's own `requested_effective_from`, and — while anyone actually holds units —
 /// never before [`MIN_NOTICE_SECS`] have passed. A request earlier than the minimum is
@@ -330,10 +338,6 @@ pub fn earliest_effective_from(scheduled_at: i64, requested_effective_from: i64,
 	let floor = if has_holders { scheduled_at.saturating_add(MIN_NOTICE_SECS) } else { scheduled_at };
 	requested_effective_from.max(floor)
 }
-
-/// The longest reason an initiator may attach to a change of terms. Long enough for a real
-/// justification, short enough that the approval mail still reads as one.
-pub const MAX_REASON_BYTES: usize = 500;
 
 /// Validate the initiator's stated reason for a change. Required — non-empty — when the
 /// owners must approve it (the approval mail is refused without one); optional otherwise.
@@ -356,8 +360,6 @@ pub fn validate_reason(reason: &str, required: bool) -> Result<(), DomainError> 
 	Ok(())
 }
 
-/// A unique fee-policy-change id (UUID). Minted by the application layer.
-pub type FeePolicyChangeId = Id<FeePolicyChangeTag>;
 /// Phantom tag making [`FeePolicyChangeId`] a distinct, incompatible identity type.
 pub struct FeePolicyChangeTag;
 
@@ -591,44 +593,10 @@ pub fn management_due(policy: &FeePolicy, snapshot: &PositionSnapshot, nav: Nav,
 	base.scale(u128::from(policy.management_bps) * elapsed, BPS * SECONDS_PER_YEAR)
 }
 
-/// The NAV a gain is measured from: the investor's mark, lifted by the hurdle rate
-/// accrued over the time since their last crystallization. With `hurdle_bps == 0` this is
-/// simply the mark.
-fn hurdle_floor(policy: &FeePolicy, snapshot: &PositionSnapshot, now_unix: i64) -> Result<Nav, DomainError> {
-	if policy.hurdle_bps == 0 {
-		return Ok(snapshot.high_water_mark);
-	}
-	let elapsed = u128::try_from(now_unix.saturating_sub(snapshot.crystallized_at_unix).max(0)).unwrap_or(0);
-	let lift = snapshot.high_water_mark.scale(u128::from(policy.hurdle_bps) * elapsed, BPS * SECONDS_PER_YEAR)?;
-	snapshot
-		.high_water_mark
-		.checked_add(lift)
-		.ok_or_else(|| DomainError::Validation("hurdle lifts the mark past the representable range".into()))
-}
-
-/// `rate × (nav − floor) × units`. Below the floor there is no gain, hence no fee — the
-/// whole point of a high-water mark.
-fn performance_due(policy: &FeePolicy, floor_nav: Nav, nav: Nav, units: Shares) -> Result<Usdt, DomainError> {
-	if policy.performance_bps == 0 || units.is_zero() {
-		return Ok(Usdt::ZERO);
-	}
-	let Some(gain_per_unit) = nav.checked_sub(floor_nav) else {
-		return Ok(Usdt::ZERO);
-	};
-	let profit = gain_per_unit.value(units)?;
-	profit.scale(u128::from(policy.performance_bps), BPS)
-}
-
-/// A unique fee-assessment id (UUID). Minted by the application layer.
-pub type FeeAssessmentId = Id<FeeAssessmentTag>;
 /// Phantom tag making [`FeeAssessmentId`] a distinct, incompatible identity type.
 pub struct FeeAssessmentTag;
-
-/// A unique fee-settlement id (UUID). Minted by the application layer.
-pub type FeeSettlementId = Id<FeeSettlementTag>;
 /// Phantom tag making [`FeeSettlementId`] a distinct, incompatible identity type.
 pub struct FeeSettlementTag;
-
 /// One charge against one holding — an immutable record, like a subscription. Built from
 /// an [`assess`] result that found something owed; an empty charge is not an assessment
 /// and must not be recorded (see [`FeeCharge::is_empty`]). A charge owed but not
@@ -643,7 +611,6 @@ pub struct FeeAssessment {
 	charge: FeeCharge,
 	pending: Vec<FeeEvent>,
 }
-
 impl FeeAssessment {
 	/// Record the charge, raising `Charged` when any units were collected. The relay claws
 	/// those back (`Dr FeeShares / Cr UserShares`). A charge that deferred entirely into
@@ -715,26 +682,6 @@ impl FeeAssessment {
 	}
 }
 
-impl Entity for FeeAssessment {
-	type Id = FeeAssessmentId;
-
-	fn id(&self) -> FeeAssessmentId {
-		self.id
-	}
-}
-
-impl AggregateRoot for FeeAssessment {
-	const NAME: &'static str = "fee_assessment";
-}
-
-impl EmitsEvents for FeeAssessment {
-	type Event = FeeEvent;
-
-	fn drain_events(&mut self) -> Vec<FeeEvent> {
-		core::mem::take(&mut self.pending)
-	}
-}
-
 /// Converting accumulated fee **units** into fee **cash** — the one place a fee touches
 /// the money plane, and the reason clawing back in units costs nothing per investor: the
 /// manager does this once for a whole period's fees, not once per holder.
@@ -754,7 +701,6 @@ pub struct FeeSettlement {
 	cash: Usdt,
 	pending: Vec<FeeEvent>,
 }
-
 impl FeeSettlement {
 	/// Convert `units` of accumulated fee shares at `nav`. Rejects a zero request and
 	/// one whose value floors to nothing (TigerBeetle rejects a zero-amount transfer).
@@ -817,26 +763,6 @@ impl FeeSettlement {
 	}
 }
 
-impl Entity for FeeSettlement {
-	type Id = FeeSettlementId;
-
-	fn id(&self) -> FeeSettlementId {
-		self.id
-	}
-}
-
-impl AggregateRoot for FeeSettlement {
-	const NAME: &'static str = "fee_settlement";
-}
-
-impl EmitsEvents for FeeSettlement {
-	type Event = FeeEvent;
-
-	fn drain_events(&mut self) -> Vec<FeeEvent> {
-		core::mem::take(&mut self.pending)
-	}
-}
-
 /// Facts raised by the fee context. Both carry everything the relay needs to post their
 /// legs with no extra read. Internally tagged so the stored JSON is self-describing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -865,6 +791,73 @@ pub enum FeeEvent {
 		nav: Nav,
 		cash: Usdt,
 	},
+}
+/// The NAV a gain is measured from: the investor's mark, lifted by the hurdle rate
+/// accrued over the time since their last crystallization. With `hurdle_bps == 0` this is
+/// simply the mark.
+fn hurdle_floor(policy: &FeePolicy, snapshot: &PositionSnapshot, now_unix: i64) -> Result<Nav, DomainError> {
+	if policy.hurdle_bps == 0 {
+		return Ok(snapshot.high_water_mark);
+	}
+	let elapsed = u128::try_from(now_unix.saturating_sub(snapshot.crystallized_at_unix).max(0)).unwrap_or(0);
+	let lift = snapshot.high_water_mark.scale(u128::from(policy.hurdle_bps) * elapsed, BPS * SECONDS_PER_YEAR)?;
+	snapshot
+		.high_water_mark
+		.checked_add(lift)
+		.ok_or_else(|| DomainError::Validation("hurdle lifts the mark past the representable range".into()))
+}
+
+/// `rate × (nav − floor) × units`. Below the floor there is no gain, hence no fee — the
+/// whole point of a high-water mark.
+fn performance_due(policy: &FeePolicy, floor_nav: Nav, nav: Nav, units: Shares) -> Result<Usdt, DomainError> {
+	if policy.performance_bps == 0 || units.is_zero() {
+		return Ok(Usdt::ZERO);
+	}
+	let Some(gain_per_unit) = nav.checked_sub(floor_nav) else {
+		return Ok(Usdt::ZERO);
+	};
+	let profit = gain_per_unit.value(units)?;
+	profit.scale(u128::from(policy.performance_bps), BPS)
+}
+
+impl Entity for FeeAssessment {
+	type Id = FeeAssessmentId;
+
+	fn id(&self) -> FeeAssessmentId {
+		self.id
+	}
+}
+
+impl AggregateRoot for FeeAssessment {
+	const NAME: &'static str = "fee_assessment";
+}
+
+impl EmitsEvents for FeeAssessment {
+	type Event = FeeEvent;
+
+	fn drain_events(&mut self) -> Vec<FeeEvent> {
+		core::mem::take(&mut self.pending)
+	}
+}
+
+impl Entity for FeeSettlement {
+	type Id = FeeSettlementId;
+
+	fn id(&self) -> FeeSettlementId {
+		self.id
+	}
+}
+
+impl AggregateRoot for FeeSettlement {
+	const NAME: &'static str = "fee_settlement";
+}
+
+impl EmitsEvents for FeeSettlement {
+	type Event = FeeEvent;
+
+	fn drain_events(&mut self) -> Vec<FeeEvent> {
+		core::mem::take(&mut self.pending)
+	}
 }
 
 impl DomainEvent for FeeEvent {
@@ -952,7 +945,7 @@ mod tests {
 		// That is a 50% gain on the year — and not one base unit of performance fee.
 		let mut snap = snapshot();
 		snap.high_water_mark = nav("2");
-		let policy = FeePolicy::new(0, HOUSE_PERFORMANCE_BPS, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let policy = FeePolicy::try_new(0, HOUSE_PERFORMANCE_BPS, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		let charge = assess(&policy, &snap, nav("1.8"), Trigger::Period, YEAR).unwrap();
 		assert_eq!(charge.performance, Usdt::ZERO);
 		assert!(charge.is_empty());
@@ -991,7 +984,7 @@ mod tests {
 	#[test]
 	fn a_hurdle_must_be_cleared_before_any_performance_fee() {
 		// 8% hurdle over the mark of 1.0 → the fee only bites above 1.08 after a year.
-		let policy = FeePolicy::new(0, HOUSE_PERFORMANCE_BPS, 800, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let policy = FeePolicy::try_new(0, HOUSE_PERFORMANCE_BPS, 800, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		let under = assess(&policy, &snapshot(), nav("1.05"), Trigger::Period, YEAR).unwrap();
 		assert_eq!(under.performance, Usdt::ZERO);
 		// At 1.20 the fee is 20% of the excess over 1.08, not over 1.00.
@@ -1053,8 +1046,8 @@ mod tests {
 
 	#[test]
 	fn market_value_basis_tracks_the_mark_while_invested_capital_does_not() {
-		let market = FeePolicy::new(HOUSE_MANAGEMENT_BPS, 0, 0, ManagementBasis::MarketValue, CrystallizationPeriod::Annual).unwrap();
-		let capital = FeePolicy::new(HOUSE_MANAGEMENT_BPS, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let market = FeePolicy::try_new(HOUSE_MANAGEMENT_BPS, 0, 0, ManagementBasis::MarketValue, CrystallizationPeriod::Annual).unwrap();
+		let capital = FeePolicy::try_new(HOUSE_MANAGEMENT_BPS, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		// 1000 units at NAV 1.5 is 1500 of market value → 2% is 30, against 20 on the
 		// 1000 that actually went in.
 		assert_eq!(assess(&market, &snapshot(), nav("1.5"), Trigger::Period, YEAR).unwrap().management, usdt("30"));
@@ -1063,7 +1056,7 @@ mod tests {
 
 	#[test]
 	fn crystallization_frequency_decides_when_a_gain_is_locked_in() {
-		let quarterly = FeePolicy::new(0, HOUSE_PERFORMANCE_BPS, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Quarterly).unwrap();
+		let quarterly = FeePolicy::try_new(0, HOUSE_PERFORMANCE_BPS, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Quarterly).unwrap();
 		let annual = FeePolicy::HOUSE;
 		let quarter = YEAR.div_euclid(4);
 		// One quarter in: the quarterly policy charges, the annual one only accrues.
@@ -1073,7 +1066,7 @@ mod tests {
 
 	#[test]
 	fn a_zero_policy_charges_nothing_at_all() {
-		let none = FeePolicy::new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let none = FeePolicy::try_new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		assert!(none.is_zero());
 		let charge = assess(&none, &snapshot(), nav("2"), Trigger::Period, YEAR * 3).unwrap();
 		assert_eq!(charge.due, Usdt::ZERO);
@@ -1084,12 +1077,12 @@ mod tests {
 	fn rates_above_the_ceilings_are_refused() {
 		// The issue this closes: one administrator set 10000 bps and the sweeper took the
 		// holding. The constructor is the first wall, the schema CHECK the second.
-		assert!(FeePolicy::new(MAX_MANAGEMENT_BPS + 1, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
-		assert!(FeePolicy::new(10_000, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
-		assert!(FeePolicy::new(0, MAX_PERFORMANCE_BPS + 1, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
-		assert!(FeePolicy::new(0, 0, 10_001, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
+		assert!(FeePolicy::try_new(MAX_MANAGEMENT_BPS + 1, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
+		assert!(FeePolicy::try_new(10_000, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
+		assert!(FeePolicy::try_new(0, MAX_PERFORMANCE_BPS + 1, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
+		assert!(FeePolicy::try_new(0, 0, 10_001, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).is_err());
 		// The ceilings themselves, and a full hurdle, are legal terms.
-		assert!(FeePolicy::new(MAX_MANAGEMENT_BPS, MAX_PERFORMANCE_BPS, 10_000, ManagementBasis::MarketValue, CrystallizationPeriod::Monthly).is_ok());
+		assert!(FeePolicy::try_new(MAX_MANAGEMENT_BPS, MAX_PERFORMANCE_BPS, 10_000, ManagementBasis::MarketValue, CrystallizationPeriod::Monthly).is_ok());
 		// A row written before the ceilings still reads back — the sweeper must price it and
 		// the promotion must settle it — but nothing above 100% ever did or does.
 		let legacy = FeePolicy::from_stored(10_000, 10_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
@@ -1098,7 +1091,7 @@ mod tests {
 	}
 
 	fn policy(management: u32, performance: u32, hurdle: u32, basis: ManagementBasis, period: CrystallizationPeriod) -> FeePolicy {
-		FeePolicy::new(management, performance, hurdle, basis, period).unwrap()
+		FeePolicy::try_new(management, performance, hurdle, basis, period).unwrap()
 	}
 
 	#[test]
@@ -1240,7 +1233,7 @@ mod tests {
 	#[test]
 	fn an_empty_charge_cannot_become_an_assessment() {
 		// Empty means nothing OWED — a zero policy, not a locked holding.
-		let none = FeePolicy::new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let none = FeePolicy::try_new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		let charge = assess(&none, &snapshot(), nav("1"), Trigger::Period, YEAR).unwrap();
 		assert!(charge.is_empty());
 		assert!(FeeAssessment::record(FeeAssessmentId::new(), UserId::new(), svc(), nav("1"), Trigger::Period, charge).is_err());

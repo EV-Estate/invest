@@ -144,12 +144,12 @@ export function PolicyCard({
       }
       // A known refusal of an owner-level change is said in the reader's language; any
       // other, concierge's refusal of the proposal included, is shown as it came.
-      setProblem(feeRefusal(e, t) ?? (e instanceof Error ? errorMessage(e, t) : t("err.feePolicySave", "Could not save these terms.")));
+      setProblem(feeRefusal(e, { kind: "schedule" }, t) ?? (e instanceof Error ? errorMessage(e, t) : t("err.feePolicySave", "Could not save these terms.")));
       // "Already pending" means a colleague got there first, and this screen still shows
       // the fund without their change. The re-read brings their pending card in and
       // blocks this form for the right reason, instead of leaving a red sentence about a
       // card the operator cannot see.
-      if (e instanceof RequestError && e.status === 409) revalidateTag(TAG.adminFees);
+      if (e instanceof RequestError && e.apiCode === "conflict") revalidateTag(TAG.adminFees);
     } finally {
       inFlight.current = false;
       setBusy(false);

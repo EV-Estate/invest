@@ -1,14 +1,11 @@
 // The shape of the performance chart's two series, from the wire to the plot.
 //
-// Everything on `FundNavHistory` arrives as strings — decimals and unix-second stamps
-// alike — and the plotting engine wants sorted, unique, numeric points. Floats are fine
-// HERE and only here: the engine draws pixels, and no figure derived in this module goes
-// back into money math (`shared/lib/money.ts` keeps that rule).
-//
-// Deliberately import-free (types only) so the Node test runner can load it without the
-// `@/` alias.
+// The amounts are exact and the plotting engine wants floats. Floats are fine HERE and only
+// here: the engine draws pixels, and no figure derived in this module goes back into money
+// math (`shared/lib/money.ts` keeps that rule).
 
 import type { FundNavHistory } from "@/shared/contracts";
+import { toPlotNumber } from "@/shared/lib/money";
 
 /** One plotted point: unix seconds and the value the engine draws at that instant. */
 export interface SeriesPoint {
@@ -65,12 +62,6 @@ function toSeconds(stamp: number | string | undefined): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-function toValue(decimal: string | undefined): number | null {
-  if (decimal === undefined) return null;
-  const value = Number(decimal);
-  return Number.isFinite(value) ? value : null;
-}
-
 /**
  * Sorted ascending and unique by `time`, which is what the engine requires. Two points at
  * the same second keep the LATER one in wire order: the wire is oldest-first, so the later
@@ -93,8 +84,7 @@ export function toNavSeries(history: FundNavHistory | undefined): NavSeries {
   const marks: SeriesPoint[] = [];
   for (const mark of history?.marks ?? []) {
     const time = toSeconds(mark.posted_at);
-    const nav = toValue(mark.nav);
-    if (time !== null && nav !== null && nav > 0) marks.push({ time, value: nav });
+    if (time !== null && mark.nav > 0n) marks.push({ time, value: toPlotNumber(mark.nav) });
   }
   const navs = tidy(marks);
   const baseNav = navs[0]?.value ?? null;
@@ -103,8 +93,7 @@ export function toNavSeries(history: FundNavHistory | undefined): NavSeries {
   const participation: SeriesPoint[] = [];
   for (const point of history?.participation ?? []) {
     const time = toSeconds(point.at);
-    const value = toValue(point.value);
-    if (time !== null && value !== null) participation.push({ time, value });
+    if (time !== null) participation.push({ time, value: toPlotNumber(point.value) });
   }
   return { performance, participation: tidy(participation), baseNav };
 }

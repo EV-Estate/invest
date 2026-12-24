@@ -243,9 +243,14 @@ async fn run(
 	let relay = Relay::new(relay_pool, ledger.clone(), money.clone(), relay_notify.clone());
 	let book_feed = BookFeed::new();
 	// Without a scope ledger there is no hold to list: the branch idles, as the consumer's.
-	let hold_reaper = scope_ledger_client
-		.is_some()
-		.then(|| HoldReaper::new(money.clone(), Arc::new(PgBook::new(pool.clone())) as Arc<dyn OrderPresence>, hold_reaper_after));
+	let hold_reaper = scope_ledger_client.is_some().then(|| {
+		HoldReaper::new(
+			money.clone(),
+			Arc::new(PgBook::new(pool.clone())) as Arc<dyn OrderPresence>,
+			Arc::new(PgSubscriptions::new(pool.clone())),
+			hold_reaper_after,
+		)
+	});
 	let money_events = match scope_ledger_client {
 		Some(client) => {
 			// Its own small pool, as the projection's: the lock-holding connection plus one
