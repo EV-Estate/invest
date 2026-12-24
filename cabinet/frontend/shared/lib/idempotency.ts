@@ -78,6 +78,11 @@ export const KEY_AFTER: Readonly<Record<ApiErrorCode, "keep" | "drop">> = {
   unauthenticated: "keep",
   user_mismatch: "keep",
 
+  // A recorded request is answered before the account is checked, so this one says that
+  // nothing is recorded yet: the same key is still good once the account is.
+  account_pending: "keep",
+  account_suspended: "keep",
+
   // The key itself is no good.
   idempotency_conflict: "drop",
   invalid_idempotency_key: "drop",
@@ -89,8 +94,6 @@ export const KEY_AFTER: Readonly<Record<ApiErrorCode, "keep" | "drop">> = {
 
   // Refused, and nothing was created.
   access_required: "drop",
-  account_pending: "drop",
-  account_suspended: "drop",
   bad_request: "drop",
   below_minimum: "drop",
   capacity_exceeded: "drop",

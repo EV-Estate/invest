@@ -6,6 +6,7 @@
 
 import { useLocale, useT } from "@evinvest/i18n/react";
 import { ArrowLeft, Minus, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Card, CardContent, Skeleton } from "@evinvest/uikit";
 
@@ -88,11 +89,12 @@ export function ProductLoading({ entrance }: { entrance?: boolean }) {
 }
 
 /** No such product for this caller — the hub's answer, never a read that failed. */
-export function ProductMissing({ service }: { service: string }) {
+export function ProductMissing({ service, children }: { service: string; children: ReactNode }) {
   const t = useT();
   return (
     <PageFrame width="content">
       <BackLink />
+      {children}
       <Card>
         <CardContent className="flex flex-col items-center gap-2 py-16 text-center text-ink-soft">
           <TriangleAlert className="size-6" />
@@ -104,11 +106,12 @@ export function ProductMissing({ service }: { service: string }) {
   );
 }
 /** Nobody could say what this product is to the caller. Neither "closed" nor "not registered". */
-export function ProductUnread({ reads }: { reads: readonly Read<unknown>[] }) {
+export function ProductUnread({ reads, children }: { reads: readonly Read<unknown>[]; children?: ReactNode }) {
   const failed = reads.filter((read) => read.data === undefined && read.error !== null && !isNotFound(read.error));
   return (
     <PageFrame width="content">
       <BackLink />
+      {children}
       <ResourceError error={failed[0]?.error} onRetry={() => void Promise.all(failed.map((read) => read.refresh()))} retrying={failed.some((read) => read.isValidating)} />
     </PageFrame>
   );

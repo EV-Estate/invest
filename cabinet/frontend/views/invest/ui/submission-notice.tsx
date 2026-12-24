@@ -3,7 +3,7 @@
 import { useT } from "@evinvest/i18n/react";
 import { Hourglass, RefreshCw, TriangleAlert } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle, Button } from "@evinvest/uikit";
+import { Alert, AlertDescription, AlertTitle, Button, Spinner } from "@evinvest/uikit";
 
 import { errorMessage, RequestError } from "@/shared/lib/api-client";
 import type { SubmissionState } from "@/shared/lib/use-submission";
@@ -30,8 +30,8 @@ export function SubmissionNotice({
   onRetry: () => void;
 }) {
   const t = useT();
-  const { error, pending } = submission;
-  // Sent by an earlier page, so there is no error of this one to show.
+  const { submitting, error, pending } = submission;
+  // Sent by an earlier page or another tab, so there is no error of this one to show.
   const earlier = error === null;
   return (
     <Alert tone={earlier ? undefined : "error"}>
@@ -41,11 +41,11 @@ export function SubmissionNotice({
         {!earlier && <p>{errorMessage(error, t)}</p>}
         {pending && (
           <>
-            <p>
+            <p className="wrap-anywhere">
               {asked} {t("invest.retryIsSafe", "Trying again sends the same request. It can't be counted twice.")}
             </p>
-            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-              <RefreshCw className="size-4" /> {earlier ? t("invest.checkAndRetry", "Check and try again") : t("status.tryAgain", "Try again")}
+            <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={onRetry}>
+              {submitting ? <Spinner aria-hidden /> : <RefreshCw className="size-4" />} {earlier ? t("invest.checkAndRetry", "Check and try again") : t("status.tryAgain", "Try again")}
             </Button>
           </>
         )}

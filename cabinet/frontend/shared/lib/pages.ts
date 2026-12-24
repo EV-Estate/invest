@@ -10,6 +10,9 @@ interface Page {
 /** The BFF's largest page. */
 const PAGE_LIMIT = 200;
 
+/** Ten thousand rows. Past it the cursor repeats or the screen needs another design. */
+const MAX_PAGES = 50;
+
 const query = (cursor: string | null): string => (cursor === null ? `limit=${PAGE_LIMIT}` : `limit=${PAGE_LIMIT}&cursor=${encodeURIComponent(cursor)}`);
 
 /** Every page in order. One that fails fails the whole read: a part of a list is not the list. */
@@ -17,6 +20,7 @@ export async function allPages<P extends Page>(read: (query: string) => Promise<
   const pages: P[] = [];
   let cursor: string | null = null;
   do {
+    if (pages.length === MAX_PAGES) throw new Error(`a list has more than ${MAX_PAGES} pages`);
     const page: P = await read(query(cursor));
     pages.push(page);
     cursor = page.next_cursor;

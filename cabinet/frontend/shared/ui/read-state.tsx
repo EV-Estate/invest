@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 
 import { useT } from "@evinvest/i18n/react";
-import { Button, Skeleton } from "@evinvest/uikit";
+import { Button } from "@evinvest/uikit";
 
 import { cn } from "@/shared/lib/cn";
 import type { Read } from "@/shared/lib/resource";
@@ -46,7 +46,11 @@ export function ReadState<T>({ read, children, skeleton, empty, className }: Rea
 export function ReadFigure<T>({ read, children, skeletonClass = "h-3.5 w-24" }: { read: Read<T>; children: (data: T) => ReactNode; skeletonClass?: string }) {
   const t = useT();
   if (read.data !== undefined) return <>{children(read.data)}</>;
-  if (read.error === null) return <Skeleton className={cn("inline-block align-middle", skeletonClass)} />;
+  if (read.error === null) {
+    // A span and not the uikit's `Skeleton`: a figure stands in a `<p>`, where the parser
+    // takes a `<div>` out of the server's HTML and hydration fails.
+    return <span className={cn("inline-block animate-pulse rounded-control bg-hover align-middle", skeletonClass)} />;
+  }
   return (
     <span className="inline-flex items-baseline gap-2">
       <span aria-hidden>—</span>

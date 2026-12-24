@@ -256,7 +256,8 @@ Rules:
   the error with "Try again".
 - **One key per intent to move money.** A form sends through `shared/lib/use-submission.ts`:
   it blocks a second submit in flight and keeps the key while the outcome is unknown, across
-  a reload too (`shared/lib/intent-storage.ts`), for a day at most.
+  a reload, a second tab and a lost session too (`shared/lib/intent-storage.ts`), for a day at
+  most. Only another user's sign-in removes it.
 - **`persist: true` is for non-personal data only** — the fund catalog and NAVs.
   A balance, a position, a profile or an operation stays in memory, which dies
   with the page. Sign-out clears both halves.

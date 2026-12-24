@@ -9,7 +9,7 @@ const mirrored = () => [...storage.map.keys()].filter((key) => key.startsWith("e
 
 beforeEach(() => {
   storage = new MemoryStorage();
-  vi.stubGlobal("window", { sessionStorage: storage });
+  vi.stubGlobal("window", { sessionStorage: storage, localStorage: new MemoryStorage() });
   vi.stubGlobal("sessionStorage", storage);
   resetResourcesForTests();
 });

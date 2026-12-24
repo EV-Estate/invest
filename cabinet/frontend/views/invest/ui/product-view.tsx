@@ -31,10 +31,12 @@ import { ReadState } from "@/shared/ui/read-state";
 import { ResourceError } from "@/shared/ui/resource-error";
 import { SupportLink } from "@/shared/ui/support-link";
 import { type BlockedReason, blockedReasonKey, heldPosition, isClosed, isInKind, isNotFound, selectProduct } from "@/views/invest/lib/product";
+import { useRedeemDeal, useSubscribeDeal } from "@/views/invest/lib/use-deal";
 import { AboutProduct, RiskNote } from "@/views/invest/ui/about-product";
 import { Note } from "@/views/invest/ui/atoms";
 import { InKindNote } from "@/views/invest/ui/backing-badge";
 import { QueuedList, RedeemPanel } from "@/views/invest/ui/deal-panels";
+import { RedeemOutcome, SubscribeOutcome } from "@/views/invest/ui/deal-outcome";
 import { DealSlot } from "@/views/invest/ui/deal-slot";
 import { FeeCard, SupplyCard } from "@/views/invest/ui/product-cards";
 import { type Panel, ProductHeader } from "@/views/invest/ui/product-header";
@@ -64,6 +66,13 @@ export interface ProductSeed {
 export function ProductView({ service, initial }: { service: string; initial?: ProductSeed }) {
   const t = useT();
   const [panel, setPanel] = useState<Panel>(null);
+  const subscribing = useSubscribeDeal(service);
+  const redeeming = useRedeemDeal(service);
+  const onPanel = (next: (open: Panel) => Panel) => {
+    subscribing.dismiss();
+    redeeming.dismiss();
+    setPanel(next);
+  };
   const hydrated = useHydrated();
 
   // The detail and the positions decide what this product *is* to this caller:
@@ -92,9 +101,16 @@ export function ProductView({ service, initial }: { service: string; initial?: P
   // An arrival only for what the browser draws: over a product already in the HTML it would
   // hide it until hydration, and the server's fallback is never hydrated, so it would stay hidden.
   const entrance = hydrated && !(initial?.detail && initial.positions);
+  // In every state of the product: whether a request went through does not depend on it.
+  const outcomes = (subscribeOpen: boolean, redeemOpen: boolean) => (
+    <>
+      <SubscribeOutcome deal={subscribing} formOpen={subscribeOpen} />
+      <RedeemOutcome deal={redeeming} formOpen={redeemOpen} />
+    </>
+  );
   if (product === undefined) return <ProductLoading entrance={entrance} />;
-  if (product === null) return <ProductMissing service={service} />;
-  if (product === "unread") return <ProductUnread reads={[detailRead, catalogList, positionList]} />;
+  if (product === null) return <ProductMissing service={service}>{outcomes(false, false)}</ProductMissing>;
+  if (product === "unread") return <ProductUnread reads={[detailRead, catalogList, positionList]}>{outcomes(false, false)}</ProductUnread>;
 
   const held = heldPosition(product);
   const closed = isClosed(product);
@@ -103,6 +119,8 @@ export function ProductView({ service, initial }: { service: string; initial?: P
   // still pricing at the bootstrap NAV of 1.0.
   const unmarked = nav !== null && nav.posted_at === "0";
   const blocked = blockedReasonKey(product, nav);
+  const subscribeOpen = panel === "subscribe" && blocked === null && nav !== null;
+  const redeemOpen = panel === "redeem" && held !== null && nav !== null;
 
   return (
     <PageFrame width="content" entrance={entrance}>
@@ -110,7 +128,7 @@ export function ProductView({ service, initial }: { service: string; initial?: P
         <BackLink />
       </StaggerItem>
 
-      <ProductHeader product={product} nav={nav} held={held !== null} panel={panel} onPanel={setPanel} bookSeed={initial?.book} />
+      <ProductHeader product={product} nav={nav} held={held !== null} panel={subscribeOpen || redeemOpen ? panel : null} onPanel={onPanel} bookSeed={initial?.book} />
 
       {!detailRead.data && detailRead.error !== null && !isNotFound(detailRead.error) && <ResourceError error={detailRead.error} onRetry={() => void detailRead.refresh()} retrying={detailRead.isValidating} />}
 
@@ -141,16 +159,18 @@ export function ProductView({ service, initial }: { service: string; initial?: P
           {unmarked && !closed && <Note tone="muted">{t("invest.unmarkedNote", "No valuation posted yet — units price at the bootstrap NAV of 1.0 until the first mark.")}</Note>}
           {inKind && <InKindNote />}
 
-          {panel === "subscribe" && !blocked && nav && (
+          {outcomes(subscribeOpen, redeemOpen)}
+
+          {subscribeOpen && (
             <DealSlot key="subscribe">
-              <SubscribePanel service={product.service} nav={nav} />
+              <SubscribePanel deal={subscribing} nav={nav} />
             </DealSlot>
           )}
           {/* An in-kind product still opens the panel: the refusal is explained on the
               form, with the way out beside it, rather than met as a 412 after the click. */}
-          {panel === "redeem" && held && nav && (
+          {redeemOpen && (
             <DealSlot key="redeem">
-              <RedeemPanel service={product.service} position={held} nav={nav} inKind={inKind} />
+              <RedeemPanel deal={redeeming} position={held} nav={nav} inKind={inKind} />
             </DealSlot>
           )}
 

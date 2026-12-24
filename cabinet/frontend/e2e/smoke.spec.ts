@@ -472,4 +472,103 @@ test.describe("money", () => {
     await expect(main.getByText("$1,281.25").first()).toBeVisible();
     await expect(retry).toHaveCount(0);
   });
+
+  /** What an earlier page of this user left behind, without the answer. */
+  const leaveIntent = (page: Page, user: string, operation: "subscribe" | "redeem", amount: string) =>
+    page.addInitScript(
+      ([userId, operation, amount]) => {
+        const key = `ev.cabinet.intent:${userId}:${operation}:quy-nhon`;
+        if (sessionStorage.getItem("left") !== null) return;
+        sessionStorage.setItem("left", "1");
+        localStorage.setItem(key, JSON.stringify({ key: crypto.randomUUID(), operation, service: "quy-nhon", amount, userId, createdAt: Date.now() }));
+      },
+      [`00000000-0000-4000-8000-00000000000${user}`, operation, amount] as const,
+    );
+
+  const earlier = "Your earlier request may have gone through";
+
+  for (const [operation, asked, receipt] of [
+    ["subscribe", "You asked to invest 100.00 USDT.", "Subscription pending"],
+    ["redeem", "You asked to redeem 5.00 units.", "Redemption queued"],
+  ] as const) {
+    test(`should show and settle an earlier ${operation} request while dealing is paused`, async ({ page, context, baseURL }) => {
+      await context.addCookies(session("f", baseURL));
+      await leaveIntent(page, "f", operation, operation === "subscribe" ? "100" : "5");
+      await page.goto(PRODUCT);
+
+      await expect(page.getByText(earlier)).toBeVisible();
+      await expect(page.getByText(asked)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+      await page.getByRole("button", { name: "Check and try again" }).click();
+
+      await expect(page.getByText(receipt)).toBeVisible();
+      await expect(page.getByText(earlier)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+    });
+  }
+
+  for (const [code, nav, refusal, blocked] of [
+    ["stale_nav", { stale: true }, "The price changed or is more than 24 hours old", "dealing is paused until a fresh one is posted"],
+    ["capacity_exceeded", { remaining_capacity: "0" }, "Subscription failed", "issued its full authorised supply"],
+  ] as const) {
+    test(`should say why an earlier request was refused with ${code}, and block the next one`, async ({ page, context, baseURL }) => {
+      await context.addCookies(session("c", baseURL));
+      await leaveIntent(page, "c", "subscribe", "100");
+      await page.goto(PRODUCT);
+      await page.getByRole("button", { name: "Subscribe" }).click();
+      await page.route("**/api/funds/subscribe", (route) => route.fulfill({ status: 400, json: { error: "refused", code } }));
+      await page.route("**/api/funds/nav?*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), ...nav } });
+      });
+      await page.getByRole("button", { name: "Check and try again" }).click();
+
+      await expect(page.getByText(blocked)).toBeVisible();
+      await expect(page.getByText(refusal)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Subscribe" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Check and try again" })).toHaveCount(0);
+    });
+  }
+
+  test("should show a second tab what the first one asked, until it has the answer", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const second = await context.newPage();
+    await second.goto(PRODUCT);
+    await expect(second.getByRole("button", { name: "Subscribe" })).toBeEnabled();
+    await openSubscribe(page);
+    await loseNextAnswer(page, (route) => route.abort());
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+
+    await expect(second.getByText(earlier)).toBeVisible();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Subscription pending")).toBeVisible();
+    await expect(second.getByText(earlier)).toHaveCount(0);
+  });
+
+  test("should fit a very long amount on a phone", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openSubscribe(page);
+    await page.getByRole("textbox").fill("123456789012345678.123456789012345678");
+    await expect(page.getByRole("button", { name: "Invest 123" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test("should open the redeem form without a markup error", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const errors = collectErrors(page);
+    await page.goto(PRODUCT);
+    await page.getByRole("button", { name: "Redeem" }).click();
+    await expect(page.getByRole("textbox")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("should hydrate the funds when the NAV and the redemptions did not load", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("e", baseURL));
+    const errors = collectErrors(page);
+    await page.goto("/cabinet/en/invest");
+    await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
+    // The browser reports the 503 answers themselves too.
+    expect(errors.filter((text) => !text.includes("status of 503"))).toEqual([]);
+  });
 });

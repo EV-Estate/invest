@@ -39,6 +39,17 @@ describe("a paged list", () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("should fail, and not read for ever, when there is always one more page", async () => {
+    let reads = 0;
+    const read = async (): Promise<Page> => {
+      reads += 1;
+      if (reads > 1000) throw new Error("no bound");
+      return { rows: [], next_cursor: String(reads) };
+    };
+    await expect(allPages(read)).rejects.toThrow("more than 50 pages");
+    expect(reads).toBe(50);
+  });
+
   it("should fail as a whole when a later page fails", async () => {
     const { read } = reader(first, new Error("lost"));
     await expect(wholeList(read)).rejects.toThrow("lost");

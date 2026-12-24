@@ -309,9 +309,10 @@ export async function requestJson<T>(path: `/${string}`, answer: Answer<T>, req:
     const { error, code } = failure;
     const keyed = code === null ? undefined : KEYED[code];
     if (keyed) throw new RequestError(error ?? keyed, res.status, keyed, data, code);
-    if (error) throw new RequestError(error, res.status, null, data, code);
+    // A code newer than this build: its prose stays in the logs, and the reader gets our words.
+    if (error && code !== null) throw new RequestError(error, res.status, null, data, code);
     const byStatus = statusMessage(res.status);
-    throw new RequestError(byStatus.en, res.status, byStatus.code, data, code);
+    throw new RequestError(error || byStatus.en, res.status, byStatus.code, data, code);
   }
   const parsed = z.safeParse(answer, data);
   if (parsed.success) return parsed.data;

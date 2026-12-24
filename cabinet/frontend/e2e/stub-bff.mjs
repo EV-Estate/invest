@@ -1,9 +1,10 @@
 // A stand-in for the invest BFF: just enough JSON for the smoke spec, no Rust stack.
-// The session cookie's first letter is the user, "a" to "d"; any other is a session that has
+// The session cookie's first letter is the user, "a" to "f"; any other is a session that has
 // ended, whose cookies stay in the browser. That caller, like one without a cookie, is a guest,
 // and a data route answers them 401, as the BFF does. The login needs no provider: it signs
 // "a" in and goes back, or "b" after the account chooser; with an auth_error it only goes back. An unknown route answers 404 and is logged as MISS.
-// "a" and "b" own nothing; "c" and "d" hold units of one product, and "d"'s positions never load.
+// "a" and "b" own nothing; "c" to "f" hold units of one product. "d"'s positions never load,
+// "e"'s NAV and redemptions never load, and "f"'s NAV is stale.
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2] ?? 50972);
@@ -36,6 +37,10 @@ const holderRoutes = {
   "GET /cabinet/api/book/policy": { service: SERVICE, book_open: false, taker_fee_bps: 0, price_tick: "0", lot_size: "0", market_slippage_bps: 0, allow_unbacked_trading: false, updated_at: "0" },
 };
 
+const UNAVAILABLE = new Set(["d GET /cabinet/api/funds/positions", "e GET /cabinet/api/funds/nav", "e GET /cabinet/api/funds/redemptions"]);
+const staleRoutes = { ...holderRoutes, "GET /cabinet/api/funds/nav": { ...holderRoutes["GET /cabinet/api/funds/nav"], stale: true } };
+const routesOf = { c: holderRoutes, d: holderRoutes, e: holderRoutes, f: staleRoutes };
+
 // One record per key, as the BFF keeps it; every other body rule is left to the BFF's own tests.
 const subscriptions = new Map();
 const redemptions = new Map();
@@ -63,7 +68,7 @@ const SIGN_OUT = ["invest_session=; Path=/; Max-Age=0", "invest_csrf=; Path=/; M
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://stub");
   const route = `${req.method} ${url.pathname}`;
-  const user = /(?:^|;\s*)invest_session=([a-d])/.exec(req.headers.cookie ?? "")?.[1];
+  const user = /(?:^|;\s*)invest_session=([a-f])/.exec(req.headers.cookie ?? "")?.[1];
   const answer = (status, body, headers = {}) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(JSON.stringify(body));
@@ -87,12 +92,12 @@ createServer(async (req, res) => {
     const chosen = url.searchParams.get("prompt") === "select_account" ? "b" : "a";
     return answer(failure === null ? 302 : 303, {}, { location: back.pathname + back.search, ...(failure === null ? { "set-cookie": signIn(chosen) } : {}) });
   }
+  if (UNAVAILABLE.has(`${user} ${route}`)) return answer(503, { error: "invest is unavailable", code: "unavailable" });
   if (route === "POST /cabinet/api/funds/subscribe" && user) return answer(...subscribe(await readJson(req)));
   if (route === "GET /cabinet/api/funds/subscriptions" && user) return answer(200, { subscriptions: recorded(subscriptions), next_cursor: null });
   if (route === "POST /cabinet/api/funds/redeem" && user) return answer(...redeem(await readJson(req)));
   if (route === "GET /cabinet/api/funds/redemptions" && user) return answer(200, { redemptions: recorded(redemptions), next_cursor: null });
-  if (route === "GET /cabinet/api/funds/positions" && user === "d") return answer(503, { error: "invest is unavailable", code: "unavailable" });
-  const body = (user === "c" || user === "d" ? holderRoutes : routes)[route];
+  const body = (routesOf[user] ?? routes)[route];
   if (body === undefined) {
     console.warn("MISS", route);
     return answer(404, { error: "not found", code: "not_found" });

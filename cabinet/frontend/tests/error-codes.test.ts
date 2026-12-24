@@ -58,6 +58,17 @@ describe("what the reader is told", () => {
     expect(errorMessage(await failure(), english)).toBe(PROSE);
   });
 
+  it.each([
+    [400, "Something went wrong on our side. Please try again."],
+    [403, "You don't have access to this."],
+    [503, "The service is temporarily unavailable. Please try again."],
+  ])("should be our general words for a code newer than this build, status %i", async (status, words) => {
+    answer = () => Response.json({ error: PROSE, code: "a_new_code" }, { status });
+    const error = await failure();
+    expect(error).toMatchObject({ message: PROSE, apiCode: null });
+    expect(errorMessage(error, english)).toBe(words);
+  });
+
   it("should not depend on the BFF's sentence", async () => {
     const told = async (error: string) => {
       answer = () => Response.json({ error, code: "stale_nav" }, { status: 400 });

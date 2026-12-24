@@ -14,84 +14,43 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 import { ArrowDownToLine, Clock, X } from "lucide-react";
 import { useState } from "react";
 
-import { Alert, AlertDescription, AlertTitle, Button, Input, Spinner } from "@evinvest/uikit";
+import { Button, Input, Spinner } from "@evinvest/uikit";
 
-import { cancelRedemption, submitRedeem } from "@/entities/fund/model/fund-resource";
+import { cancelRedemption } from "@/entities/fund/model/fund-resource";
 import type { FundNav, Position, Redemption } from "@/shared/contracts";
-import { errorMessage, refusalText } from "@/shared/lib/api-client";
+import { errorMessage } from "@/shared/lib/api-client";
 import { amountProblemText } from "@/shared/lib/amount-words";
 import { cn } from "@/shared/lib/cn";
-import type { Intent } from "@/shared/lib/idempotency";
-import { asUnits, cashFor, fromWire, parseUnits, toWire } from "@/shared/lib/money";
-import { useSubmission } from "@/shared/lib/use-submission";
+import { cashFor, parseUnits, toWire } from "@/shared/lib/money";
 import { TipAnchor } from "@/shared/tips";
-import { Panel, PanelPresence } from "@/shared/ui/motion-panel";
 import { SectionLabel } from "@/shared/ui/page-frame";
 import { formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
-import { hasNotice, SubmissionNotice } from "@/views/invest/ui/submission-notice";
+import type { Deal } from "@/views/invest/lib/use-deal";
 import { TradeLink } from "@/views/invest/ui/trade-link";
-
-const send = ({ service, amount, key }: Intent) => submitRedeem({ service, units: amount, idempotency_key: key });
 
 /** `inKind`: the units are not backed by fund cash, so the hub refuses the redeem (412) —
  *  the form says so before the click, and offers the book instead. */
-export function RedeemPanel({ service, position, nav, inKind = false }: { service: string; position: Position; nav: FundNav; inKind?: boolean }) {
+export function RedeemPanel({ deal, position, nav, inKind = false }: { deal: Deal<Redemption>; position: Position; nav: FundNav; inKind?: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const [units, setUnits] = useState("");
-  const [done, setDone] = useState<Redemption | null>(null);
-  const submission = useSubmission("redeem", service, send);
-  const asked = submission.pending && fromWire(submission.pending.amount);
+  const { amount: units, setAmount: setUnits, submission } = deal;
 
   // The hub refuses more than the free units: the rest is held by orders and redemptions.
   const free = position.units_free;
   const typed = parseUnits(units, { limit: free });
 
-  const settle = async (attempt: () => Promise<Redemption | null>) => {
-    setDone(null);
-    const redemption = await attempt();
-    if (redemption === null) return;
-    setDone(redemption);
-    setUnits("");
-  };
-
   return (
     <div className="space-y-3 rounded-lg border border-border bg-secondary p-4">
-      <PanelPresence>
-        {done && (
-          <Panel key="receipt" from="bottom">
-            <Alert>
-              <Clock className="size-4 text-accent-warn" />
-              <RedemptionReceipt redemption={done} />
-            </Alert>
-          </Panel>
-        )}
-        {hasNotice(submission) && (
-          <Panel key="error" from="bottom">
-            <SubmissionNotice
-              title={t("invest.redeemFailed", "Redemption failed")}
-              asked={asked === null ? null : t("invest.askedToRedeem", "You asked to redeem {n, plural, one {{units} unit} other {{units} units}}.", { n: pluralCount(asUnits(asked)), units: formatUnits(asUnits(asked), locale) })}
-              submission={submission}
-              onRetry={() => {
-                // Should the retry be refused, the reader confirms these units again.
-                if (submission.pending) setUnits(submission.pending.amount);
-                void settle(submission.retry);
-              }}
-            />
-          </Panel>
-        )}
-      </PanelPresence>
-
       {/* The one genuinely surprising rule of this product, stated on the action itself —
           unless the action is refused outright, when the refusal is the rule. */}
       {!inKind && (
-        <p className="flex items-start gap-1.5 text-xs text-accent-warn">
+        <div className="flex items-start gap-1.5 text-xs text-accent-warn">
           <Clock className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {t("invest.redeemTimingNote", "Your units are reserved the moment you submit, but the cash is priced when the redemption settles — not now. A figure shown here is an estimate at today's NAV.")}
+          <div>
+            <p>{t("invest.redeemTimingNote", "Your units are reserved the moment you submit, but the cash is priced when the redemption settles — not now. A figure shown here is an estimate at today's NAV.")}</p>
             <TipAnchor anchor="invest.redeem.queue" />
-          </span>
-        </p>
+          </div>
+        </div>
       )}
 
       <div className="flex flex-wrap items-end gap-3">
@@ -107,7 +66,7 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
           </span>
           <Input value={units} onChange={(e) => setUnits(e.target.value)} inputMode="decimal" placeholder="0.00" className="w-full" />
         </label>
-        <Button type="button" variant="outline" disabled={inKind || submission.submitting || !typed.ok} onClick={() => typed.ok && void settle(() => submission.submit(toWire(typed.value)))}>
+        <Button type="button" variant="outline" disabled={inKind || submission.submitting || !typed.ok} onClick={() => typed.ok && void deal.submit(toWire(typed.value))}>
           {submission.submitting ? <Spinner aria-hidden /> : <ArrowDownToLine className="size-4" />}
           {t("invest.redeem", "Redeem")}
         </Button>
@@ -117,7 +76,7 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent-warn/30 bg-accent-warn/5 px-3 py-2">
           <p className="text-xs text-accent-warn">{t("invest.redeemUnbacked", "Units of this product are not backed by fund cash — sell them on the book instead of redeeming.")}</p>
           {/* Renders only while the book is open — a closed book has no way out to offer. */}
-          <TradeLink service={service} />
+          <TradeLink service={position.service} />
         </div>
       )}
 
@@ -129,34 +88,6 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
             : amountProblemText(typed.reason, t)}
       </p>
     </div>
-  );
-}
-
-function RedemptionReceipt({ redemption }: { redemption: Redemption }) {
-  const t = useT();
-  const locale = useLocale();
-  const args = { n: pluralCount(redemption.units), units: formatUnits(redemption.units, locale) };
-  if (redemption.state === "failed" || redemption.state === "cancelled") {
-    return (
-      <>
-        <AlertTitle>{t("invest.redeemClosed", "Redemption not completed")}</AlertTitle>
-        <AlertDescription>{refusalText(redemption.failure_reason, t) ?? t("invest.redeemClosedBody", "{n, plural, one {{units} unit is} other {{units} units are}} back in your holding.", args)}</AlertDescription>
-      </>
-    );
-  }
-  if (redemption.state === "completed" && redemption.cash !== null && redemption.nav !== null) {
-    return (
-      <>
-        <AlertTitle>{t("invest.redeemCompleted", "Redemption completed")}</AlertTitle>
-        <AlertDescription>{t("invest.redeemReceiptCompleted", "{n, plural, one {{units} unit} other {{units} units}} redeemed for {cash} USDT at {nav} USDT NAV.", { ...args, cash: formatUsdt(redemption.cash, locale), nav: formatUsdt(redemption.nav, locale) })}</AlertDescription>
-      </>
-    );
-  }
-  return (
-    <>
-      <AlertTitle>{t("invest.redeemQueued", "Redemption queued")}</AlertTitle>
-      <AlertDescription>{t("invest.redeemReceiptQueued", "{n, plural, one {{units} unit} other {{units} units}} reserved — queued until the fund tops up, then priced at the settle NAV.", args)}</AlertDescription>
-    </>
   );
 }
 

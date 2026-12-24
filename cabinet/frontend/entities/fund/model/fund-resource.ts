@@ -115,27 +115,27 @@ export const accruedFeesResource = defineResource({
   enabled: (service) => service.trim().length > 0,
 });
 
-/** A price refused as old or changed is not the one on the screen: read it again, so that the
- *  reader confirms the current one. */
-async function rereadingRefusedPrice<T>(request: Promise<T>): Promise<T> {
+/** The hub refused on a price or a capacity that is not the one on the screen: read them again,
+ *  so that the reader decides on the current ones. */
+async function rereadingRefusedNav<T>(request: Promise<T>): Promise<T> {
   try {
     return await request;
   } catch (error) {
-    if (error instanceof RequestError && error.apiCode === "stale_nav") revalidateTag(TAG.nav);
+    if (error instanceof RequestError && (error.apiCode === "stale_nav" || error.apiCode === "capacity_exceeded")) revalidateTag(TAG.nav);
     throw error;
   }
 }
 
 /** Buy into a fund: banking holds the cash, and the relay mints the units once it captures it. */
 export async function submitSubscribe(body: SubscribeBody): Promise<Subscription> {
-  const subscription = await rereadingRefusedPrice(submitSubscribeRequest(body));
+  const subscription = await rereadingRefusedNav(submitSubscribeRequest(body));
   revalidateTag(TAG.positions, TAG.subscriptions, TAG.fees);
   return subscription;
 }
 
 /** Sell units back. Nothing settles until an operator prices it, so no cash moves yet. */
 export async function submitRedeem(body: RedeemBody): Promise<Redemption> {
-  const redemption = await rereadingRefusedPrice(submitRedeemRequest(body));
+  const redemption = await rereadingRefusedNav(submitRedeemRequest(body));
   revalidateTag(TAG.positions, TAG.redemptions, TAG.fees);
   return redemption;
 }

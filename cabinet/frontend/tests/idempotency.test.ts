@@ -53,9 +53,9 @@ describe("whether an error ends the attempt", () => {
   const refused = (code: ApiErrorCode | null, status = 400, body: unknown = {}) => new RequestError("x", status, null, body, code);
 
   // Written out from the wire contract, not read from the table it checks.
-  const KEPT: ApiErrorCode[] = ["internal", "rate_limited", "session_unavailable", "timeout", "unavailable", "upstream_failed", "csrf", "unauthenticated", "user_mismatch"];
+  const KEPT: ApiErrorCode[] = ["internal", "rate_limited", "session_unavailable", "timeout", "unavailable", "upstream_failed", "csrf", "unauthenticated", "user_mismatch", "account_pending", "account_suspended"];
   const DROPPED: ApiErrorCode[] = [
-    "access_required", "account_pending", "account_suspended", "bad_request", "below_minimum", "capacity_exceeded", "conflict", "failed_precondition", "forbidden",
+    "access_required", "bad_request", "below_minimum", "capacity_exceeded", "conflict", "failed_precondition", "forbidden",
     "idempotency_conflict", "insufficient_fund_cash", "insufficient_funds", "insufficient_units", "invalid_cursor", "invalid_idempotency_key", "mandate_required",
     "method_not_allowed", "money_refused", "money_unavailable", "not_enough_owners", "not_found", "not_implemented", "not_redeemable", "payload_too_large", "product_closed",
     "reauth_required", "scope_frozen", "stale_nav", "too_many_feeds", "user_frozen", "valuation_cooldown",

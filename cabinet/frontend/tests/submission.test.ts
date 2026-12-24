@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiErrorCode } from "@/shared/contracts";
 import { RequestError } from "@/shared/lib/api-client";
 import { type Intent, INTENT_MAX_AGE_MS, type MoneyOperation } from "@/shared/lib/idempotency";
-import { claimOwnedStorage, sweepOwnedStorage } from "@/shared/lib/owned-storage";
+import { adoptResources, clearResources, resetResourcesForTests } from "@/shared/lib/resource";
 import { createSubmission } from "@/shared/lib/use-submission";
 
 import { MemoryStorage } from "./memory-storage";
 
+/** `localStorage`: what every tab sees. */
 let storage: MemoryStorage;
+let tab: EventTarget;
 let clock: number;
 let user: string | null;
 /** Every request that left the page, and what each is answered with, in order. */
@@ -40,11 +42,15 @@ function mount(operation: MoneyOperation = "subscribe", service = "quy-nhon") {
 }
 
 const intents = () => [...storage.map.keys()].filter((key) => key.startsWith("ev.cabinet.intent:"));
+/** The browser tells a tab about an entry only when another tab changed it. */
+const changedElsewhere = (key: string | null) => tab.dispatchEvent(Object.assign(new Event("storage"), { key }));
 const keys = () => sent.map(({ key }) => key);
 
 beforeEach(() => {
   storage = new MemoryStorage();
-  vi.stubGlobal("window", { sessionStorage: storage });
+  tab = Object.assign(new EventTarget(), { localStorage: storage, sessionStorage: new MemoryStorage() });
+  vi.stubGlobal("window", tab);
+  resetResourcesForTests();
   clock = 1_800_000_000_000;
   user = "a";
   sent = [];
@@ -94,6 +100,17 @@ describe("a submission", () => {
     expect(form.state()).toMatchObject({ error: expect.any(RequestError), pending: null });
     await form.submit("100");
     expect(new Set(keys()).size).toBe(2);
+  });
+
+  it("should forget a refusal the reader has seen, and not a request without a verdict", async () => {
+    answers = [refused("insufficient_funds"), lost];
+    const form = mount();
+    await form.submit("100");
+    form.dismiss();
+    expect(form.state()).toEqual({ submitting: false, error: null, pending: null });
+    await form.submit("100");
+    form.dismiss();
+    expect(form.state()).toMatchObject({ error: expect.any(TypeError), pending: { amount: "100" } });
   });
 
   it("should do nothing on a retry with nothing to retry", async () => {
@@ -189,14 +206,16 @@ describe("a request without a verdict, after a reload", () => {
     expect(mount().state().pending?.amount).toBe("101");
   });
 
-  it("should not be offered on another product, and be replaced by a request for it", async () => {
+  it("should not be offered on another product, nor be replaced by a request for it", async () => {
     await loseOne();
     const other = mount("subscribe", "da-nang");
     expect(other.state().pending).toBeNull();
     expect(mount().state().pending).not.toBeNull();
+    answers = [lost];
     await other.submit("100");
     expect(keys()[1]).not.toBe(keys()[0]);
-    expect(mount().state().pending).toBeNull();
+    expect(mount().state().pending?.key).toBe(keys()[0]);
+    expect(mount("subscribe", "da-nang").state().pending?.key).toBe(keys()[1]);
   });
 
   it("should not touch the other operation", async () => {
@@ -238,15 +257,65 @@ describe("a request without a verdict, after a reload", () => {
     expect(keys()[1]).not.toBe(keys()[0]);
   });
 
-  it("should be swept with the user's storage", async () => {
-    claimOwnedStorage("a");
+  it("should keep its key when the session was lost and the same user is back", async () => {
+    adoptResources("a");
     await loseOne();
-    claimOwnedStorage("b");
-    expect(intents()).toEqual([]);
-    claimOwnedStorage("a");
+    // What the page does for a guest, a session it cannot read, and a sign-out.
+    clearResources();
+    user = null;
+    expect(mount().state().pending).toBeNull();
+    adoptResources("a");
+    user = "a";
+    await mount().submit("100");
+    expect(sent).toHaveLength(2);
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  it("should be removed when another user takes the browser over, and theirs be kept", async () => {
+    adoptResources("a");
     await loseOne();
-    sweepOwnedStorage();
-    expect(intents()).toEqual([]);
+    user = "b";
+    await loseOne("7");
+    // A new tab: nothing in it says who was here before.
+    tab = Object.assign(new EventTarget(), { localStorage: storage, sessionStorage: new MemoryStorage() });
+    vi.stubGlobal("window", tab);
+    resetResourcesForTests();
+    adoptResources("b");
+    expect(intents()).toEqual(["ev.cabinet.intent:b:subscribe:quy-nhon"]);
+  });
+
+  it("should be shown in a second tab", async () => {
+    await loseOne();
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage, sessionStorage: new MemoryStorage() }));
+    expect(mount().state().pending?.key).toBe(keys()[0]);
+  });
+
+  it("should appear in an open form when another tab sends it, and go when that tab has the answer", async () => {
+    const open = mount();
+    const stop = open.watch();
+    await loseOne();
+    const [entry = null] = intents();
+    changedElsewhere(entry);
+    expect(open.state().pending?.key).toBe(keys()[0]);
+    await mount().retry();
+    changedElsewhere(entry);
+    expect(open.state()).toEqual({ submitting: false, error: null, pending: null });
+    stop();
+    await loseOne();
+    changedElsewhere(entry);
+    expect(open.state().pending).toBeNull();
+  });
+
+  it("should stay in the form that sent it, whatever another tab does", async () => {
+    answers = [lost];
+    const form = mount();
+    const stop = form.watch();
+    await form.submit("100");
+    storage.map.clear();
+    changedElsewhere(null);
+    await form.submit("100");
+    expect(new Set(keys()).size).toBe(1);
+    stop();
   });
 
   it("should not be removed by the answer to an older request", async () => {
@@ -260,7 +329,7 @@ describe("a request without a verdict, after a reload", () => {
   });
 
   it.each(["not json", "{}", JSON.stringify({ key: "x", operation: "subscribe", service: "quy-nhon", amount: "100", userId: "a", createdAt: 1 }), "null"])("should ignore and remove a damaged entry: %s", (raw) => {
-    storage.setItem("ev.cabinet.intent:a:subscribe", raw);
+    storage.setItem("ev.cabinet.intent:a:subscribe:quy-nhon", raw);
     expect(mount().state().pending).toBeNull();
     expect(intents()).toEqual([]);
   });

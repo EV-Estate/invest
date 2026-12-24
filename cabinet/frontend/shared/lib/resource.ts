@@ -37,6 +37,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
+import { claimIntents } from "./intent-storage";
 import { claimOwnedStorage, ownedResourceKey, sweepOwnedStorage } from "./owned-storage";
 
 /** Seconds a value stays fresh when a resource doesn't name its own window. */
@@ -464,6 +465,7 @@ export function revalidateTag(...tags: readonly string[]): void {
 export function adoptResources(userId: string): void {
   if (owner !== null && owner !== userId) clearResources();
   claimOwnedStorage(userId);
+  claimIntents(userId);
   owner = userId;
   for (const entry of REGISTRY.values()) {
     if (entry.data === undefined) readPersisted(entry);

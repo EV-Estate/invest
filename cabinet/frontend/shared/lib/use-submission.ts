@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { closesAttempt, type Intent, intentFor, isExpired, isSameUser, type MoneyOperation } from "@/shared/lib/idempotency";
-import { dropIntent, findIntent, saveIntent } from "@/shared/lib/intent-storage";
+import { dropIntent, findIntent, onIntentsChanged, saveIntent } from "@/shared/lib/intent-storage";
 import { currentUserId } from "@/shared/lib/session";
 import { sessionUser } from "@/shared/lib/session-state";
 import { useSession } from "@/shared/lib/use-session";
@@ -13,7 +13,7 @@ export interface SubmissionState {
   /** Why the last attempt failed; `null` after a success and while one is in flight. */
   error: unknown;
   /** The request that has no verdict yet. With no `error` and nothing in flight it is one an
-   *  earlier page sent. */
+   *  earlier page or another tab sent. */
   pending: Intent | null;
 }
 
@@ -27,6 +27,8 @@ export interface SubmissionActions<T> {
   /** Send `pending` again as it was, whatever the form's field or the limits say by now: if it
    *  went through, its amount is no longer free, and only the same request finds that out. */
   retry: () => Promise<T | null>;
+  /** Forget a refusal the reader has seen. A request without a verdict stays. */
+  dismiss: () => void;
 }
 
 export type Submission<T> = SubmissionState & SubmissionActions<T>;
@@ -42,8 +44,10 @@ export interface SubmissionOptions<T> {
 export interface SubmissionStore<T> extends SubmissionActions<T> {
   state: () => SubmissionState;
   subscribe: (listener: () => void) => () => void;
-  /** Look for what an earlier page left without a verdict. */
+  /** Show what an earlier page or another tab left without a verdict, as the storage has it now. */
   restore: () => void;
+  /** `restore`, now and whenever another tab changes the storage. Returns the stop. */
+  watch: () => () => void;
 }
 
 const IDLE: SubmissionState = { submitting: false, error: null, pending: null };
@@ -74,16 +78,27 @@ export function createSubmission<T>({ operation, service, send, user = currentUs
     }
   };
 
+  const restore = () => {
+    // An attempt of this form's own keeps its key until its own verdict: if another tab has
+    // the answer by now, the same request returns the same answer here.
+    if (state.submitting || state.error !== null || user() === null) return;
+    const pending = stored();
+    if (pending?.key !== state.pending?.key) publish({ ...IDLE, pending });
+  };
+
   return {
     state: () => state,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    restore: () => {
-      if (state !== IDLE) return;
-      const pending = stored();
-      if (pending !== null) publish({ ...IDLE, pending });
+    restore,
+    watch: () => {
+      restore();
+      return onIntentsChanged(restore);
+    },
+    dismiss: () => {
+      if (!state.submitting && state.error !== null && state.pending === null) publish(IDLE);
     },
     // `state` is read and set before the first `await`: two clicks can land before the
     // render that disables the button.
@@ -110,6 +125,6 @@ export function useSubmission<T>(operation: MoneyOperation, service: string, sen
   const state = useSyncExternalStore(store.subscribe, store.state, idle);
   const userId = sessionUser(useSession())?.userId ?? null;
   // The entry is found by its user, who may become known after the form has opened.
-  useEffect(() => store.restore(), [store, userId]);
-  return { ...state, submit: store.submit, retry: store.retry };
+  useEffect(() => store.watch(), [store, userId]);
+  return { ...state, submit: store.submit, retry: store.retry, dismiss: store.dismiss };
 }
