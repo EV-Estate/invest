@@ -50,6 +50,44 @@ use crate::{
 /// downstream pages yet, and handing back a year of daily charges is already generous.
 const HISTORY_LIMIT: i64 = 500;
 
+pub struct PgFeePolicies {
+	pool: PgPool,
+}
+impl PgFeePolicies {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgPositionAccruals {
+	pool: PgPool,
+}
+impl PgPositionAccruals {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgFeeAssessments {
+	pool: PgPool,
+}
+impl PgFeeAssessments {
+	pub fn new(pool: PgPool) -> Self {
+		Self { pool }
+	}
+}
+
+pub struct PgFeeSettlements {
+	pool: PgPool,
+	/// Read under the product's settlement lock: the fee units a settlement is judged against.
+	ledger: Arc<dyn Ledger>,
+}
+impl PgFeeSettlements {
+	pub fn new(pool: PgPool, ledger: Arc<dyn Ledger>) -> Self {
+		Self { pool, ledger }
+	}
+}
+
 pub(crate) fn repo_err(err: sqlx::Error) -> DomainError {
 	DomainError::Repository(err.to_string())
 }
@@ -61,16 +99,6 @@ pub(crate) fn parse_units(raw: &str, what: &str) -> Result<u128, DomainError> {
 // ---------------------------------------------------------------------------------
 // Policy
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeePolicies {
-	pool: PgPool,
-}
-
-impl PgFeePolicies {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
 
 pub(crate) fn policy_from_row(row: &sqlx::postgres::PgRow) -> Result<(ServiceId, FeePolicy), DomainError> {
 	let service = ServiceId::parse(row.try_get::<String, _>("service").map_err(repo_err)?.as_str())?;
@@ -138,16 +166,6 @@ impl FeePolicies for PgFeePolicies {
 // Accrual state (read side of `fund_positions`)
 // ---------------------------------------------------------------------------------
 
-pub struct PgPositionAccruals {
-	pool: PgPool,
-}
-
-impl PgPositionAccruals {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
-
 fn accrual_from_row(row: &sqlx::postgres::PgRow) -> Result<PositionAccrual, DomainError> {
 	Ok(PositionAccrual {
 		user: UserId::from_raw(row.try_get::<Uuid, _>("user_id").map_err(repo_err)?),
@@ -198,16 +216,6 @@ impl PositionAccruals for PgPositionAccruals {
 // ---------------------------------------------------------------------------------
 // The charge
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeeAssessments {
-	pool: PgPool,
-}
-
-impl PgFeeAssessments {
-	pub fn new(pool: PgPool) -> Self {
-		Self { pool }
-	}
-}
 
 impl Repository for PgFeeAssessments {
 	type Aggregate = FeeAssessment;
@@ -376,18 +384,6 @@ impl FeeAssessments for PgFeeAssessments {
 // ---------------------------------------------------------------------------------
 // Bulk settlement of accumulated fee units
 // ---------------------------------------------------------------------------------
-
-pub struct PgFeeSettlements {
-	pool: PgPool,
-	/// Read under the product's settlement lock: the fee units a settlement is judged against.
-	ledger: Arc<dyn Ledger>,
-}
-
-impl PgFeeSettlements {
-	pub fn new(pool: PgPool, ledger: Arc<dyn Ledger>) -> Self {
-		Self { pool, ledger }
-	}
-}
 
 async fn find_settlement(conn: &mut PgConnection, id: FeeSettlementId) -> Result<Option<FeeSettlement>, DomainError> {
 	let row = sqlx::query("SELECT service, units, nav, cash FROM fee_settlements WHERE id = $1")

@@ -52,13 +52,12 @@ pub const LINK_SCOPE: &str = "invest";
 /// How often [`round`] runs.
 pub const ROUND_INTERVAL: Duration = Duration::from_secs(15);
 
-/// Notices sent per round, one at a time: each holds its change for the length of a call.
-const BATCH: u32 = 100;
-
 /// Attempts before a notice concierge could not take is given up on. With [`retry_delay`]
 /// that is about three hours of trying — well inside the 24-hour notice period, so the
 /// operator learns in time that a holder could not be told.
 pub const MAX_ATTEMPTS: u32 = 10;
+/// Notices sent per round, one at a time: each holds its change for the length of a call.
+const BATCH: u32 = 100;
 
 const FIRST_RETRY_SECS: i64 = 30;
 const MAX_RETRY_SECS: i64 = 3600;
@@ -100,6 +99,40 @@ pub async fn round(ports: &NoticePorts<'_>, now_unix: i64) -> Result<NoticeRound
 	Ok(done)
 }
 
+/// The notice as the holder reads it, or `None` when the change recorded no "from".
+pub fn notice_for(pending: PendingNotice, subject: &NoticeSubject, now_unix: i64) -> Option<HolderNotice> {
+	let from = subject.from?;
+	let to = &subject.to;
+	let fund = subject.fund_title.as_str();
+	let mut body = format!("The fee terms of {fund} change. The new terms apply from {}.", utc_moment(subject.effective_from_unix));
+	if subject.effective_from_unix > now_unix {
+		body.push_str(" Until then, your current terms stay in force.");
+	}
+	body.push_str("\n\n");
+	for line in [
+		term("Management fee", |p| format!("{} a year", percent(p.management_bps())), &from, to),
+		term("The management fee is charged on", |p| basis(p.basis()).to_owned(), &from, to),
+		term("Performance fee", |p| format!("{} of the gain", percent(p.performance_bps())), &from, to),
+		term("Hurdle (the yearly gain before a performance fee is due)", |p| hurdle(p.hurdle_bps()), &from, to),
+		term("The performance fee is settled", |p| crystallization(p.crystallization()).to_owned(), &from, to),
+	] {
+		body.push_str(&line);
+		body.push('\n');
+	}
+	body.push_str("\nYou can see the fund and its terms in your invest cabinet.");
+	Some(HolderNotice {
+		user: pending.user,
+		topic: TOPIC,
+		kind: KIND,
+		title: format!("New fee terms for {fund}"),
+		body,
+		link: format!("/invest/{}", subject.service),
+		link_scope: LINK_SCOPE,
+		// One message per holder and change, whatever the number of attempts.
+		dedupe_key: format!("fee_policy_notice:{}", pending.change),
+		occurred_at_unix: subject.scheduled_at_unix,
+	})
+}
 enum Verdict {
 	Delivered,
 	Retried,
@@ -151,41 +184,6 @@ async fn attempt(notifier: &dyn HolderNotifier, pending: PendingNotice, claim: B
 			Ok(Verdict::Retried)
 		}
 	}
-}
-
-/// The notice as the holder reads it, or `None` when the change recorded no "from".
-pub fn notice_for(pending: PendingNotice, subject: &NoticeSubject, now_unix: i64) -> Option<HolderNotice> {
-	let from = subject.from?;
-	let to = &subject.to;
-	let fund = subject.fund_title.as_str();
-	let mut body = format!("The fee terms of {fund} change. The new terms apply from {}.", utc_moment(subject.effective_from_unix));
-	if subject.effective_from_unix > now_unix {
-		body.push_str(" Until then, your current terms stay in force.");
-	}
-	body.push_str("\n\n");
-	for line in [
-		term("Management fee", |p| format!("{} a year", percent(p.management_bps())), &from, to),
-		term("The management fee is charged on", |p| basis(p.basis()).to_owned(), &from, to),
-		term("Performance fee", |p| format!("{} of the gain", percent(p.performance_bps())), &from, to),
-		term("Hurdle (the yearly gain before a performance fee is due)", |p| hurdle(p.hurdle_bps()), &from, to),
-		term("The performance fee is settled", |p| crystallization(p.crystallization()).to_owned(), &from, to),
-	] {
-		body.push_str(&line);
-		body.push('\n');
-	}
-	body.push_str("\nYou can see the fund and its terms in your invest cabinet.");
-	Some(HolderNotice {
-		user: pending.user,
-		topic: TOPIC,
-		kind: KIND,
-		title: format!("New fee terms for {fund}"),
-		body,
-		link: format!("/invest/{}", subject.service),
-		link_scope: LINK_SCOPE,
-		// One message per holder and change, whatever the number of attempts.
-		dedupe_key: format!("fee_policy_notice:{}", pending.change),
-		occurred_at_unix: subject.scheduled_at_unix,
-	})
 }
 
 fn term(name: &str, show: impl Fn(&FeePolicy) -> String, from: &FeePolicy, to: &FeePolicy) -> String {
@@ -272,7 +270,7 @@ mod tests {
 			change: FeePolicyChangeId::new(),
 			user: UserId::new(),
 		};
-		let to = FeePolicy::new(300, 2_500, 500, ManagementBasis::MarketValue, CrystallizationPeriod::Quarterly).unwrap();
+		let to = FeePolicy::try_new(300, 2_500, 500, ManagementBasis::MarketValue, CrystallizationPeriod::Quarterly).unwrap();
 		let notice = notice_for(pending, &subject(Some(FeePolicy::HOUSE), to), 1_792_677_600).unwrap();
 
 		assert_eq!(notice.title, "New fee terms for EV Trading");
@@ -300,7 +298,7 @@ mod tests {
 			change: FeePolicyChangeId::new(),
 			user: UserId::new(),
 		};
-		let cheaper = FeePolicy::new(150, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+		let cheaper = FeePolicy::try_new(150, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 		let notice = notice_for(pending, &subject(Some(FeePolicy::HOUSE), cheaper), 1_792_764_001).unwrap();
 		assert!(notice.body.contains("Management fee: 2% a year → 1.5% a year\n"), "{}", notice.body);
 		assert!(notice.body.contains("Performance fee: 20% of the gain (no change)\n"), "{}", notice.body);

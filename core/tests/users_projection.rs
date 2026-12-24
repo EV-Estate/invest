@@ -38,9 +38,8 @@ use uuid::Uuid;
 
 mod common;
 
-static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
-
 const MANAGE: &str = "invest:allocation:manage";
+static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 struct Harness {
 	pool: PgPool,
@@ -48,22 +47,6 @@ struct Harness {
 	concierge: InMemoryConcierge,
 	_serial: MutexGuard<'static, ()>,
 }
-
-async fn harness() -> Option<Harness> {
-	let serial = SERIAL.lock().await;
-	let pool = common::pool().await?;
-	sqlx::query("TRUNCATE concierge_projection_cursor, concierge_projection_applied, concierge_projection_sequence, concierge_projection_parked")
-		.execute(&pool)
-		.await
-		.expect("reset the projection's bookkeeping");
-	Some(Harness {
-		users: PgUsers::new(pool.clone()),
-		pool,
-		concierge: InMemoryConcierge::new(),
-		_serial: serial,
-	})
-}
-
 impl Harness {
 	/// A fresh engine over the same database and streams — what a restart builds.
 	fn projection(&self) -> ConciergeProjection<InMemoryConcierge> {
@@ -101,6 +84,21 @@ impl Harness {
 	fn joins(&self, person: &Person, lifecycle_sequence: u64) {
 		self.concierge.push_scope(member_joined("invest", person, "active", lifecycle_sequence, 1));
 	}
+}
+
+async fn harness() -> Option<Harness> {
+	let serial = SERIAL.lock().await;
+	let pool = common::pool().await?;
+	sqlx::query("TRUNCATE concierge_projection_cursor, concierge_projection_applied, concierge_projection_sequence, concierge_projection_parked")
+		.execute(&pool)
+		.await
+		.expect("reset the projection's bookkeeping");
+	Some(Harness {
+		users: PgUsers::new(pool.clone()),
+		pool,
+		concierge: InMemoryConcierge::new(),
+		_serial: serial,
+	})
 }
 
 fn config() -> ProjectionConfig {

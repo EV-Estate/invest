@@ -1,3 +1,4 @@
+#![feature(default_field_values)]
 //! invest's domain crate.
 //!
 //! The single source of truth for invest's domain types. `invest-core` depends on it,

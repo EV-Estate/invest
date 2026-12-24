@@ -50,6 +50,7 @@ mod common;
 
 const SUITE: &str = "ownership fee test";
 
+const YEAR: i64 = 365 * 24 * 60 * 60;
 type Harness = common::Engine;
 
 async fn harness() -> Option<Harness> {
@@ -101,8 +102,6 @@ async fn grant_fee_units(h: &Harness, holder: UserId, units: &str) {
 	issuance_app::grant_units(&fund_ports(h), &h.issuances, &h.users, request, now_unix()).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 }
-
-const YEAR: i64 = 365 * 24 * 60 * 60;
 
 fn fee_account() -> AccountLabel {
 	AccountLabel::allocation(&ServiceId::fee()).unwrap()

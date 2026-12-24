@@ -61,6 +61,7 @@ const MAX_DEPTH: u32 = 50;
 /// How many public trades ride on each `WatchBook` frame.
 const WATCH_TRADES: u32 = 20;
 
+type FrameFuture<B> = Pin<Box<dyn Future<Output = Option<(Result<pb::BookEvent, Status>, WatchState<B>)>> + Send>>;
 #[derive(Clone)]
 pub struct BookSvc {
 	pub state: AppState,
@@ -274,7 +275,7 @@ impl BookService for BookSvc {
 			.transpose()
 			.map_err(map_err)?
 			.unwrap_or(BookPolicy::DEFAULT_LOT_SIZE);
-		let policy = BookPolicy::new(req.book_open, req.taker_fee_bps, price_tick, lot_size, req.market_slippage_bps, req.allow_unbacked_trading).map_err(map_err)?;
+		let policy = BookPolicy::try_new(req.book_open, req.taker_fee_bps, price_tick, lot_size, req.market_slippage_bps, req.allow_unbacked_trading).map_err(map_err)?;
 		let change = TakerFeeChange {
 			id: Uuid::new_v4(),
 			by: &requester,
@@ -299,12 +300,6 @@ impl BookService for BookSvc {
 	}
 }
 
-fn open_slot(streams: &Arc<WatchStreams>, caller: UserId) -> Result<StreamSlot, Status> {
-	streams
-		.acquire(caller)
-		.ok_or_else(|| Status::resource_exhausted("too many open book streams — close one and retry"))
-}
-
 /// What a `WatchBook` stream asks of the world; the stream itself only schedules.
 #[async_trait]
 trait WatchBackend: Send + Sync + Unpin + 'static {
@@ -312,6 +307,11 @@ trait WatchBackend: Send + Sync + Unpin + 'static {
 	async fn frame(&self) -> Result<pb::BookEvent, Status>;
 	/// Whether the holder may still watch; `Err` closes the stream with that status.
 	async fn recheck(&self) -> Result<(), Status>;
+}
+fn open_slot(streams: &Arc<WatchStreams>, caller: UserId) -> Result<StreamSlot, Status> {
+	streams
+		.acquire(caller)
+		.ok_or_else(|| Status::resource_exhausted("too many open book streams — close one and retry"))
 }
 
 /// The production backend: invest-core's own ports.
@@ -389,8 +389,6 @@ struct WatchState<B> {
 	/// Set once a closing status has been emitted: the stream yields nothing after it.
 	finished: bool,
 }
-
-type FrameFuture<B> = Pin<Box<dyn Future<Output = Option<(Result<pb::BookEvent, Status>, WatchState<B>)>> + Send>>;
 
 /// A `watch` receiver as a tonic stream: wait for the book to move, frame it, repeat —
 /// and meanwhile recheck the holder on a timer and watch the token's clock.
@@ -621,7 +619,7 @@ fn rise_to_proto(rise: &PendingTakerFeeRise) -> pb::PendingTakerFeeRise {
 /// the domain enums are what the hub stores. Drift between them is a test failure here.
 #[cfg(test)]
 mod tests {
-	use std::sync::Mutex;
+	use std::sync::{Arc, Mutex};
 
 	use invest_contracts::book::{cancel_reason as wire_cancel_reason, kind as wire_kind, resolution as wire_resolution, side as wire_side, state as wire_state, tif as wire_tif};
 	use invest_domain::book::OrderState;
@@ -667,7 +665,7 @@ mod tests {
 
 	#[test]
 	fn a_caller_past_the_cap_is_resource_exhausted_and_a_freed_slot_is_reusable() {
-		let streams = WatchStreams::new(2, Duration::from_secs(60)).unwrap();
+		let streams = WatchStreams::try_new(2, Duration::from_secs(60)).unwrap();
 		let (a, b) = (UserId::new(), UserId::new());
 		let first = open_slot(&streams, a).unwrap();
 		let _second = open_slot(&streams, a).unwrap();
@@ -734,7 +732,7 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn a_holder_suspended_mid_stream_is_closed_on_the_next_recheck() {
-		let streams = WatchStreams::new(4, PERIOD).unwrap();
+		let streams = WatchStreams::try_new(4, PERIOD).unwrap();
 		let caller = UserId::new();
 		let holder = standing(true);
 		let (mut stream, _feed, _threshold) = stream_of(&streams, caller, &holder, None);
@@ -752,7 +750,7 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn an_active_holder_keeps_the_stream_across_rechecks() {
-		let streams = WatchStreams::new(4, PERIOD).unwrap();
+		let streams = WatchStreams::try_new(4, PERIOD).unwrap();
 		let (mut stream, feed, _threshold) = stream_of(&streams, UserId::new(), &standing(true), None);
 		assert!(stream.next().await.unwrap().is_ok());
 		tokio::time::advance(PERIOD * 3).await;
@@ -762,7 +760,7 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn the_stream_ends_when_the_token_expires() {
-		let streams = WatchStreams::new(4, PERIOD).unwrap();
+		let streams = WatchStreams::try_new(4, PERIOD).unwrap();
 		let caller = UserId::new();
 		let (mut stream, _feed, _threshold) = stream_of(&streams, caller, &standing(true), Some(Duration::from_secs(30)));
 		assert!(stream.next().await.unwrap().is_ok());
@@ -773,7 +771,7 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn dropping_a_stream_mid_wait_releases_its_slot() {
-		let streams = WatchStreams::new(1, PERIOD).unwrap();
+		let streams = WatchStreams::try_new(1, PERIOD).unwrap();
 		let caller = UserId::new();
 		let (mut stream, _feed, _threshold) = stream_of(&streams, caller, &standing(true), None);
 		assert!(stream.next().await.unwrap().is_ok());
@@ -794,7 +792,7 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn a_token_revoked_mid_stream_closes_it_on_the_next_recheck() {
-		let streams = WatchStreams::new(4, PERIOD).unwrap();
+		let streams = WatchStreams::try_new(4, PERIOD).unwrap();
 		let caller = UserId::new();
 		let (mut stream, _feed, threshold) = stream_of(&streams, caller, &standing(true), None);
 		assert!(stream.next().await.unwrap().is_ok());

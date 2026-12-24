@@ -5,7 +5,7 @@
 //! answer, and how banking's statuses reach the port. Needs no database and no ledger.
 
 use std::sync::{
-	Arc,
+	Arc, Mutex,
 	atomic::{AtomicU32, Ordering},
 };
 
@@ -216,7 +216,7 @@ async fn an_rpc_banking_does_not_serve_yet_is_unimplemented_and_a_refusal_is_its
 		amount: Usdt::parse_decimal("10").unwrap(),
 		ttl_seconds: None,
 		key: MoneyKey::parse("sub-1").unwrap(),
-		subject_ref: SubjectRef::new("subscription", uuid::Uuid::new_v4()).unwrap(),
+		subject_ref: SubjectRef::try_new("subscription", uuid::Uuid::new_v4()).unwrap(),
 	};
 	assert!(matches!(client.reserve(&reserve).await, Err(MoneyLedgerError::Unimplemented { rpc: "Reserve" })));
 
@@ -225,7 +225,7 @@ async fn an_rpc_banking_does_not_serve_yet_is_unimplemented_and_a_refusal_is_its
 		from: label("alloc:service_arb"),
 		amount: Usdt::parse_decimal("5").unwrap(),
 		key: MoneyKey::parse("sweep-1").unwrap(),
-		subject_ref: SubjectRef::new("fee_settlement", uuid::Uuid::new_v4()).unwrap(),
+		subject_ref: SubjectRef::try_new("fee_settlement", uuid::Uuid::new_v4()).unwrap(),
 	};
 	assert!(matches!(client.sweep_fees(&sweep).await, Err(MoneyLedgerError::Refused(Refusal::ApprovalRequired))));
 
@@ -265,7 +265,7 @@ enum Mint {
 struct Minting {
 	mints: Arc<AtomicU32>,
 	mode: Mint,
-	last: std::sync::Mutex<Option<std::time::Instant>>,
+	last: Mutex<Option<std::time::Instant>>,
 }
 
 #[tonic::async_trait]
@@ -360,7 +360,7 @@ async fn a_certificate_without_a_client_makes_calls_unavailable_without_a_retry(
 		from: label("alloc:service_arb"),
 		amount: Usdt::parse_decimal("5").unwrap(),
 		key: MoneyKey::parse("sweep-1").unwrap(),
-		subject_ref: SubjectRef::new("fee_settlement", uuid::Uuid::new_v4()).unwrap(),
+		subject_ref: SubjectRef::try_new("fee_settlement", uuid::Uuid::new_v4()).unwrap(),
 	};
 	is_unavailable(client.sweep_fees(&sweep).await);
 	assert_eq!(mints.load(Ordering::SeqCst), 1);

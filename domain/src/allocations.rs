@@ -35,28 +35,12 @@ use crate::{
 	users::UserId,
 };
 
-/// The longest accepted display title.
-const MAX_TITLE_LEN: usize = 120;
-/// The longest accepted catalog one-liner.
-const MAX_SUMMARY_LEN: usize = 280;
 /// The authorised unit supply a product is registered with: 100,000,000 units.
 ///
 /// High enough that it never surprises an operator who did not think about it, finite so
 /// that "unlimited" is never the stored answer — the registry always has a number to show
 /// and to refuse against. An operator narrows it (to a thousand, say) before opening.
 pub const DEFAULT_UNIT_CAP: Shares = Shares::from_base_units(100_000_000 * 1_000_000_000_000_000_000);
-
-/// A unique allocation id (UUID). Minted by the application layer.
-///
-/// A surrogate: the allocation's *natural* key is its [`ServiceId`] slug, which is what
-/// every other context and the whole wire surface uses. The slug is a `String` newtype
-/// and so cannot satisfy `Identifier: Copy`, hence the UUID — it exists to satisfy the
-/// `Entity`/event-log plumbing (`event_log.aggregate_id`), never to be an alternative
-/// public handle. Look allocations up by [`ServiceId`].
-pub type AllocationId = Id<AllocationTag>;
-/// Phantom tag making [`AllocationId`] a distinct, incompatible identity type.
-pub struct AllocationTag;
-
 /// The surrogate id of the reserved **fee** allocation ([`ServiceId::fee`]).
 ///
 /// Fixed rather than minted, because the row is written by migration `0001`, not by an
@@ -68,6 +52,21 @@ pub const FEE_ALLOCATION_ID: AllocationId = AllocationId::from_raw(uuid::Uuid::f
 /// The surrogate id of the reserved **fund** allocation ([`ServiceId::fund`]):
 /// `uuid5(NAMESPACE_OID, "evbanking:allocation:fund")`. See [`FEE_ALLOCATION_ID`].
 pub const FUND_ALLOCATION_ID: AllocationId = AllocationId::from_raw(uuid::Uuid::from_u128(0x7533b905_9200_5ffb_b053_844c9c8da99a));
+/// The longest accepted display title.
+const MAX_TITLE_LEN: usize = 120;
+/// The longest accepted catalog one-liner.
+const MAX_SUMMARY_LEN: usize = 280;
+
+/// A unique allocation id (UUID). Minted by the application layer.
+///
+/// A surrogate: the allocation's *natural* key is its [`ServiceId`] slug, which is what
+/// every other context and the whole wire surface uses. The slug is a `String` newtype
+/// and so cannot satisfy `Identifier: Copy`, hence the UUID — it exists to satisfy the
+/// `Entity`/event-log plumbing (`event_log.aggregate_id`), never to be an alternative
+/// public handle. Look allocations up by [`ServiceId`].
+pub type AllocationId = Id<AllocationTag>;
+/// Phantom tag making [`AllocationId`] a distinct, incompatible identity type.
+pub struct AllocationTag;
 
 /// The fixed id a reserved slug's registry row carries, `None` for an ordinary product
 /// (whose id the application layer mints).
@@ -733,44 +732,6 @@ impl Allocation {
 	}
 }
 
-fn validate_title(raw: &str) -> Result<String, DomainError> {
-	let title = raw.trim();
-	if title.is_empty() {
-		return Err(DomainError::Validation("allocation title must not be empty".into()));
-	}
-	if title.chars().count() > MAX_TITLE_LEN {
-		return Err(DomainError::Validation(format!("allocation title must be at most {MAX_TITLE_LEN} characters")));
-	}
-	// The title is printed into consent and approval mail. Concierge refuses a URL there,
-	// which leaves the consilium waiting for an invitation that is never sent; an address
-	// it lets through, but a mail client still renders it as a link. A bare domain stays
-	// allowed: products are legitimately named after their sites (`Aquafix.ae`).
-	if contains_url(title) || title.contains('@') {
-		return Err(DomainError::Validation("allocation title must not contain a link or an address".into()));
-	}
-	Ok(title.to_owned())
-}
-
-fn validate_summary(raw: &str) -> Result<String, DomainError> {
-	let summary = raw.trim();
-	if summary.chars().count() > MAX_SUMMARY_LEN {
-		return Err(DomainError::Validation(format!("allocation summary must be at most {MAX_SUMMARY_LEN} characters")));
-	}
-	Ok(summary.to_owned())
-}
-
-impl Entity for Allocation {
-	type Id = AllocationId;
-
-	fn id(&self) -> AllocationId {
-		self.id
-	}
-}
-
-impl AggregateRoot for Allocation {
-	const NAME: &'static str = "allocation";
-}
-
 /// Facts raised by the [`Allocation`] aggregate. Audit only — the relay never sees
 /// them (they carry no money), so they are written to `event_log` with `relay = false`.
 /// Internally tagged so the stored JSON is self-describing.
@@ -851,6 +812,43 @@ pub enum AllocationEvent {
 		user_id: UserId,
 		revoked_by: UserId,
 	},
+}
+fn validate_title(raw: &str) -> Result<String, DomainError> {
+	let title = raw.trim();
+	if title.is_empty() {
+		return Err(DomainError::Validation("allocation title must not be empty".into()));
+	}
+	if title.chars().count() > MAX_TITLE_LEN {
+		return Err(DomainError::Validation(format!("allocation title must be at most {MAX_TITLE_LEN} characters")));
+	}
+	// The title is printed into consent and approval mail. Concierge refuses a URL there,
+	// which leaves the consilium waiting for an invitation that is never sent; an address
+	// it lets through, but a mail client still renders it as a link. A bare domain stays
+	// allowed: products are legitimately named after their sites (`Aquafix.ae`).
+	if contains_url(title) || title.contains('@') {
+		return Err(DomainError::Validation("allocation title must not contain a link or an address".into()));
+	}
+	Ok(title.to_owned())
+}
+
+fn validate_summary(raw: &str) -> Result<String, DomainError> {
+	let summary = raw.trim();
+	if summary.chars().count() > MAX_SUMMARY_LEN {
+		return Err(DomainError::Validation(format!("allocation summary must be at most {MAX_SUMMARY_LEN} characters")));
+	}
+	Ok(summary.to_owned())
+}
+
+impl Entity for Allocation {
+	type Id = AllocationId;
+
+	fn id(&self) -> AllocationId {
+		self.id
+	}
+}
+
+impl AggregateRoot for Allocation {
+	const NAME: &'static str = "allocation";
 }
 
 impl DomainEvent for AllocationEvent {

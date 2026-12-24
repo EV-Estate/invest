@@ -53,13 +53,13 @@ async fn harness() -> Option<Harness> {
 		allocations: PgAllocations::new(pool.clone()),
 		money: InMemoryMoneyLedger::new(),
 		book: PgBook::new(pool.clone()),
-		terms: TakerFeeRiseTerms::new(DELAY, CEILING).unwrap(),
+		terms: TakerFeeRiseTerms::try_new(DELAY, CEILING).unwrap(),
 		pool,
 	})
 }
 
 fn policy(fee_bps: u32) -> BookPolicy {
-	BookPolicy::new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap()
+	BookPolicy::try_new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap()
 }
 
 /// A registered product whose book is open at `fee_bps`, seeded through the seeding path
@@ -224,7 +224,7 @@ async fn the_requester_must_acknowledge_the_notices_that_cannot_be_delivered() {
 	let service = product_at(&h, 10).await;
 	holder(&h, &service).await;
 
-	let open_with_tick = BookPolicy::new(true, 30, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 700, true).unwrap();
+	let open_with_tick = BookPolicy::try_new(true, 30, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 700, true).unwrap();
 	let err = change(&h, &h.book, &service, open_with_tick, T0, false).await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(_)), "{err:?}");
 	let stored = book_app::policy(&h.book, &service).await.unwrap();
@@ -244,7 +244,7 @@ async fn the_requester_must_acknowledge_the_notices_that_cannot_be_delivered() {
 async fn the_other_terms_bind_at_once_beside_a_rise() {
 	let Some(h) = harness().await else { return };
 	let service = product_at(&h, 10).await;
-	let wider = BookPolicy::new(true, 20, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 900, true).unwrap();
+	let wider = BookPolicy::try_new(true, 20, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 900, true).unwrap();
 
 	let record = change(&h, &h.book, &service, wider, T0, true).await.unwrap();
 	assert_eq!((record.policy.market_slippage_bps(), record.policy.taker_fee_bps()), (900, 10));
@@ -325,7 +325,7 @@ async fn a_holder_the_acknowledgement_does_not_cover_holds_the_rise() {
 async fn the_hard_cap_still_holds_whatever_the_ceiling() {
 	let Some(h) = harness().await else { return };
 	let service = product_at(&h, 90).await;
-	assert!(BookPolicy::new(true, BookPolicy::MAX_TAKER_FEE_BPS + 1, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).is_err());
+	assert!(BookPolicy::try_new(true, BookPolicy::MAX_TAKER_FEE_BPS + 1, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).is_err());
 	let record = change(&h, &h.book, &service, policy(BookPolicy::MAX_TAKER_FEE_BPS), T0, true).await.unwrap();
 	assert_eq!(record.pending_rise.unwrap().taker_fee_bps, BookPolicy::MAX_TAKER_FEE_BPS);
 }

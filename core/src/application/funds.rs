@@ -70,6 +70,8 @@ pub const MAX_NAV_AGE_SECS: i64 = 24 * 60 * 60;
 /// few a week at most, so this is years of history for any real fund; a window with more
 /// keeps the NEWEST and reports itself truncated rather than paging or refusing.
 pub const MAX_NAV_HISTORY_MARKS: usize = 2000;
+/// Machine reason recorded when an operator fails a redemption banking no longer knows.
+pub const OPERATOR_RESOLVED_NOT_FOUND: &str = "operator_resolved_not_found";
 /// A user's position in one fund, assembled from the live unit balances (TigerBeetle),
 /// the current NAV, and the cost-basis projection. `value = (units + units_in_orders) ×
 /// nav`; P&L is `value − cost_basis` (computed at the wire boundary, where a signed value
@@ -241,18 +243,6 @@ pub async fn account_cash(money: &dyn MoneyLedger, scope: &ScopeId, service: &Se
 	}
 }
 
-/// A product's price: its latest mark, or the seed NAV before the first.
-async fn marked_quote(nav: &dyn NavMarks, service: &ServiceId) -> Result<NavQuote, DomainError> {
-	Ok(match nav.current(service).await? {
-		Some(v) => NavQuote {
-			nav: v.nav,
-			aum: Some(v.aum),
-			posted_at_unix: v.posted_at_unix,
-		},
-		None => NavQuote::seed(),
-	})
-}
-
 /// The current NAV plus whether it is fresh enough to deal on (`now − posted_at ≤
 /// MAX_NAV_AGE_SECS`). A fund with no mark yet uses the seed NAV and is always fresh
 /// (nothing to be stale against); a reserved allocation is as fresh as the stalest
@@ -264,7 +254,6 @@ pub async fn dealing_nav(nav: &dyn NavMarks, ledger: &dyn Ledger, money: &dyn Mo
 	}
 	Ok(quote.nav)
 }
-
 /// One allocation as `caller` may read it: as [`allocations_app::get_for`] answers — or,
 /// when that answer is `NotFound` because the product is hidden from them, as its
 /// **holder**. Whoever holds units of an allocation reads its title and price like any
@@ -287,25 +276,6 @@ pub async fn allocation_for_holder(
 		answer => answer,
 	}
 }
-
-async fn holds_units(ledger: &dyn Ledger, service: &ServiceId, user: UserId) -> Result<bool, DomainError> {
-	let free = ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?.posted;
-	let escrowed = ledger.balance(&LedgerAccountKey::BookShares(service.clone(), user)).await?.posted;
-	Ok(free != 0 || escrowed != 0)
-}
-
-/// Units the ledger considers issued for `service` — settled **plus in-flight inflow**.
-///
-/// Counting `pending` is the conservative direction for a ceiling: an unsettled mint is
-/// supply that is on its way out, and treating it as absent would hand the same headroom
-/// to two subscriptions. Pending *burns* (`locked`) are deliberately not subtracted —
-/// those units still exist until the burn settles, and a queued redemption that is later
-/// cancelled would otherwise have briefly re-opened capacity that was never free.
-pub(crate) async fn issued_units(ledger: &dyn Ledger, service: &ServiceId) -> Result<Shares, DomainError> {
-	let balance = ledger.balance(&LedgerAccountKey::SharesOutstanding(service.clone())).await?;
-	Ok(Shares::from_base_units(balance.posted.saturating_add(balance.pending)))
-}
-
 /// A user subscribes `cash` of their compartment in the product's scope into `service`,
 /// minting `floor(cash / NAV)` units at the current (fresh) NAV — the first step of the
 /// subscription saga (`invest_domain::subscriptions`): the record is written, banking is
@@ -361,7 +331,7 @@ pub async fn subscribe(
 		amount: cash,
 		ttl_seconds: Some(SUBSCRIPTION_HOLD_TTL_SECS),
 		key: MoneyKey::parse(&format!("subscription:{}:reserve", id.hyphenated()))?,
-		subject_ref: SubjectRef::new("subscription", id)?,
+		subject_ref: SubjectRef::try_new("subscription", id)?,
 	};
 	match ports.money.reserve(&reserve).await {
 		Ok(hold) => {
@@ -378,21 +348,10 @@ pub async fn subscribe(
 		.await?
 		.ok_or_else(|| DomainError::Repository(format!("subscription {id} vanished after it was recorded")))
 }
-
-/// The subject banking names `user`'s compartments by. Without it no money of theirs can
-/// move: the projection has not heard of them from concierge yet.
-pub(crate) async fn require_auth_subject(users: &dyn UserDirectory, user: UserId) -> Result<String, DomainError> {
-	users
-		.auth_subject(user)
-		.await?
-		.ok_or_else(|| DomainError::Precondition("your account is not known to the money ledger yet — try again shortly".into()))
-}
-
 /// A user's subscriptions, newest first.
 pub async fn list_subscriptions(subscriptions: &dyn SubscriptionRepository, user: UserId) -> Result<Vec<SubscriptionRecord>, DomainError> {
 	subscriptions.list_by_user(user).await
 }
-
 /// A user redeems `units` of `service` back to cash. Read-First confirms the user holds
 /// the units (TigerBeetle's flag is the over-redeem backstop); the staleness guard
 /// refuses to deal on a drifted mark. The redemption is **accepted and queued**: the
@@ -455,7 +414,6 @@ pub async fn request_redemption(
 	}
 	Ok(redemption)
 }
-
 /// Settle a queued redemption (the auto follow-on, or an operator once the fund is
 /// liquid): prices the cash at the **settle-time** NAV (`units × NAV`) and hands it to the
 /// relay, which pays it out through banking and posts the burn — or, when banking refuses
@@ -480,44 +438,6 @@ pub async fn settle_redemption(ports: &FundPorts<'_>, redemptions: &dyn Redempti
 	ports.relay.notify_one();
 	Ok(redemption)
 }
-
-/// The redeem cooldown: refuse when `user` posted a mark for `service` within
-/// [`VALUATION_REDEEM_COOLDOWN_SECS`]. `posted_by` is compared as the string the direct
-/// RPC records — `claims.sub`, which `caller_id` parses as this same `UserId`, so the two
-/// spellings agree by construction.
-///
-/// A reserved allocation takes no mark of its own; its price is the marks of the products
-/// it holds units of (see [`nav_of`]). So the cooldown on it is the cooldown on EVERY one of
-/// those products (#245, H-3): a `fee` holder who marks a product up and redeems `fee` at
-/// once cashes out at the price they set, exactly what the cooldown exists to stop, and the
-/// same person settling the product's fee class into `fee` cash after their own mark is
-/// the same move one step earlier (M-1) — hence `pub(crate)`, for `fees::settle_fee_shares`.
-pub(crate) async fn refuse_recent_poster(nav: &dyn NavMarks, ledger: &dyn Ledger, service: &ServiceId, user: UserId, now_unix: i64) -> Result<(), DomainError> {
-	let since = now_unix.saturating_sub(VALUATION_REDEEM_COOLDOWN_SECS);
-	let subject = user.to_string();
-	let days = VALUATION_REDEEM_COOLDOWN_SECS.div_euclid(24 * 60 * 60);
-	if !service.is_reserved() {
-		if nav.posted_by_since(service, &subject, since).await? {
-			return Err(DomainError::Precondition(format!(
-				"you posted a valuation for this fund within the last {days} days — redemption is refused until it ages out"
-			)));
-		}
-		return Ok(());
-	}
-	for (key, units) in ledger.share_holdings(&HoldingScope::Holder(UnitHolder::Allocation(service.clone()))).await? {
-		if units == 0 {
-			continue;
-		}
-		let Some((product, _)) = UnitHolder::of_holding(&key) else { continue };
-		if nav.posted_by_since(&product, &subject, since).await? {
-			return Err(DomainError::Precondition(format!(
-				"you posted a valuation for '{product}', which the '{service}' allocation holds, within the last {days} days — dealing in it is refused until the mark ages out"
-			)));
-		}
-	}
-	Ok(())
-}
-
 /// Cancel a queued redemption (the calling user): the relay voids the burn, returning the
 /// units. Ownership is checked here; the aggregate refuses to cancel once settling.
 pub async fn cancel_redemption(redemptions: &dyn RedemptionRepository, relay: &Notify, id: RedemptionId, user: UserId) -> Result<Redemption, DomainError> {
@@ -532,17 +452,12 @@ pub async fn cancel_redemption(redemptions: &dyn RedemptionRepository, relay: &N
 	relay.notify_one();
 	Ok(redemption)
 }
-
 /// Fail a queued redemption (operator): the relay voids the burn, returning the units.
 pub async fn fail_redemption(redemptions: &dyn RedemptionRepository, relay: &Notify, id: RedemptionId) -> Result<Redemption, DomainError> {
 	let redemption = redemptions.fail(id).await?;
 	relay.notify_one();
 	Ok(redemption)
 }
-
-/// Machine reason recorded when an operator fails a redemption banking no longer knows.
-pub const OPERATOR_RESOLVED_NOT_FOUND: &str = "operator_resolved_not_found";
-
 /// Fail a redemption stuck `awaiting_approval` (operator). banking is asked first and its
 /// answer decides: a rejected or failed operation is failed with banking's reason; one it
 /// does not know needs the operator's echo of the operation id; one still pending or already executed is
@@ -591,19 +506,16 @@ pub async fn resolve_awaiting_redemption(
 	relay.notify_one();
 	Ok(record)
 }
-
 /// A user's redemptions (projection), newest first.
 pub async fn list_redemptions(redemptions: &dyn RedemptionRepository, user: UserId) -> Result<Vec<RedemptionRecord>, DomainError> {
 	redemptions.list_by_user(user).await
 }
-
 /// The caller's position in one fund: live units × current NAV, with the cost basis for
 /// P&L. A fund never subscribed to reports zero units at the seed NAV.
 pub async fn get_position(ports: &FundPorts<'_>, positions: &dyn FundPositionReader, user: UserId, service: ServiceId) -> Result<PositionView, DomainError> {
 	let cost_basis = positions.find(user, &service).await?.map(|p| p.cost_basis).unwrap_or(Usdt::ZERO);
 	build_position_view(ports, user, service, cost_basis).await
 }
-
 /// All of the caller's fund positions holding units — free or committed to the book. A
 /// holder whose every unit sits in a resting sell still has a position.
 pub async fn list_positions(ports: &FundPorts<'_>, positions: &dyn FundPositionReader, user: UserId) -> Result<Vec<PositionView>, DomainError> {
@@ -616,7 +528,6 @@ pub async fn list_positions(ports: &FundPorts<'_>, positions: &dyn FundPositionR
 	}
 	Ok(out)
 }
-
 /// The current NAV + freshness for a fund (the seed NAV when never marked), plus the
 /// supply headroom left against its allocation's cap, as `caller` may see it. Gated the
 /// same way [`allocation_for_holder`] is: an unregistered service is `NotFound`, and
@@ -642,7 +553,6 @@ pub async fn fund_nav_view(ports: &FundPorts<'_>, service: ServiceId, caller: Us
 		stale: quote.is_stale(now_unix),
 	})
 }
-
 /// The marks of `service` with `from ≤ posted_at ≤ to` (`0` = unbounded on that side;
 /// `to` is clamped to `now`), oldest first, plus `caller`'s participation through the
 /// same window. Visible to exactly whom [`fund_nav_view`] is: the history of a product
@@ -710,6 +620,150 @@ pub async fn fund_nav_history(
 		truncated,
 	})
 }
+/// Operator posts a fund's total AUM; NAV is derived (`AUM / units_outstanding`, read
+/// live from TigerBeetle). Rejects zero units (NAV undefined) and a move beyond
+/// [`MAX_NAV_MOVE_PCT`] measured against BOTH the previous mark and the mark anchoring
+/// the [`NAV_MOVE_WINDOW_SECS`] window. There is no way past the guard on this path: a
+/// larger move is for the owners to approve (concierge approvals, a follow-up), recorded
+/// through the same [`record_valuation`] writer. Records the mark (with `posted_by`) and
+/// returns it.
+///
+/// Gated on the allocation *existing* (any state — a closed product still gets marked so
+/// queued redemptions price correctly). Without this an AUM post would write a valuation
+/// history for a service no registry entry backs — the second way a phantom fund used to
+/// come into being. A reserved allocation refuses a mark outright: its price is computed
+/// from its holdings ([`nav_of`]), and a posted figure would be one nothing reads.
+pub async fn post_fund_valuation(
+	allocations: &dyn AllocationRegistry,
+	nav: &dyn NavMarks,
+	ledger: &dyn Ledger,
+	service: ServiceId,
+	aum: Usdt,
+	posted_by: &str,
+	now_unix: i64,
+) -> Result<Valuation, DomainError> {
+	refuse_mark_on_reserved(&service)?;
+	allocations_app::get(allocations, &service).await?;
+	let derived = Nav::from_aum(aum, issued_supply(ledger, &service).await?)?;
+	if let Some(prev) = nav.current(&service).await? {
+		if nav_move_exceeds(prev.nav, derived, MAX_NAV_MOVE_PCT) {
+			return Err(move_guard_tripped(prev.nav, derived, "the previous mark"));
+		}
+		// A fund with a current mark always has an anchor (at worst its first mark), so a
+		// missing one is not a pass — it is the same "never marked" case `prev` already
+		// excluded, and the guard simply has nothing older to measure against.
+		if let Some(anchor) = nav.anchor(&service, now_unix.saturating_sub(NAV_MOVE_WINDOW_SECS)).await?
+			&& nav_move_exceeds(anchor.nav, derived, MAX_NAV_MOVE_PCT)
+		{
+			return Err(move_guard_tripped(anchor.nav, derived, "the mark anchoring the rolling window"));
+		}
+	}
+	record_valuation(nav, ledger, ValuationId::new(), service, aum, posted_by).await
+}
+/// The one writer of a valuation mark, shared by the cap-checked direct post and the
+/// owners' override (once approvals reach invest): derive NAV from the LIVE unit supply, append
+/// the mark, return it. Applies NO move guard — every caller decides its own admission
+/// before reaching this. The allocation gate is the caller's too.
+pub async fn record_valuation(nav: &dyn NavMarks, ledger: &dyn Ledger, id: ValuationId, service: ServiceId, aum: Usdt, posted_by: &str) -> Result<Valuation, DomainError> {
+	let units = issued_supply(ledger, &service).await?;
+	// `from_aum` rejects zero units — NAV is undefined with nothing outstanding.
+	let derived = Nav::from_aum(aum, units)?;
+	let posted_at_unix = nav.record(id, &service, aum, units, derived, posted_by).await?;
+	Ok(Valuation {
+		service,
+		aum,
+		units_outstanding: units,
+		nav: derived,
+		posted_by: posted_by.to_owned(),
+		posted_at_unix,
+	})
+}
+/// A reserved allocation (`fee`, `fund`) takes no mark: its NAV is the value of what it
+/// holds, computed by [`nav_of`] on every read. Shared by the direct post and the owners'
+/// override, which are the two ways a mark can be asked for.
+pub fn refuse_mark_on_reserved(service: &ServiceId) -> Result<(), DomainError> {
+	if service.is_reserved() {
+		return Err(DomainError::Validation(format!(
+			"'{service}' is a reserved allocation: its price is computed from what it holds and cannot be marked"
+		)));
+	}
+	Ok(())
+}
+/// A product's price: its latest mark, or the seed NAV before the first.
+async fn marked_quote(nav: &dyn NavMarks, service: &ServiceId) -> Result<NavQuote, DomainError> {
+	Ok(match nav.current(service).await? {
+		Some(v) => NavQuote {
+			nav: v.nav,
+			aum: Some(v.aum),
+			posted_at_unix: v.posted_at_unix,
+		},
+		None => NavQuote::seed(),
+	})
+}
+
+async fn holds_units(ledger: &dyn Ledger, service: &ServiceId, user: UserId) -> Result<bool, DomainError> {
+	let free = ledger.balance(&LedgerAccountKey::UserShares(service.clone(), user)).await?.posted;
+	let escrowed = ledger.balance(&LedgerAccountKey::BookShares(service.clone(), user)).await?.posted;
+	Ok(free != 0 || escrowed != 0)
+}
+
+/// Units the ledger considers issued for `service` — settled **plus in-flight inflow**.
+///
+/// Counting `pending` is the conservative direction for a ceiling: an unsettled mint is
+/// supply that is on its way out, and treating it as absent would hand the same headroom
+/// to two subscriptions. Pending *burns* (`locked`) are deliberately not subtracted —
+/// those units still exist until the burn settles, and a queued redemption that is later
+/// cancelled would otherwise have briefly re-opened capacity that was never free.
+pub(crate) async fn issued_units(ledger: &dyn Ledger, service: &ServiceId) -> Result<Shares, DomainError> {
+	let balance = ledger.balance(&LedgerAccountKey::SharesOutstanding(service.clone())).await?;
+	Ok(Shares::from_base_units(balance.posted.saturating_add(balance.pending)))
+}
+
+/// The subject banking names `user`'s compartments by. Without it no money of theirs can
+/// move: the projection has not heard of them from concierge yet.
+pub(crate) async fn require_auth_subject(users: &dyn UserDirectory, user: UserId) -> Result<String, DomainError> {
+	users
+		.auth_subject(user)
+		.await?
+		.ok_or_else(|| DomainError::Precondition("your account is not known to the money ledger yet — try again shortly".into()))
+}
+
+/// The redeem cooldown: refuse when `user` posted a mark for `service` within
+/// [`VALUATION_REDEEM_COOLDOWN_SECS`]. `posted_by` is compared as the string the direct
+/// RPC records — `claims.sub`, which `caller_id` parses as this same `UserId`, so the two
+/// spellings agree by construction.
+///
+/// A reserved allocation takes no mark of its own; its price is the marks of the products
+/// it holds units of (see [`nav_of`]). So the cooldown on it is the cooldown on EVERY one of
+/// those products (#245, H-3): a `fee` holder who marks a product up and redeems `fee` at
+/// once cashes out at the price they set, exactly what the cooldown exists to stop, and the
+/// same person settling the product's fee class into `fee` cash after their own mark is
+/// the same move one step earlier (M-1) — hence `pub(crate)`, for `fees::settle_fee_shares`.
+pub(crate) async fn refuse_recent_poster(nav: &dyn NavMarks, ledger: &dyn Ledger, service: &ServiceId, user: UserId, now_unix: i64) -> Result<(), DomainError> {
+	let since = now_unix.saturating_sub(VALUATION_REDEEM_COOLDOWN_SECS);
+	let subject = user.to_string();
+	let days = VALUATION_REDEEM_COOLDOWN_SECS.div_euclid(24 * 60 * 60);
+	if !service.is_reserved() {
+		if nav.posted_by_since(service, &subject, since).await? {
+			return Err(DomainError::Precondition(format!(
+				"you posted a valuation for this fund within the last {days} days — redemption is refused until it ages out"
+			)));
+		}
+		return Ok(());
+	}
+	for (key, units) in ledger.share_holdings(&HoldingScope::Holder(UnitHolder::Allocation(service.clone()))).await? {
+		if units == 0 {
+			continue;
+		}
+		let Some((product, _)) = UnitHolder::of_holding(&key) else { continue };
+		if nav.posted_by_since(&product, &subject, since).await? {
+			return Err(DomainError::Precondition(format!(
+				"you posted a valuation for '{product}', which the '{service}' allocation holds, within the last {days} days — dealing in it is refused until the mark ages out"
+			)));
+		}
+	}
+	Ok(())
+}
 
 /// The participation series over `[from, to]`: one point at the window's start (when it
 /// has one), at every mark, at every unit flow inside it, and at `to` — each valued at
@@ -760,78 +814,6 @@ fn participation_series(live_units: u128, flows: &[UnitFlow], pre_window: Option
 			})
 		})
 		.collect()
-}
-
-/// Operator posts a fund's total AUM; NAV is derived (`AUM / units_outstanding`, read
-/// live from TigerBeetle). Rejects zero units (NAV undefined) and a move beyond
-/// [`MAX_NAV_MOVE_PCT`] measured against BOTH the previous mark and the mark anchoring
-/// the [`NAV_MOVE_WINDOW_SECS`] window. There is no way past the guard on this path: a
-/// larger move is for the owners to approve (concierge approvals, a follow-up), recorded
-/// through the same [`record_valuation`] writer. Records the mark (with `posted_by`) and
-/// returns it.
-///
-/// Gated on the allocation *existing* (any state — a closed product still gets marked so
-/// queued redemptions price correctly). Without this an AUM post would write a valuation
-/// history for a service no registry entry backs — the second way a phantom fund used to
-/// come into being. A reserved allocation refuses a mark outright: its price is computed
-/// from its holdings ([`nav_of`]), and a posted figure would be one nothing reads.
-pub async fn post_fund_valuation(
-	allocations: &dyn AllocationRegistry,
-	nav: &dyn NavMarks,
-	ledger: &dyn Ledger,
-	service: ServiceId,
-	aum: Usdt,
-	posted_by: &str,
-	now_unix: i64,
-) -> Result<Valuation, DomainError> {
-	refuse_mark_on_reserved(&service)?;
-	allocations_app::get(allocations, &service).await?;
-	let derived = Nav::from_aum(aum, issued_supply(ledger, &service).await?)?;
-	if let Some(prev) = nav.current(&service).await? {
-		if nav_move_exceeds(prev.nav, derived, MAX_NAV_MOVE_PCT) {
-			return Err(move_guard_tripped(prev.nav, derived, "the previous mark"));
-		}
-		// A fund with a current mark always has an anchor (at worst its first mark), so a
-		// missing one is not a pass — it is the same "never marked" case `prev` already
-		// excluded, and the guard simply has nothing older to measure against.
-		if let Some(anchor) = nav.anchor(&service, now_unix.saturating_sub(NAV_MOVE_WINDOW_SECS)).await?
-			&& nav_move_exceeds(anchor.nav, derived, MAX_NAV_MOVE_PCT)
-		{
-			return Err(move_guard_tripped(anchor.nav, derived, "the mark anchoring the rolling window"));
-		}
-	}
-	record_valuation(nav, ledger, ValuationId::new(), service, aum, posted_by).await
-}
-
-/// The one writer of a valuation mark, shared by the cap-checked direct post and the
-/// owners' override (once approvals reach invest): derive NAV from the LIVE unit supply, append
-/// the mark, return it. Applies NO move guard — every caller decides its own admission
-/// before reaching this. The allocation gate is the caller's too.
-pub async fn record_valuation(nav: &dyn NavMarks, ledger: &dyn Ledger, id: ValuationId, service: ServiceId, aum: Usdt, posted_by: &str) -> Result<Valuation, DomainError> {
-	let units = issued_supply(ledger, &service).await?;
-	// `from_aum` rejects zero units — NAV is undefined with nothing outstanding.
-	let derived = Nav::from_aum(aum, units)?;
-	let posted_at_unix = nav.record(id, &service, aum, units, derived, posted_by).await?;
-	Ok(Valuation {
-		service,
-		aum,
-		units_outstanding: units,
-		nav: derived,
-		posted_by: posted_by.to_owned(),
-		posted_at_unix,
-	})
-}
-
-/// A reserved allocation (`fee`, `fund`) takes no mark: its NAV is the value of what it
-/// holds, computed by [`nav_of`] on every read. Shared by the direct post and the owners'
-/// override, which are the two ways a mark can be asked for.
-pub fn refuse_mark_on_reserved(service: &ServiceId) -> Result<(), DomainError> {
-	if service.is_reserved() {
-		return Err(DomainError::Validation(format!(
-			"'{service}' is a reserved allocation: its price is computed from what it holds and cannot be marked"
-		)));
-	}
-	Ok(())
 }
 
 /// The settled supply NAV is derived against — posted units only, unlike

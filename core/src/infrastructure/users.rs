@@ -47,9 +47,7 @@ impl PgUsers {
 		.map_err(repo_err)?;
 		Ok(())
 	}
-}
 
-impl PgUsers {
 	/// Seed or refresh `user` from a MEMBER_JOINED snapshot as of `lifecycle_sequence`. The
 	/// status is taken only when the snapshot is at least as new as the row's; the
 	/// permissions are never touched (they arrive on GRANTS_CHANGED, per scope). The

@@ -39,7 +39,7 @@ use crate::ports::{
 /// an orphan at most one floor late.
 const REAP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// The subject prefix of a buy order's hold (`SubjectRef::new("book_order", id)`).
+/// The subject prefix of a buy order's hold (`SubjectRef::try_new("book_order", id)`).
 const SUBJECT_PREFIX: &str = "book_order:";
 
 pub struct HoldReaper {
@@ -92,7 +92,7 @@ impl HoldReaper {
 					continue;
 				}
 			}
-			let request = match (MoneyKey::parse(&format!("reap:{}", hold.id.0)), SubjectRef::new("book_order", order.raw())) {
+			let request = match (MoneyKey::parse(&format!("reap:{}", hold.id.0)), SubjectRef::try_new("book_order", order.raw())) {
 				(Ok(key), Ok(subject_ref)) => VoidRequest {
 					scope: hold.scope.clone(),
 					hold_id: hold.id.clone(),
@@ -119,7 +119,10 @@ impl HoldReaper {
 
 #[cfg(test)]
 mod tests {
-	use std::{collections::HashSet, sync::Mutex};
+	use std::{
+		collections::HashSet,
+		sync::{Arc, Mutex},
+	};
 
 	use async_trait::async_trait;
 	use invest_domain::{error::DomainError, money::Usdt};
@@ -181,7 +184,7 @@ mod tests {
 				amount: Usdt::parse_decimal("10").unwrap(),
 				ttl_seconds: None,
 				key: MoneyKey::parse(&format!("book_order:{}:hold", order.raw().hyphenated())).unwrap(),
-				subject_ref: SubjectRef::new("book_order", order.raw()).unwrap(),
+				subject_ref: SubjectRef::try_new("book_order", order.raw()).unwrap(),
 			})
 			.await
 			.unwrap();
@@ -252,7 +255,7 @@ mod tests {
 				amount: Usdt::parse_decimal("10").unwrap(),
 				ttl_seconds: None,
 				key: MoneyKey::parse("subscription:x:hold").unwrap(),
-				subject_ref: SubjectRef::new("subscription", Uuid::new_v4()).unwrap(),
+				subject_ref: SubjectRef::try_new("subscription", Uuid::new_v4()).unwrap(),
 			})
 			.await
 			.unwrap();

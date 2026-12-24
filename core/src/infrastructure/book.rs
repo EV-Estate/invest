@@ -117,6 +117,46 @@ impl PgBook {
 	}
 }
 
+/// Mark an order the ledger refused to escrow as `rejected` — the relay's write, after
+/// the `OrderPlaced` fact parked. The order stands on the book with nothing behind it
+/// until this lands, so it is taken off (no longer resting, never matched again) and the
+/// caller sees why.
+pub async fn mark_rejected(pool: &PgPool, order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+	let mut tx = pool.begin().await?;
+	reject_resting(&mut tx, order_id, reason).await?;
+	tx.commit().await
+}
+/// A sell's escrow is in place: the relay posted its lock, and the matcher may fill it.
+pub async fn mark_escrowed(pool: &PgPool, order_id: Uuid) -> Result<(), sqlx::Error> {
+	sqlx::query("UPDATE book_orders SET escrowed_at = now() WHERE id = $1 AND escrowed_at IS NULL")
+		.bind(order_id)
+		.execute(pool)
+		.await?;
+	Ok(())
+}
+/// Whether an order's escrow was ever in place — for a sell, whether its units sit in the
+/// book's escrow for the relay to hand back.
+pub async fn is_escrowed(pool: &PgPool, order_id: Uuid) -> Result<bool, sqlx::Error> {
+	let escrowed: Option<bool> = sqlx::query_scalar("SELECT escrowed_at IS NOT NULL FROM book_orders WHERE id = $1")
+		.bind(order_id)
+		.fetch_optional(pool)
+		.await?;
+	Ok(escrowed.unwrap_or(false))
+}
+/// Record a trade the relay undid before its units moved, and take the buy that it drew
+/// on off the book: its hold no longer stands behind further fills. One transaction.
+pub async fn bust_trade(pool: &PgPool, trade_id: Uuid, buy_order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+	let mut tx = pool.begin().await?;
+	sqlx::query("UPDATE book_trades SET busted_at = now(), bust_reason = $2 WHERE id = $1 AND busted_at IS NULL")
+		.bind(trade_id)
+		.bind(reason)
+		.execute(&mut *tx)
+		.await?;
+	// The buy's reason is shown to its owner, so it is a code; the trade's own `bust_reason`
+	// keeps the detail for an operator and is not served to any client.
+	reject_resting(&mut tx, buy_order_id, "fill_busted").await?;
+	tx.commit().await
+}
 #[derive(sqlx::FromRow)]
 struct OrderRow {
 	id: Uuid,
@@ -476,7 +516,7 @@ fn policy_from_row(row: &sqlx::postgres::PgRow) -> Result<BookPolicyRecord, Doma
 	let lot_size: String = row.try_get("lot_size").map_err(repo_err)?;
 	let taker_fee_bps: i32 = row.try_get("taker_fee_bps").map_err(repo_err)?;
 	let market_slippage_bps: i32 = row.try_get("market_slippage_bps").map_err(repo_err)?;
-	let policy = BookPolicy::new(
+	let policy = BookPolicy::try_new(
 		row.try_get("book_open").map_err(repo_err)?,
 		u32::try_from(taker_fee_bps).map_err(|_| DomainError::Repository("malformed taker fee".into()))?,
 		Price::from_base_units(parse_units(&price_tick, "price tick")?),
@@ -971,50 +1011,6 @@ pub(crate) async fn reject_buy_on_released_hold(conn: &mut PgConnection, order_i
 		return Ok(None);
 	}
 	reject_resting(conn, order_id, reason).await
-}
-
-/// Mark an order the ledger refused to escrow as `rejected` — the relay's write, after
-/// the `OrderPlaced` fact parked. The order stands on the book with nothing behind it
-/// until this lands, so it is taken off (no longer resting, never matched again) and the
-/// caller sees why.
-pub async fn mark_rejected(pool: &PgPool, order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
-	let mut tx = pool.begin().await?;
-	reject_resting(&mut tx, order_id, reason).await?;
-	tx.commit().await
-}
-
-/// A sell's escrow is in place: the relay posted its lock, and the matcher may fill it.
-pub async fn mark_escrowed(pool: &PgPool, order_id: Uuid) -> Result<(), sqlx::Error> {
-	sqlx::query("UPDATE book_orders SET escrowed_at = now() WHERE id = $1 AND escrowed_at IS NULL")
-		.bind(order_id)
-		.execute(pool)
-		.await?;
-	Ok(())
-}
-
-/// Whether an order's escrow was ever in place — for a sell, whether its units sit in the
-/// book's escrow for the relay to hand back.
-pub async fn is_escrowed(pool: &PgPool, order_id: Uuid) -> Result<bool, sqlx::Error> {
-	let escrowed: Option<bool> = sqlx::query_scalar("SELECT escrowed_at IS NOT NULL FROM book_orders WHERE id = $1")
-		.bind(order_id)
-		.fetch_optional(pool)
-		.await?;
-	Ok(escrowed.unwrap_or(false))
-}
-
-/// Record a trade the relay undid before its units moved, and take the buy that it drew
-/// on off the book: its hold no longer stands behind further fills. One transaction.
-pub async fn bust_trade(pool: &PgPool, trade_id: Uuid, buy_order_id: Uuid, reason: &str) -> Result<(), sqlx::Error> {
-	let mut tx = pool.begin().await?;
-	sqlx::query("UPDATE book_trades SET busted_at = now(), bust_reason = $2 WHERE id = $1 AND busted_at IS NULL")
-		.bind(trade_id)
-		.bind(reason)
-		.execute(&mut *tx)
-		.await?;
-	// The buy's reason is shown to its owner, so it is a code; the trade's own `bust_reason`
-	// keeps the detail for an operator and is not served to any client.
-	reject_resting(&mut tx, buy_order_id, "fill_busted").await?;
-	tx.commit().await
 }
 
 #[cfg(test)]

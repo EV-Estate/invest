@@ -1,3 +1,4 @@
+#![feature(default_field_values)]
 //! `invest-core` — the allocation engine.
 //!
 //! The registry of investable products, the unit ledger (invest's own TigerBeetle

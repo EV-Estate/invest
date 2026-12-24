@@ -47,10 +47,8 @@ use crate::{
 	services::support::{caller_id, holds_permission, map_err, require_permission, unix_now},
 };
 
-#[derive(Clone)]
-pub struct FeesSvc {
-	pub state: AppState,
-}
+/// Where the cabinet's BFF puts the requester's freshly confirmed `invest` token.
+const USER_TOKEN_HEADER: &str = "x-ev-user-token";
 
 impl FeesSvc {
 	pub fn new(state: AppState) -> Self {
@@ -70,9 +68,13 @@ impl AppState {
 	}
 }
 
-/// Where the cabinet's BFF puts the requester's freshly confirmed `invest` token.
-const USER_TOKEN_HEADER: &str = "x-ev-user-token";
+#[cfg(test)]
+mod tests;
 
+#[derive(Clone)]
+pub struct FeesSvc {
+	pub state: AppState,
+}
 /// [`map_err`], except that a refusal only a fresh sign-in cures keeps its message bare, so
 /// it starts with [`fee_approvals::REAUTH_REQUIRED`] — the word the BFF acts on.
 fn schedule_err(err: DomainError) -> Status {
@@ -92,7 +94,7 @@ fn parse_change_id(raw: &str) -> Result<FeePolicyChangeId, Status> {
 /// vocabulary word is an `invalid_argument` about the input, not a validation error from
 /// deeper in.
 fn parse_policy(management_bps: u32, performance_bps: u32, hurdle_bps: u32, basis: &str, crystallization: &str) -> Result<FeePolicy, Status> {
-	FeePolicy::new(
+	FeePolicy::try_new(
 		management_bps,
 		performance_bps,
 		hurdle_bps,
@@ -438,6 +440,3 @@ fn assessment_to_proto(record: &AssessmentRecord) -> pb::FeeAssessment {
 		assessed_at: record.assessed_at_unix,
 	}
 }
-
-#[cfg(test)]
-mod tests;

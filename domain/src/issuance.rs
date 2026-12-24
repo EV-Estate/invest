@@ -56,13 +56,12 @@ use crate::{
 	users::UserId,
 };
 
+/// The longest accepted idempotency key.
+pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 64;
 /// A unique issuance id (UUID). Minted by the application layer.
 pub type UnitIssuanceId = Id<UnitIssuanceTag>;
 /// Phantom tag making [`UnitIssuanceId`] a distinct, incompatible identity type.
 pub struct UnitIssuanceTag;
-
-/// The longest accepted idempotency key.
-pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 64;
 
 /// Who receives issued units. Tagged like banking's `Party` so the
 /// stored event payload is self-describing.

@@ -13,6 +13,8 @@ use evconcierge_client::{ConciergeClient, ConciergeError, proto::EmitRequest};
 use super::ConciergeStreamsConfig;
 use crate::ports::notices::{HolderNotice, HolderNotifier, NoticeOutcome, NotifyError};
 
+/// What concierge's `delivered = false` means, in the words the notice row keeps.
+const NOT_DELIVERED: &str = "concierge did not deliver it: the holder is not an active member of invest's scope";
 pub struct ConciergeNotifier {
 	client: ConciergeClient,
 }
@@ -26,9 +28,10 @@ impl ConciergeNotifier {
 	}
 }
 
-/// What concierge's `delivered = false` means, in the words the notice row keeps.
-const NOT_DELIVERED: &str = "concierge did not deliver it: the holder is not an active member of invest's scope";
-
+/// The notifier of an invest-core with no concierge configured: nothing can be delivered, so
+/// every notice is given up on at once — what invest did before it had a channel — and an
+/// administrator's change waits for its requester's acknowledgement.
+pub struct UnconfiguredNotifier;
 /// The notice as concierge's wire carries it. The link opens in the cabinet `link_scope`
 /// names; with concierge's `NOTICE_LINK_BASES` set for it, the stored link is absolute.
 fn emit_request(notice: &HolderNotice) -> EmitRequest {
@@ -63,11 +66,6 @@ impl HolderNotifier for ConciergeNotifier {
 		}
 	}
 }
-
-/// The notifier of an invest-core with no concierge configured: nothing can be delivered, so
-/// every notice is given up on at once — what invest did before it had a channel — and an
-/// administrator's change waits for its requester's acknowledgement.
-pub struct UnconfiguredNotifier;
 
 #[async_trait]
 impl HolderNotifier for UnconfiguredNotifier {

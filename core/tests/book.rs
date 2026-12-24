@@ -129,7 +129,7 @@ async fn listed_product(h: &Harness) -> ServiceId {
 /// an in-kind mint that flips the product to `in_kind` — the same shape as `service_arb` in
 /// production — and an unacknowledged book on such a product takes no order.
 async fn open_book(h: &Harness, service: &ServiceId, fee_bps: u32) {
-	let policy = BookPolicy::new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+	let policy = BookPolicy::try_new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, service, policy).await.unwrap();
 }
 
@@ -716,7 +716,7 @@ async fn the_gates_a_closed_book_view_access_hidden_and_suspension() {
 	issue_units(&h, &service, seller, "10").await;
 
 	// The operator closes the book: no new orders, whatever the allocation's state.
-	let closed = BookPolicy::new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let closed = BookPolicy::try_new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, &service, closed).await.unwrap();
 	let err = place(&h, seller, &service, Side::Sell, OrderKind::Limit, Tif::Gtc, Some("1"), "1").await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("closed")), "got {err:?}");
@@ -929,7 +929,7 @@ async fn the_policy_is_operator_set_and_bounded() {
 	let err = book_app::set_policy(&h.allocations, &h.book, &ghost, BookPolicy::default()).await.unwrap_err();
 	assert!(matches!(err, DomainError::NotFound { entity: "allocation", .. }), "got {err:?}");
 	// The grid can be widened, and the defaults answer for a product with no row.
-	let coarse = BookPolicy::new(true, 0, price("0.1"), shares("1"), 1000, false).unwrap();
+	let coarse = BookPolicy::try_new(true, 0, price("0.1"), shares("1"), 1000, false).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, coarse).await.unwrap();
 	assert_eq!(
 		(stored.policy.price_tick(), stored.policy.lot_size(), stored.policy.market_slippage_bps()),
@@ -960,13 +960,13 @@ async fn an_in_kind_book_does_not_open_without_the_acknowledgement() {
 	assert_eq!(h.allocations.find(&service).await.unwrap().unwrap().backing(), AllocationBacking::InKind);
 	let before = book_app::policy(&h.book, &service).await.unwrap();
 
-	let unacknowledged = BookPolicy::new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let unacknowledged = BookPolicy::try_new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	let err = book_app::set_policy(&h.allocations, &h.book, &service, unacknowledged).await.unwrap_err();
 	assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("allow_unbacked_trading")), "got {err:?}");
 	let after = book_app::policy(&h.book, &service).await.unwrap();
 	assert_eq!((after.policy, after.updated_at), (before.policy, before.updated_at), "a refused policy is not written");
 
-	let closed = BookPolicy::new(false, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let closed = BookPolicy::try_new(false, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, closed).await.expect("closing needs no acknowledgement");
 	assert!(!stored.policy.book_open());
 	assert!(!stored.policy.allow_unbacked_trading());
@@ -981,7 +981,7 @@ async fn an_in_kind_book_opens_once_unbacked_trading_is_acknowledged() {
 	let seller = provisioned_user(&h).await;
 	issue_units(&h, &service, seller, "10").await;
 
-	let acknowledged = BookPolicy::new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+	let acknowledged = BookPolicy::try_new(true, 25, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 	let stored = book_app::set_policy(&h.allocations, &h.book, &service, acknowledged).await.unwrap();
 	assert!(stored.policy.book_open());
 	assert!(stored.policy.allow_unbacked_trading());
@@ -998,7 +998,7 @@ async fn an_in_kind_book_opens_once_unbacked_trading_is_acknowledged() {
 async fn a_book_opened_on_cash_stops_when_the_units_turn_in_kind_until_acknowledged() {
 	let Some(h) = harness().await else { return };
 	let service = listed_product(&h).await;
-	let cash_only = BookPolicy::new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+	let cash_only = BookPolicy::try_new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 	book_app::set_policy(&h.allocations, &h.book, &service, cash_only)
 		.await
 		.expect("a cash product's book opens unacknowledged");
@@ -1190,7 +1190,7 @@ async fn a_hold_banking_voided_before_the_order_exists_cannot_back_one() {
 			amount: usdt("12"),
 			ttl_seconds: None,
 			key: MoneyKey::parse(&format!("book_order:{}:hold", id.raw().hyphenated())).unwrap(),
-			subject_ref: SubjectRef::new("book_order", id.raw()).unwrap(),
+			subject_ref: SubjectRef::try_new("book_order", id.raw()).unwrap(),
 		})
 		.await
 		.unwrap();

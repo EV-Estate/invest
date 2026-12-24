@@ -29,6 +29,9 @@ use crate::ports::money::{
 	VoidRequest,
 };
 
+/// What [`ScopeLedgerClient::request_payout`] calls banking's RESOURCE_EXHAUSTED: too many
+/// of invest's operations already wait on an approval in the scope.
+pub const APPROVAL_QUEUE_FULL: &str = "approval_queue_full";
 /// Deadline on one call. A saga step that times out is retried with the same key, so a
 /// short bound costs nothing but a retry, and a hung banking cannot hold a relay pass.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,6 +41,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const LIST_HOLDS_PAGE: u32 = 500;
 const LIST_HOLDS_MAX_PAGES: u32 = 1_000;
 
+/// The scope's fee collector — banking's own account in every scope, the only credit a
+/// `FEE_SWEEP` may name.
+const FEE_COLLECTOR: &str = "fee";
 /// Where banking's scope ledger listens and how invest proves itself to it. Every PEM is
 /// the file's contents, read at boot.
 pub struct ScopeLedgerConfig {
@@ -343,10 +349,6 @@ impl MoneyEventSource for ScopeLedgerClient {
 	}
 }
 
-/// What [`ScopeLedgerClient::request_payout`] calls banking's RESOURCE_EXHAUSTED: too many
-/// of invest's operations already wait on an approval in the scope.
-pub const APPROVAL_QUEUE_FULL: &str = "approval_queue_full";
-
 fn line_to_proto(line: &PayoutLine) -> pb::PayoutLine {
 	pb::PayoutLine {
 		auth_subject: line.auth_subject.clone(),
@@ -413,10 +415,6 @@ fn event_from_proto(event: pb::MoneyEvent) -> Result<MoneyEvent, MoneyLedgerErro
 		failure_reason: event.failure_reason,
 	})
 }
-
-/// The scope's fee collector — banking's own account in every scope, the only credit a
-/// `FEE_SWEEP` may name.
-const FEE_COLLECTOR: &str = "fee";
 
 /// A status as the port names it. The reason of a refusal is the whole message
 /// (`scope/v1/ledger.proto`, REFUSALS); anything a retry with the same key may cure is

@@ -103,6 +103,9 @@ const PROJECTION_LEG: i32 = 100;
 const PAYOUT_REQUEST_LEG: i32 = 101;
 const PAYOUT_REQUESTED: &[u8] = b"redeem:payout:requested";
 
+/// Why a redemption failed when its units were not there to burn — moved by a road the
+/// request could not see. The relay's park carries the detail.
+const UNITS_UNAVAILABLE: &str = "units_unavailable";
 /// The idempotency key of one money step: `<aggregate type>:<id>:<step>`. Derived, never
 /// minted, so a redelivery asks banking the same question and gets the original answer.
 fn money_key(kind: &str, id: Uuid, step: &str) -> Result<MoneyKey, Outcome> {
@@ -110,7 +113,7 @@ fn money_key(kind: &str, id: Uuid, step: &str) -> Result<MoneyKey, Outcome> {
 }
 
 fn subject_ref(kind: &str, id: Uuid) -> Result<SubjectRef, Outcome> {
-	SubjectRef::new(kind, id).map_err(|err| Outcome::park(format!("subject ref: {err}")))
+	SubjectRef::try_new(kind, id).map_err(|err| Outcome::park(format!("subject ref: {err}")))
 }
 
 fn alloc_label(service: &ServiceId) -> Result<AccountLabel, Outcome> {
@@ -874,10 +877,6 @@ async fn settle_subscription(pool: &PgPool, row: &OutboxRow, user: UserId, servi
 		.await?;
 	tx.commit().await
 }
-
-/// Why a redemption failed when its units were not there to burn — moved by a road the
-/// request could not see. The relay's park carries the detail.
-const UNITS_UNAVAILABLE: &str = "units_unavailable";
 
 /// The payout went to the owners: wait on `operation`, the burn still pending. Only from
 /// `settling`. `true` when the row waits on exactly this operation now (stamped here, or by

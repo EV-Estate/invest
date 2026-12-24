@@ -221,7 +221,7 @@ impl Book {
 	}
 
 	async fn open(&self, h: &Harness, service: &ServiceId) {
-		let policy = BookPolicy::new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
+		let policy = BookPolicy::try_new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap();
 		book_app::set_policy(&h.allocations, &self.store, service, policy).await.unwrap();
 	}
 
@@ -793,7 +793,7 @@ async fn a_zero_rate_policy_is_distinct_from_no_policy_and_also_charges_nothing(
 	let user = person(&h).await;
 	let service = unique_service();
 	open_fund(&h, &service).await;
-	let free = FeePolicy::new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+	let free = FeePolicy::try_new(0, 0, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 	install_policy(&h, &service, free).await;
 
 	fund_user(&h, user, "1000").await;

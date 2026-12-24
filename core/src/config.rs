@@ -101,14 +101,14 @@ impl AppConfig {
 	/// The pacing of taker-fee rises, or why the two variables do not describe one — the
 	/// same "the config is wrong" as the rest of the wiring, so it exits 78 too.
 	pub fn book_taker_fee_rise(&self) -> Result<TakerFeeRiseTerms> {
-		TakerFeeRiseTerms::new(self.book_taker_fee_rise_delay_secs, self.book_taker_fee_rise_ceiling_bps)
+		TakerFeeRiseTerms::try_new(self.book_taker_fee_rise_delay_secs, self.book_taker_fee_rise_ceiling_bps)
 			.map_err(|err| color_eyre::eyre::eyre!("invalid BOOK_TAKER_FEE_RISE_DELAY_SECS / BOOK_TAKER_FEE_RISE_CEILING_BPS: {err}"))
 	}
 
 	/// The `WatchBook` limits. A zero is refused here rather than clamped: a cap of 0 would
 	/// silently disable the stream and a recheck of 0 seconds would spin the timer.
 	pub fn watch_streams(&self) -> Result<Arc<WatchStreams>> {
-		WatchStreams::new(self.watchbook_max_streams_per_caller, Duration::from_secs(self.watchbook_recheck_secs)).map_err(|err| color_eyre::eyre::eyre!("{err}"))
+		WatchStreams::try_new(self.watchbook_max_streams_per_caller, Duration::from_secs(self.watchbook_recheck_secs)).map_err(|err| color_eyre::eyre::eyre!("{err}"))
 	}
 
 	/// The hold reaper's age floor. Refused under a minute rather than clamped: a smaller

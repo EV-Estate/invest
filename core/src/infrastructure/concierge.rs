@@ -74,6 +74,76 @@ pub fn connect(config: &ConciergeStreamsConfig) -> color_eyre::Result<GrpcSource
 	GrpcSource::from_channel(channel(config)?, &config.client_id, &config.client_secret).map_err(|err| color_eyre::eyre::eyre!("concierge stream client: {err}"))
 }
 
+/// What invest does with each event: snapshots into `users`, keyed by the concierge user id
+/// (the `sub` of an `invest` token), carrying the `auth_subject` banking names compartments by.
+pub struct UsersHandler {
+	users: PgUsers,
+	/// The scope whose grants are invest's permissions.
+	scope: ScopeId,
+}
+impl UsersHandler {
+	pub fn new(pool: PgPool) -> Self {
+		Self {
+			users: PgUsers::new(pool),
+			scope: ScopeId::invest(),
+		}
+	}
+}
+
+/// The projection as a background worker: the engine over invest's Postgres, run by one
+/// invest-core at a time under [`PROJECTION_LOCK_KEY`].
+pub struct ConciergeProjection<Src> {
+	pool: PgPool,
+	engine: Projection<PgProjectionStore, UsersHandler, Src>,
+}
+impl<Src: EventSource> ConciergeProjection<Src> {
+	/// Over a pool whose schema [`db::migrate`](super::db::migrate) has brought up to date —
+	/// both invest's migrations and the engine's tables.
+	pub fn new(pool: PgPool, source: Src, config: ProjectionConfig) -> Self {
+		let engine = Projection::new(PgProjectionStore::new(pool.clone()), UsersHandler::new(pool.clone()), source, config);
+		Self { pool, engine }
+	}
+
+	/// One pass over both streams, unfenced — the tests own the sole puller by construction;
+	/// [`run`](Self::run) always holds the lock.
+	pub async fn cycle(&self) -> Result<Cycle, ProjectionError> {
+		let mut cycle = Cycle::default();
+		self.engine.cycle(&mut cycle).await?;
+		Ok(cycle)
+	}
+
+	/// Re-pull what is parked and apply what this build can now read. [`run`](Self::run) does
+	/// this on every acquisition of the lock.
+	pub async fn replay_parked(&self) -> Result<u64, ProjectionError> {
+		self.engine.replay_parked().await
+	}
+
+	/// Run until `shutdown` is cancelled. Take the singleton lock on a dedicated connection
+	/// (a second invest-core blocks here, owning nothing), then run the engine — it replays
+	/// what is parked and cycles with its own backoff — while the lock connection is probed.
+	/// A lost lock or a failed acquisition re-enters the acquisition with backoff and never
+	/// returns: the composition root tears every branch down when one ends, and a database
+	/// blip must not take the gRPC server with it.
+	///
+	/// The engine's future is dropped mid-cycle on shutdown or a lost lock. That is safe by
+	/// its contract: a cursor moves only after its events are done, so a cut-off event is
+	/// pulled again and re-applied as a snapshot.
+	pub async fn run(self, shutdown: CancellationToken) {
+		singleton::run_under_lock("concierge projection", PROJECTION_LOCK_KEY, &self.pool, shutdown, || self.engine.run()).await;
+	}
+
+	/// Block on a dedicated pooled connection until the session advisory lock is held; the
+	/// connection's lifetime is the lock's.
+	pub async fn acquire_lock(&self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+		singleton::acquire(&self.pool, PROJECTION_LOCK_KEY).await
+	}
+
+	/// Take the lock if it is free, else `None` — for tests that observe the singleton.
+	pub async fn try_acquire_lock(&self) -> Result<Option<PoolConnection<Postgres>>, sqlx::Error> {
+		singleton::try_acquire(&self.pool, PROJECTION_LOCK_KEY).await
+	}
+}
+
 /// A lazy channel to concierge, over TLS when the address is `https://`. Shared by the
 /// stream source, the scope catalog publisher and the approvals client.
 fn channel(config: &ConciergeStreamsConfig) -> color_eyre::Result<Channel> {
@@ -92,23 +162,6 @@ fn channel_to(addr: &str, config: &ConciergeStreamsConfig) -> color_eyre::Result
 		endpoint = endpoint.tls_config(tls)?;
 	}
 	Ok(endpoint.connect_lazy())
-}
-
-/// What invest does with each event: snapshots into `users`, keyed by the concierge user id
-/// (the `sub` of an `invest` token), carrying the `auth_subject` banking names compartments by.
-pub struct UsersHandler {
-	users: PgUsers,
-	/// The scope whose grants are invest's permissions.
-	scope: ScopeId,
-}
-
-impl UsersHandler {
-	pub fn new(pool: PgPool) -> Self {
-		Self {
-			users: PgUsers::new(pool),
-			scope: ScopeId::invest(),
-		}
-	}
 }
 
 #[async_trait]
@@ -202,61 +255,6 @@ fn own_namespace(permissions: &[String], event_id: &str) -> Vec<String> {
 		warn!(%event_id, ?foreign, "concierge projection: grants outside the invest namespace in scope invest, dropped");
 	}
 	own
-}
-
-/// The projection as a background worker: the engine over invest's Postgres, run by one
-/// invest-core at a time under [`PROJECTION_LOCK_KEY`].
-pub struct ConciergeProjection<Src> {
-	pool: PgPool,
-	engine: Projection<PgProjectionStore, UsersHandler, Src>,
-}
-
-impl<Src: EventSource> ConciergeProjection<Src> {
-	/// Over a pool whose schema [`db::migrate`](super::db::migrate) has brought up to date —
-	/// both invest's migrations and the engine's tables.
-	pub fn new(pool: PgPool, source: Src, config: ProjectionConfig) -> Self {
-		let engine = Projection::new(PgProjectionStore::new(pool.clone()), UsersHandler::new(pool.clone()), source, config);
-		Self { pool, engine }
-	}
-
-	/// One pass over both streams, unfenced — the tests own the sole puller by construction;
-	/// [`run`](Self::run) always holds the lock.
-	pub async fn cycle(&self) -> Result<Cycle, ProjectionError> {
-		let mut cycle = Cycle::default();
-		self.engine.cycle(&mut cycle).await?;
-		Ok(cycle)
-	}
-
-	/// Re-pull what is parked and apply what this build can now read. [`run`](Self::run) does
-	/// this on every acquisition of the lock.
-	pub async fn replay_parked(&self) -> Result<u64, ProjectionError> {
-		self.engine.replay_parked().await
-	}
-
-	/// Run until `shutdown` is cancelled. Take the singleton lock on a dedicated connection
-	/// (a second invest-core blocks here, owning nothing), then run the engine — it replays
-	/// what is parked and cycles with its own backoff — while the lock connection is probed.
-	/// A lost lock or a failed acquisition re-enters the acquisition with backoff and never
-	/// returns: the composition root tears every branch down when one ends, and a database
-	/// blip must not take the gRPC server with it.
-	///
-	/// The engine's future is dropped mid-cycle on shutdown or a lost lock. That is safe by
-	/// its contract: a cursor moves only after its events are done, so a cut-off event is
-	/// pulled again and re-applied as a snapshot.
-	pub async fn run(self, shutdown: CancellationToken) {
-		singleton::run_under_lock("concierge projection", PROJECTION_LOCK_KEY, &self.pool, shutdown, || self.engine.run()).await;
-	}
-
-	/// Block on a dedicated pooled connection until the session advisory lock is held; the
-	/// connection's lifetime is the lock's.
-	pub async fn acquire_lock(&self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
-		singleton::acquire(&self.pool, PROJECTION_LOCK_KEY).await
-	}
-
-	/// Take the lock if it is free, else `None` — for tests that observe the singleton.
-	pub async fn try_acquire_lock(&self) -> Result<Option<PoolConnection<Postgres>>, sqlx::Error> {
-		singleton::try_acquire(&self.pool, PROJECTION_LOCK_KEY).await
-	}
 }
 
 #[cfg(test)]

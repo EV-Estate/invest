@@ -52,6 +52,23 @@ impl Reader for PgRedemptions {
 	type Aggregate = Redemption;
 }
 
+/// banking's verdict on a redemption's requested payout (`RequestPayout`).
+#[derive(Clone, Copy, Debug)]
+pub enum PayoutVerdict<'a> {
+	/// Executed: the cash has left — raise `PayoutExecuted`, the relay posts the burn.
+	Executed,
+	/// Rejected, lapsed or failed, with banking's machine reason — fail the redemption and
+	/// raise `Failed`, the relay voids the burn.
+	Refused(&'a str),
+}
+/// A redemption waiting on the owners: its id, and the scope and operation to ask banking
+/// about.
+#[derive(Clone, Debug)]
+pub struct AwaitingPayout {
+	pub id: Uuid,
+	pub scope: String,
+	pub operation: String,
+}
 #[derive(sqlx::FromRow)]
 struct RedemptionRow {
 	id: Uuid,
@@ -173,16 +190,6 @@ pub(crate) async fn reduce_cost_basis(conn: &mut PgConnection, user: UserId, ser
 	Ok(())
 }
 
-/// banking's verdict on a redemption's requested payout (`RequestPayout`).
-#[derive(Clone, Copy, Debug)]
-pub enum PayoutVerdict<'a> {
-	/// Executed: the cash has left — raise `PayoutExecuted`, the relay posts the burn.
-	Executed,
-	/// Rejected, lapsed or failed, with banking's machine reason — fail the redemption and
-	/// raise `Failed`, the relay voids the burn.
-	Refused(&'a str),
-}
-
 /// Apply `verdict` to the redemption waiting on `operation`, on the caller's transaction
 /// (the money-event consumer's, which moves its cursor in the same commit). `false` when no
 /// redemption waits on it any more — the verdict landed before, so a repeat does nothing.
@@ -217,15 +224,6 @@ async fn apply_locked(conn: &mut PgConnection, id: Uuid, verdict: PayoutVerdict<
 	update_row(conn, &redemption).await?;
 	outbox::drain_to_outbox(conn, &mut redemption, true).await?;
 	Ok(())
-}
-
-/// A redemption waiting on the owners: its id, and the scope and operation to ask banking
-/// about.
-#[derive(Clone, Debug)]
-pub struct AwaitingPayout {
-	pub id: Uuid,
-	pub scope: String,
-	pub operation: String,
 }
 
 /// Every redemption awaiting approval, oldest first — what the consumer re-asks banking

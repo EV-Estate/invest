@@ -24,7 +24,7 @@ fn scheduled_change() -> FeePolicyChange {
 		id: FeePolicyChangeId::from_raw(Uuid::from_u128(0x233)),
 		service: ServiceId::parse("trading").unwrap(),
 		version: 2,
-		policy: FeePolicy::new(300, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap(),
+		policy: FeePolicy::try_new(300, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap(),
 		state: FeePolicyChangeState::Scheduled,
 		requirement: ChangeRequirement::Admin,
 		effective_from_unix: 1_700_100_000,

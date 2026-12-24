@@ -64,32 +64,16 @@ use invest_domain::{
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, migrate::MigrateError, postgres::PgPoolOptions};
 use tokio::sync::{MutexGuard, Notify, OnceCell};
 
-/// Serializes every test that works this binary's outbox — the one rule production gets
-/// from the relay's advisory lock, restated for a process that runs several relays.
-///
-/// Two ways in, one lock, deliberately. A test that runs
-/// [`Relay::run`](invest_core::infrastructure::relay::Relay::run) or takes the outbox
-/// advisory lock (`acquire_outbox_lock`) needs it because the lock is one per database, so a
-/// sibling doing the same blocks — a driver polling for "the relay applied my row" then times
-/// out while `run` is still queued behind it. A test that only calls the unfenced
-/// `Relay::drain` never touches that lock, but shares the table it drains, and two of a
-/// binary's relays draining at once pick up the same row and both act on it. Two shapes have
-/// been observed. The loser's `saga_steps` insert trips the table's second unique key
-/// (`tb_transfer_id`), which its `ON CONFLICT (event_id, leg)` does not cover; the relay files
-/// that as a transient failure and `drain()` returns early, leaving the calling test's own
-/// rows queued, so it reads a balance the relay has not landed yet (banking#294/#298).
-///
-/// One lock for both, not one per reason: a mutex per reason serializes each class against
-/// itself and neither against the other, so a `run` test and a `drain` test in one binary
-/// would race over the same outbox with both guards held and nothing to show for it. Take it
-/// once per test — `tokio::sync::Mutex` is not reentrant.
-///
-/// Scope: the outbox and its lock live in this binary's own database (see [`database_url`]),
-/// so another binary — even one running at the same time — can never reach them. What remains
-/// to serialize is the tests *inside* one binary, and a `LazyLock` in one process is exactly
-/// that. Production has a single drainer under the advisory lock and needs none of this.
-static OUTBOX: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
-
+/// Advisory-lock key for the provisioning critical section, taken on the base database.
+/// Any fixed value works as long as it is the same in every binary; this one spells
+/// `pgtstdb!` so it is recognizable in `pg_locks`.
+const PROVISION_LOCK_KEY: i64 = 0x7067_7473_7464_6221;
+/// Postgres truncates identifiers to `NAMEDATALEN - 1` bytes silently; truncating
+/// ourselves keeps the name we connect to equal to the name we created.
+const MAX_IDENTIFIER_BYTES: usize = 63;
+/// Leaves `MAX_IDENTIFIER_BYTES - MAX_BASE_NAME_BYTES - 1` = 30 bytes for the binary name —
+/// longer than any suite under `tests/` — so no two binaries truncate onto one clone.
+const MAX_BASE_NAME_BYTES: usize = 32;
 /// Hold for the whole life of a test that runs `Relay::run`, takes the outbox lock, or calls
 /// `Relay::drain` — not just around the call. Rows are visible to a sibling's drain from the
 /// moment they commit, which is before the enqueuing test gets to its own `drain()`. Suites
@@ -97,7 +81,6 @@ static OUTBOX: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::
 pub async fn outbox_serial() -> tokio::sync::MutexGuard<'static, ()> {
 	OUTBOX.lock().await
 }
-
 /// Drain the outbox to quiescence. `Relay::drain` applies one pass and answers `true` when
 /// a transient failure told it to back off — `Relay::run` sleeps and comes back, so a test
 /// that took one pass for "everything landed" read the ledger before its own rows did
@@ -145,23 +128,6 @@ pub async fn drain_to_quiescence(relay: &Relay, pool: &PgPool) {
 	);
 	panic!("the outbox still holds a backlog after {PASSES} relay passes: {backlog:?}");
 }
-
-/// True under CI: `CI` is set, non-empty and not `"0"`/`"false"`. GitHub Actions exports
-/// `CI=true`, and the flake's `check-rust` gate does the same.
-fn ci() -> bool {
-	std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-}
-
-/// The one exit for "an integration service is missing". Locally that is a skip (`None`,
-/// the caller prints its own notice); in CI it is a failure — a green run that executed
-/// zero integration tests is exactly the outcome CI exists to catch (banking#259).
-fn skip_or_fail<T>(reason: &str) -> Option<T> {
-	if ci() {
-		panic!("integration services required in CI: {reason} (or unset CI to skip locally)");
-	}
-	None
-}
-
 /// The URL of this test binary's own database, provisioned on first call and cached for
 /// the rest of the process; `None` when `DATABASE_URL` is unset locally, a panic under CI
 /// (see [`skip_or_fail`]). For suites that build their own pool (`db::connect_sized`,
@@ -191,19 +157,294 @@ pub async fn database_url() -> Option<String> {
 	static URL: OnceCell<String> = OnceCell::const_new();
 	Some(URL.get_or_init(|| provision_binary_database(base_url)).await.clone())
 }
+/// A pool on this binary's own, already migrated database (see [`database_url`]), or `None`
+/// when `DATABASE_URL` is unset — the signal every suite uses to skip on a machine without
+/// `nix run .#db`. Under CI the skip becomes a panic. Not cached: each `#[tokio::test]` has
+/// its own runtime, and a pool belongs to the runtime that opened it.
+pub async fn pool() -> Option<PgPool> {
+	let url = database_url().await?;
+	let pool = db::connect(&url).await.expect("connect to Postgres");
+	Some(pool)
+}
+/// A ledger over the configured TigerBeetle replica. Connecting is lazy on the
+/// replica's side, so this succeeds even when nothing is listening — call
+/// [`seeded_ledger`] when the test needs a replica that actually answers.
+pub fn ledger_for(pool: &PgPool) -> Arc<dyn Ledger> {
+	let address = tigerbeetle_address();
+	let cluster = std::env::var("TIGERBEETLE_CLUSTER_ID").ok().and_then(|s| s.parse().ok()).unwrap_or(0u128);
+	let tigerbeetle = Arc::new(TigerBeetle::connect(cluster, &address).expect("connect to TigerBeetle"));
+	Arc::new(TbLedger::new(tigerbeetle, pool.clone()))
+}
+/// A ledger whose replica answers, or `None` when it is unreachable locally (a panic under
+/// CI). `skipping` names the suite in the skip notice.
+pub async fn reachable_ledger(pool: &PgPool, skipping: &str) -> Option<Arc<dyn Ledger>> {
+	let ledger = ledger_for(pool);
+	if let Err(err) = ledger::probe(ledger.as_ref()).await {
+		let address = tigerbeetle_address();
+		eprintln!("TigerBeetle unreachable at {address} ({err}) — skipping {skipping}");
+		return skip_or_fail(&format!("TigerBeetle unreachable at {address} ({err}) — run `nix run .#tb`"));
+	}
+	Some(ledger)
+}
+/// A person concierge told invest about, active, with no permissions — the holder every
+/// issuance names. A fresh id per call, so suites sharing a database never collide.
+pub async fn active_user(users: &PgUsers) -> UserId {
+	let user = UserId::new();
+	users
+		.record(user, &UserStanding { active: true, permissions: None }, Some(&auth_subject(user)))
+		.await
+		.expect("record a user in the projection");
+	user
+}
+/// The subject banking names [`active_user`]'s compartments by.
+pub fn auth_subject(user: UserId) -> String {
+	format!("itest-{user}")
+}
+/// invest-core's adapters over this binary's database and the TigerBeetle replica, with
+/// banking's cash in the in-memory money ledger — the harness of the suites that drive the
+/// registry, issuance and prices end to end.
+pub struct Engine {
+	pub pool: PgPool,
+	pub allocations: PgAllocations,
+	pub users: PgUsers,
+	pub issuances: PgUnitIssuances,
+	pub positions: PgFundPositions,
+	pub nav: PgNav,
+	pub subscriptions: PgSubscriptions,
+	pub redemptions: PgRedemptions,
+	pub policies: PgFeePolicies,
+	pub changes: PgFeePolicyChanges,
+	pub accruals: PgPositionAccruals,
+	pub assessments: PgFeeAssessments,
+	pub settlements: PgFeeSettlements,
+	pub ledger: Arc<dyn Ledger>,
+	/// Shared with the relay, so a test steering it (a refusal, an outage) steers the sagas.
+	pub money: Arc<InMemoryMoneyLedger>,
+	/// concierge's approvals, where a fee change the owners decide is proposed.
+	pub approvals: InMemoryApprovals,
+	pub relay: Relay,
+	pub notify: Arc<Notify>,
+	/// Held for the test's whole life — declared last so it is released after the relay.
+	_serial: MutexGuard<'static, ()>,
+}
+impl Engine {
+	/// The money-event consumer over this test's in-memory banking, nudging this relay and
+	/// telling `feed` what it took off a book.
+	pub fn money_events(&self, feed: Arc<BookFeed>) -> MoneyEventsConsumer {
+		MoneyEventsConsumer::new(self.pool.clone(), self.money.clone(), self.money.clone(), self.notify.clone(), feed)
+	}
 
-/// Advisory-lock key for the provisioning critical section, taken on the base database.
-/// Any fixed value works as long as it is the same in every binary; this one spells
-/// `pgtstdb!` so it is recognizable in `pg_locks`.
-const PROVISION_LOCK_KEY: i64 = 0x7067_7473_7464_6221;
+	/// The ports a change of fee terms borrows, for one call.
+	pub fn fee_policy_ports(&self) -> fee_app::FeePolicyPorts<'_> {
+		fee_app::FeePolicyPorts {
+			policies: &self.policies,
+			changes: &self.changes,
+			allocations: &self.allocations,
+			approvals: &self.approvals,
+			users: &self.users,
+		}
+	}
 
-/// Postgres truncates identifiers to `NAMEDATALEN - 1` bytes silently; truncating
-/// ourselves keeps the name we connect to equal to the name we created.
-const MAX_IDENTIFIER_BYTES: usize = 63;
+	/// The dealing ports, borrowed for one call — the wiring behind every fund use case.
+	pub fn fund_ports(&self) -> FundPorts<'_> {
+		FundPorts {
+			allocations: &self.allocations,
+			ledger: self.ledger.as_ref(),
+			money: self.money.as_ref(),
+			nav: &self.nav,
+			relay: &self.notify,
+		}
+	}
 
-/// Leaves `MAX_IDENTIFIER_BYTES - MAX_BASE_NAME_BYTES - 1` = 30 bytes for the binary name —
-/// longer than any suite under `tests/` — so no two binaries truncate onto one clone.
-const MAX_BASE_NAME_BYTES: usize = 32;
+	/// The state a gRPC handler runs on, over this harness's database, banking and ledger —
+	/// for the tests that go through a handler and its permission gate.
+	pub fn app_state(&self) -> AppState {
+		let pool = self.pool.clone();
+		AppState {
+			pool: pool.clone(),
+			ledger: self.ledger.clone(),
+			money: self.money.clone(),
+			users: Arc::new(PgUsers::new(pool.clone())),
+			allocations: Arc::new(PgAllocations::new(pool.clone())),
+			issuances: Arc::new(PgUnitIssuances::new(pool.clone())),
+			subscriptions: Arc::new(PgSubscriptions::new(pool.clone())),
+			redemptions: Arc::new(PgRedemptions::new(pool.clone(), self.ledger.clone())),
+			book: Arc::new(PgBook::new(pool.clone())),
+			book_taker_fee_rise: TakerFeeRiseTerms::try_new(3_600, 25).unwrap(),
+			book_engine: Arc::new(PriceTimeEngine),
+			book_feed: BookFeed::new(),
+			watch_streams: WatchStreams::try_new(2, Duration::from_secs(60)).unwrap(),
+			fees: FeePorts {
+				policies: Arc::new(PgFeePolicies::new(pool.clone())),
+				changes: Arc::new(PgFeePolicyChanges::new(pool.clone())),
+				approvals: Arc::new(self.approvals.clone()),
+				accruals: Arc::new(PgPositionAccruals::new(pool.clone())),
+				assessments: Arc::new(PgFeeAssessments::new(pool.clone())),
+				settlements: Arc::new(PgFeeSettlements::new(pool.clone(), self.ledger.clone())),
+			},
+			nav: Arc::new(PgNav::new(pool.clone())),
+			positions: Arc::new(PgFundPositions::new(pool)),
+			relay_notify: self.notify.clone(),
+		}
+	}
+}
+
+/// An [`Engine`], or `None` where [`pool`] or [`reachable_ledger`] skip; `suite` names the
+/// suite in the skip notice.
+pub async fn engine(suite: &str) -> Option<Engine> {
+	let serial = outbox_serial().await;
+	let pool = pool().await?;
+	let ledger = reachable_ledger(&pool, suite).await?;
+	set_aside_leftovers(&pool).await;
+	forget_money_events(&pool).await;
+	let notify = Arc::new(Notify::new());
+	let money = Arc::new(InMemoryMoneyLedger::new());
+	Some(Engine {
+		allocations: PgAllocations::new(pool.clone()),
+		users: PgUsers::new(pool.clone()),
+		issuances: PgUnitIssuances::new(pool.clone()),
+		positions: PgFundPositions::new(pool.clone()),
+		nav: PgNav::new(pool.clone()),
+		subscriptions: PgSubscriptions::new(pool.clone()),
+		redemptions: PgRedemptions::new(pool.clone(), ledger.clone()),
+		policies: PgFeePolicies::new(pool.clone()),
+		changes: PgFeePolicyChanges::new(pool.clone()),
+		accruals: PgPositionAccruals::new(pool.clone()),
+		assessments: PgFeeAssessments::new(pool.clone()),
+		settlements: PgFeeSettlements::new(pool.clone(), ledger.clone()),
+		relay: Relay::new(pool.clone(), ledger.clone(), money.clone(), notify.clone()),
+		money,
+		approvals: InMemoryApprovals::new(),
+		ledger,
+		notify,
+		pool,
+		_serial: serial,
+	})
+}
+/// A caller the auth layer would have admitted: an access token for `user`.
+pub fn as_caller<T>(user: UserId, message: T) -> tonic::Request<T> {
+	let mut request = tonic::Request::new(message);
+	request.extensions_mut().insert(Claims {
+		sub: user.raw().to_string(),
+		iss: "test".into(),
+		aud: "invest".into(),
+		exp: u64::MAX,
+		iat: 0,
+		typ: TokenType::Access,
+		jti: None,
+		token_version: 0,
+	});
+	request
+}
+/// An operator: an active seat holding `invest:allocation:manage`.
+pub async fn operator(h: &Engine) -> UserId {
+	let user = UserId::new();
+	h.users
+		.record(
+			user,
+			&UserStanding {
+				active: true,
+				permissions: Some(vec![Permission::AllocationManage.as_str().into()]),
+			},
+			None,
+		)
+		.await
+		.unwrap();
+	user
+}
+/// One mint as an operator or an approval asks for it, in decimal strings.
+pub fn mint_request(service: &ServiceId, holder: UnitHolder, units: &str, cost_basis: Option<&str>, key: &str) -> IssueUnitsRequest {
+	IssueUnitsRequest {
+		service: service.clone(),
+		holder,
+		units: Shares::parse_decimal(units).unwrap(),
+		cost_basis: cost_basis.map(|basis| Usdt::parse_decimal(basis).unwrap()),
+		idempotency_key: IdempotencyKey::parse(key).unwrap(),
+	}
+}
+/// A fresh idempotency key — a settlement the test means as new.
+pub fn fresh_key() -> IdempotencyKey {
+	IdempotencyKey::parse(&format!("itest-{}", uuid::Uuid::new_v4())).unwrap()
+}
+/// Settle `service`'s fee class (all of it when `units` is `None`) as `settler`, under `key`,
+/// through the use case the operator's RPC runs — without draining the relay.
+pub async fn settle_fee_class(e: &Engine, service: &ServiceId, units: Option<Shares>, key: &IdempotencyKey, settler: UserId) -> Result<FeeSettlement, DomainError> {
+	fee_app::settle_fee_shares(
+		&e.settlements,
+		&e.allocations,
+		e.ledger.as_ref(),
+		e.money.as_ref(),
+		&e.nav,
+		&e.redemptions,
+		&e.notify,
+		service.clone(),
+		units,
+		key,
+		settler,
+		now_unix(),
+	)
+	.await
+}
+/// Assess `user`'s position in `service` for the elapsed period, as the sweeper does —
+/// without draining the relay.
+pub async fn assess_period(e: &Engine, user: UserId, service: &ServiceId, now: i64) -> Result<Option<FeeAssessment>, DomainError> {
+	fee_app::assess_position(
+		&e.allocations,
+		&e.policies,
+		&e.accruals,
+		&e.assessments,
+		e.ledger.as_ref(),
+		e.money.as_ref(),
+		&e.nav,
+		&e.notify,
+		user,
+		service.clone(),
+		Trigger::Period,
+		now,
+	)
+	.await
+}
+/// Serializes every test that works this binary's outbox — the one rule production gets
+/// from the relay's advisory lock, restated for a process that runs several relays.
+///
+/// Two ways in, one lock, deliberately. A test that runs
+/// [`Relay::run`](invest_core::infrastructure::relay::Relay::run) or takes the outbox
+/// advisory lock (`acquire_outbox_lock`) needs it because the lock is one per database, so a
+/// sibling doing the same blocks — a driver polling for "the relay applied my row" then times
+/// out while `run` is still queued behind it. A test that only calls the unfenced
+/// `Relay::drain` never touches that lock, but shares the table it drains, and two of a
+/// binary's relays draining at once pick up the same row and both act on it. Two shapes have
+/// been observed. The loser's `saga_steps` insert trips the table's second unique key
+/// (`tb_transfer_id`), which its `ON CONFLICT (event_id, leg)` does not cover; the relay files
+/// that as a transient failure and `drain()` returns early, leaving the calling test's own
+/// rows queued, so it reads a balance the relay has not landed yet (banking#294/#298).
+///
+/// One lock for both, not one per reason: a mutex per reason serializes each class against
+/// itself and neither against the other, so a `run` test and a `drain` test in one binary
+/// would race over the same outbox with both guards held and nothing to show for it. Take it
+/// once per test — `tokio::sync::Mutex` is not reentrant.
+///
+/// Scope: the outbox and its lock live in this binary's own database (see [`database_url`]),
+/// so another binary — even one running at the same time — can never reach them. What remains
+/// to serialize is the tests *inside* one binary, and a `LazyLock` in one process is exactly
+/// that. Production has a single drainer under the advisory lock and needs none of this.
+static OUTBOX: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// True under CI: `CI` is set, non-empty and not `"0"`/`"false"`. GitHub Actions exports
+/// `CI=true`, and the flake's `check-rust` gate does the same.
+fn ci() -> bool {
+	std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
+}
+
+/// The one exit for "an integration service is missing". Locally that is a skip (`None`,
+/// the caller prints its own notice); in CI it is a failure — a green run that executed
+/// zero integration tests is exactly the outcome CI exists to catch (banking#259).
+fn skip_or_fail<T>(reason: &str) -> Option<T> {
+	if ci() {
+		panic!("integration services required in CI: {reason} (or unset CI to skip locally)");
+	}
+	None
+}
 
 /// Provision this binary's database: lock, ensure a migrated template, clone it under this
 /// binary's name, unlock. Returns the clone's URL.
@@ -366,212 +607,8 @@ fn swap_db(url: &str, name: &str) -> String {
 	}
 }
 
-/// A pool on this binary's own, already migrated database (see [`database_url`]), or `None`
-/// when `DATABASE_URL` is unset — the signal every suite uses to skip on a machine without
-/// `nix run .#db`. Under CI the skip becomes a panic. Not cached: each `#[tokio::test]` has
-/// its own runtime, and a pool belongs to the runtime that opened it.
-pub async fn pool() -> Option<PgPool> {
-	let url = database_url().await?;
-	let pool = db::connect(&url).await.expect("connect to Postgres");
-	Some(pool)
-}
-
 fn tigerbeetle_address() -> String {
 	std::env::var("TIGERBEETLE_ADDRESS").unwrap_or_else(|_| "127.0.0.1:3034".to_owned())
-}
-
-/// A ledger over the configured TigerBeetle replica. Connecting is lazy on the
-/// replica's side, so this succeeds even when nothing is listening — call
-/// [`seeded_ledger`] when the test needs a replica that actually answers.
-pub fn ledger_for(pool: &PgPool) -> Arc<dyn Ledger> {
-	let address = tigerbeetle_address();
-	let cluster = std::env::var("TIGERBEETLE_CLUSTER_ID").ok().and_then(|s| s.parse().ok()).unwrap_or(0u128);
-	let tigerbeetle = Arc::new(TigerBeetle::connect(cluster, &address).expect("connect to TigerBeetle"));
-	Arc::new(TbLedger::new(tigerbeetle, pool.clone()))
-}
-
-/// A ledger whose replica answers, or `None` when it is unreachable locally (a panic under
-/// CI). `skipping` names the suite in the skip notice.
-pub async fn reachable_ledger(pool: &PgPool, skipping: &str) -> Option<Arc<dyn Ledger>> {
-	let ledger = ledger_for(pool);
-	if let Err(err) = ledger::probe(ledger.as_ref()).await {
-		let address = tigerbeetle_address();
-		eprintln!("TigerBeetle unreachable at {address} ({err}) — skipping {skipping}");
-		return skip_or_fail(&format!("TigerBeetle unreachable at {address} ({err}) — run `nix run .#tb`"));
-	}
-	Some(ledger)
-}
-
-/// A person concierge told invest about, active, with no permissions — the holder every
-/// issuance names. A fresh id per call, so suites sharing a database never collide.
-pub async fn active_user(users: &PgUsers) -> UserId {
-	let user = UserId::new();
-	users
-		.record(user, &UserStanding { active: true, permissions: None }, Some(&auth_subject(user)))
-		.await
-		.expect("record a user in the projection");
-	user
-}
-
-/// The subject banking names [`active_user`]'s compartments by.
-pub fn auth_subject(user: UserId) -> String {
-	format!("itest-{user}")
-}
-
-/// invest-core's adapters over this binary's database and the TigerBeetle replica, with
-/// banking's cash in the in-memory money ledger — the harness of the suites that drive the
-/// registry, issuance and prices end to end.
-pub struct Engine {
-	pub pool: PgPool,
-	pub allocations: PgAllocations,
-	pub users: PgUsers,
-	pub issuances: PgUnitIssuances,
-	pub positions: PgFundPositions,
-	pub nav: PgNav,
-	pub subscriptions: PgSubscriptions,
-	pub redemptions: PgRedemptions,
-	pub policies: PgFeePolicies,
-	pub changes: PgFeePolicyChanges,
-	pub accruals: PgPositionAccruals,
-	pub assessments: PgFeeAssessments,
-	pub settlements: PgFeeSettlements,
-	pub ledger: Arc<dyn Ledger>,
-	/// Shared with the relay, so a test steering it (a refusal, an outage) steers the sagas.
-	pub money: Arc<InMemoryMoneyLedger>,
-	/// concierge's approvals, where a fee change the owners decide is proposed.
-	pub approvals: InMemoryApprovals,
-	pub relay: Relay,
-	pub notify: Arc<Notify>,
-	/// Held for the test's whole life — declared last so it is released after the relay.
-	_serial: MutexGuard<'static, ()>,
-}
-
-/// An [`Engine`], or `None` where [`pool`] or [`reachable_ledger`] skip; `suite` names the
-/// suite in the skip notice.
-pub async fn engine(suite: &str) -> Option<Engine> {
-	let serial = outbox_serial().await;
-	let pool = pool().await?;
-	let ledger = reachable_ledger(&pool, suite).await?;
-	set_aside_leftovers(&pool).await;
-	forget_money_events(&pool).await;
-	let notify = Arc::new(Notify::new());
-	let money = Arc::new(InMemoryMoneyLedger::new());
-	Some(Engine {
-		allocations: PgAllocations::new(pool.clone()),
-		users: PgUsers::new(pool.clone()),
-		issuances: PgUnitIssuances::new(pool.clone()),
-		positions: PgFundPositions::new(pool.clone()),
-		nav: PgNav::new(pool.clone()),
-		subscriptions: PgSubscriptions::new(pool.clone()),
-		redemptions: PgRedemptions::new(pool.clone(), ledger.clone()),
-		policies: PgFeePolicies::new(pool.clone()),
-		changes: PgFeePolicyChanges::new(pool.clone()),
-		accruals: PgPositionAccruals::new(pool.clone()),
-		assessments: PgFeeAssessments::new(pool.clone()),
-		settlements: PgFeeSettlements::new(pool.clone(), ledger.clone()),
-		relay: Relay::new(pool.clone(), ledger.clone(), money.clone(), notify.clone()),
-		money,
-		approvals: InMemoryApprovals::new(),
-		ledger,
-		notify,
-		pool,
-		_serial: serial,
-	})
-}
-
-impl Engine {
-	/// The money-event consumer over this test's in-memory banking, nudging this relay and
-	/// telling `feed` what it took off a book.
-	pub fn money_events(&self, feed: Arc<BookFeed>) -> MoneyEventsConsumer {
-		MoneyEventsConsumer::new(self.pool.clone(), self.money.clone(), self.money.clone(), self.notify.clone(), feed)
-	}
-
-	/// The ports a change of fee terms borrows, for one call.
-	pub fn fee_policy_ports(&self) -> fee_app::FeePolicyPorts<'_> {
-		fee_app::FeePolicyPorts {
-			policies: &self.policies,
-			changes: &self.changes,
-			allocations: &self.allocations,
-			approvals: &self.approvals,
-			users: &self.users,
-		}
-	}
-
-	/// The dealing ports, borrowed for one call — the wiring behind every fund use case.
-	pub fn fund_ports(&self) -> FundPorts<'_> {
-		FundPorts {
-			allocations: &self.allocations,
-			ledger: self.ledger.as_ref(),
-			money: self.money.as_ref(),
-			nav: &self.nav,
-			relay: &self.notify,
-		}
-	}
-
-	/// The state a gRPC handler runs on, over this harness's database, banking and ledger —
-	/// for the tests that go through a handler and its permission gate.
-	pub fn app_state(&self) -> AppState {
-		let pool = self.pool.clone();
-		AppState {
-			pool: pool.clone(),
-			ledger: self.ledger.clone(),
-			money: self.money.clone(),
-			users: Arc::new(PgUsers::new(pool.clone())),
-			allocations: Arc::new(PgAllocations::new(pool.clone())),
-			issuances: Arc::new(PgUnitIssuances::new(pool.clone())),
-			subscriptions: Arc::new(PgSubscriptions::new(pool.clone())),
-			redemptions: Arc::new(PgRedemptions::new(pool.clone(), self.ledger.clone())),
-			book: Arc::new(PgBook::new(pool.clone())),
-			book_taker_fee_rise: TakerFeeRiseTerms::new(3_600, 25).unwrap(),
-			book_engine: Arc::new(PriceTimeEngine),
-			book_feed: BookFeed::new(),
-			watch_streams: WatchStreams::new(2, Duration::from_secs(60)).unwrap(),
-			fees: FeePorts {
-				policies: Arc::new(PgFeePolicies::new(pool.clone())),
-				changes: Arc::new(PgFeePolicyChanges::new(pool.clone())),
-				approvals: Arc::new(self.approvals.clone()),
-				accruals: Arc::new(PgPositionAccruals::new(pool.clone())),
-				assessments: Arc::new(PgFeeAssessments::new(pool.clone())),
-				settlements: Arc::new(PgFeeSettlements::new(pool.clone(), self.ledger.clone())),
-			},
-			nav: Arc::new(PgNav::new(pool.clone())),
-			positions: Arc::new(PgFundPositions::new(pool)),
-			relay_notify: self.notify.clone(),
-		}
-	}
-}
-
-/// A caller the auth layer would have admitted: an access token for `user`.
-pub fn as_caller<T>(user: UserId, message: T) -> tonic::Request<T> {
-	let mut request = tonic::Request::new(message);
-	request.extensions_mut().insert(Claims {
-		sub: user.raw().to_string(),
-		iss: "test".into(),
-		aud: "invest".into(),
-		exp: u64::MAX,
-		iat: 0,
-		typ: TokenType::Access,
-		jti: None,
-		token_version: 0,
-	});
-	request
-}
-
-/// An operator: an active seat holding `invest:allocation:manage`.
-pub async fn operator(h: &Engine) -> UserId {
-	let user = UserId::new();
-	h.users
-		.record(
-			user,
-			&UserStanding {
-				active: true,
-				permissions: Some(vec![Permission::AllocationManage.as_str().into()]),
-			},
-			None,
-		)
-		.await
-		.unwrap();
-	user
 }
 
 /// Park whatever an earlier test of this binary left in the outbox undrained. Its money
@@ -609,62 +646,6 @@ async fn forget_money_events(pool: &PgPool) {
 		.execute(pool)
 		.await
 		.expect("set aside the redemptions an earlier test left awaiting approval");
-}
-
-/// One mint as an operator or an approval asks for it, in decimal strings.
-pub fn mint_request(service: &ServiceId, holder: UnitHolder, units: &str, cost_basis: Option<&str>, key: &str) -> IssueUnitsRequest {
-	IssueUnitsRequest {
-		service: service.clone(),
-		holder,
-		units: Shares::parse_decimal(units).unwrap(),
-		cost_basis: cost_basis.map(|basis| Usdt::parse_decimal(basis).unwrap()),
-		idempotency_key: IdempotencyKey::parse(key).unwrap(),
-	}
-}
-
-/// A fresh idempotency key — a settlement the test means as new.
-pub fn fresh_key() -> IdempotencyKey {
-	IdempotencyKey::parse(&format!("itest-{}", uuid::Uuid::new_v4())).unwrap()
-}
-
-/// Settle `service`'s fee class (all of it when `units` is `None`) as `settler`, under `key`,
-/// through the use case the operator's RPC runs — without draining the relay.
-pub async fn settle_fee_class(e: &Engine, service: &ServiceId, units: Option<Shares>, key: &IdempotencyKey, settler: UserId) -> Result<FeeSettlement, DomainError> {
-	fee_app::settle_fee_shares(
-		&e.settlements,
-		&e.allocations,
-		e.ledger.as_ref(),
-		e.money.as_ref(),
-		&e.nav,
-		&e.redemptions,
-		&e.notify,
-		service.clone(),
-		units,
-		key,
-		settler,
-		now_unix(),
-	)
-	.await
-}
-
-/// Assess `user`'s position in `service` for the elapsed period, as the sweeper does —
-/// without draining the relay.
-pub async fn assess_period(e: &Engine, user: UserId, service: &ServiceId, now: i64) -> Result<Option<FeeAssessment>, DomainError> {
-	fee_app::assess_position(
-		&e.allocations,
-		&e.policies,
-		&e.accruals,
-		&e.assessments,
-		e.ledger.as_ref(),
-		e.money.as_ref(),
-		&e.nav,
-		&e.notify,
-		user,
-		service.clone(),
-		Trigger::Period,
-		now,
-	)
-	.await
 }
 
 fn now_unix() -> i64 {

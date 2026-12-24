@@ -182,51 +182,6 @@ pub async fn grant_units(
 	mint(ports, issuances, users, request, now_unix).await
 }
 
-/// The shared body of [`issue_units`] and [`grant_units`], once the target has been
-/// admitted: the key, the holder graph, the registry row, the holder, a fresh NAV, the
-/// cap, the backing flip (products only) and the record.
-async fn mint(
-	ports: &FundPorts<'_>,
-	issuances: &dyn UnitIssuanceRepository,
-	users: &dyn UserDirectory,
-	request: IssueUnitsRequest,
-	now_unix: i64,
-) -> Result<UnitIssuanceRecord, DomainError> {
-	let identity = RequestIdentity {
-		service: &request.service,
-		holder: &request.holder,
-		source: IssuanceSource::Mint,
-		units: request.units,
-		idempotency_key: &request.idempotency_key,
-	};
-	if let Some(existing) = issuances.find_by_key(&request.service, &request.idempotency_key).await? {
-		return identity.same_request_or_conflict(existing);
-	}
-	// Pure and first: a holder the graph refuses is refused as such, before any read
-	// could fail for a reason that hides it.
-	request.holder.ensure_may_hold(&request.service)?;
-	let allocation = allocations_app::get(ports.allocations, &request.service).await?;
-	require_holder(ports.allocations, users, &request.holder).await?;
-	let price = funds_app::dealing_nav(ports.nav, ports.ledger, ports.money, &request.service, now_unix).await?;
-	allocation.ensure_capacity(funds_app::issued_units(ports.ledger, &request.service).await?, request.units)?;
-	let issuance = UnitIssuance::issue(
-		UnitIssuanceId::new(),
-		request.service.clone(),
-		request.holder.clone(),
-		request.units,
-		price,
-		request.cost_basis,
-		request.idempotency_key.clone(),
-	)?;
-	// A reserved allocation stays `cash`: its units are backed by the cash on its own
-	// claim (seed capital, settled fees), and a holder is paid out of exactly that —
-	// flipping it would refuse the one exit its holders have (#245).
-	if allocation.backing() == AllocationBacking::Cash && !request.service.is_reserved() {
-		ports.allocations.set_backing(&request.service, AllocationBacking::InKind).await?;
-	}
-	record(ports, issuances, issuance, &identity).await
-}
-
 /// Burn `request.units` of `request.service` out of `request.holder`'s account: `Dr
 /// SharesOutstanding / Cr <holder shares>` by the relay, supply shrinking by exactly
 /// that, no cash moving — the mirror of [`issue_units`], for units that should never
@@ -300,6 +255,71 @@ pub async fn retire_units(
 	)?;
 	record(ports, issuances, issuance, &identity).await
 }
+/// The settled supply of `service` and every holder of it, plus the mints still in
+/// flight. Gated on the allocation existing, like the NAV view: a cap table for a
+/// product no registry entry backs is a cap table for a fund that does not exist.
+///
+/// The holders are summed from the ledger's holding accounts by
+/// [`ownership_app::allocation_ownership`], the one read of who holds an allocation.
+/// The sum is read at one instant per account, so it can differ from
+/// `units_outstanding` by a mint landing mid-scan — a read-only view over a moving
+/// ledger reports both figures and lets the reader compare, rather than failing or
+/// inventing a remainder.
+pub async fn unit_holders(allocations: &dyn AllocationRegistry, ledger: &dyn Ledger, issuances: &dyn UnitIssuanceRepository, service: ServiceId) -> Result<UnitHoldersView, DomainError> {
+	allocations_app::get(allocations, &service).await?;
+	let queued = issuances.queued_mint_units(&service).await?;
+	let ownership = ownership_app::allocation_ownership(ledger, service).await?;
+	Ok(UnitHoldersView {
+		service: ownership.service,
+		units_outstanding: ownership.units_outstanding,
+		holders: ownership.holders,
+		queued_units: queued,
+	})
+}
+/// The shared body of [`issue_units`] and [`grant_units`], once the target has been
+/// admitted: the key, the holder graph, the registry row, the holder, a fresh NAV, the
+/// cap, the backing flip (products only) and the record.
+async fn mint(
+	ports: &FundPorts<'_>,
+	issuances: &dyn UnitIssuanceRepository,
+	users: &dyn UserDirectory,
+	request: IssueUnitsRequest,
+	now_unix: i64,
+) -> Result<UnitIssuanceRecord, DomainError> {
+	let identity = RequestIdentity {
+		service: &request.service,
+		holder: &request.holder,
+		source: IssuanceSource::Mint,
+		units: request.units,
+		idempotency_key: &request.idempotency_key,
+	};
+	if let Some(existing) = issuances.find_by_key(&request.service, &request.idempotency_key).await? {
+		return identity.same_request_or_conflict(existing);
+	}
+	// Pure and first: a holder the graph refuses is refused as such, before any read
+	// could fail for a reason that hides it.
+	request.holder.ensure_may_hold(&request.service)?;
+	let allocation = allocations_app::get(ports.allocations, &request.service).await?;
+	require_holder(ports.allocations, users, &request.holder).await?;
+	let price = funds_app::dealing_nav(ports.nav, ports.ledger, ports.money, &request.service, now_unix).await?;
+	allocation.ensure_capacity(funds_app::issued_units(ports.ledger, &request.service).await?, request.units)?;
+	let issuance = UnitIssuance::issue(
+		UnitIssuanceId::new(),
+		request.service.clone(),
+		request.holder.clone(),
+		request.units,
+		price,
+		request.cost_basis,
+		request.idempotency_key.clone(),
+	)?;
+	// A reserved allocation stays `cash`: its units are backed by the cash on its own
+	// claim (seed capital, settled fees), and a holder is paid out of exactly that —
+	// flipping it would refuse the one exit its holders have (#245).
+	if allocation.backing() == AllocationBacking::Cash && !request.service.is_reserved() {
+		ports.allocations.set_backing(&request.service, AllocationBacking::InKind).await?;
+	}
+	record(ports, issuances, issuance, &identity).await
+}
 
 /// The holder must exist: units minted to a UUID nobody can sign in as are units nobody
 /// can redeem, and units minted to an allocation with no registry row would trip the
@@ -361,26 +381,4 @@ impl RequestIdentity<'_> {
 			)))
 		}
 	}
-}
-
-/// The settled supply of `service` and every holder of it, plus the mints still in
-/// flight. Gated on the allocation existing, like the NAV view: a cap table for a
-/// product no registry entry backs is a cap table for a fund that does not exist.
-///
-/// The holders are summed from the ledger's holding accounts by
-/// [`ownership_app::allocation_ownership`], the one read of who holds an allocation.
-/// The sum is read at one instant per account, so it can differ from
-/// `units_outstanding` by a mint landing mid-scan — a read-only view over a moving
-/// ledger reports both figures and lets the reader compare, rather than failing or
-/// inventing a remainder.
-pub async fn unit_holders(allocations: &dyn AllocationRegistry, ledger: &dyn Ledger, issuances: &dyn UnitIssuanceRepository, service: ServiceId) -> Result<UnitHoldersView, DomainError> {
-	allocations_app::get(allocations, &service).await?;
-	let queued = issuances.queued_mint_units(&service).await?;
-	let ownership = ownership_app::allocation_ownership(ledger, service).await?;
-	Ok(UnitHoldersView {
-		service: ownership.service,
-		units_outstanding: ownership.units_outstanding,
-		holders: ownership.holders,
-		queued_units: queued,
-	})
 }

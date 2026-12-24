@@ -27,6 +27,9 @@ use tracing::{error, info, warn};
 use super::ConciergeStreamsConfig;
 use crate::ports::catalog::{CatalogPublisher, FieldType, KindLevel, KindSpec, PublishError, ScopeCatalog, ScopeCatalogPublisher};
 
+/// The first wait after a failed attempt; doubled per failure up to [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
 pub struct ClientCatalogPublisher {
 	client: ConciergeClient,
 }
@@ -67,14 +70,6 @@ impl CatalogPublisher for ClientCatalogPublisher {
 	}
 }
 
-fn publish_error(err: ConciergeError) -> PublishError {
-	if err.is_transient() {
-		PublishError::Unavailable(err.to_string())
-	} else {
-		PublishError::Refused(err.to_string())
-	}
-}
-
 pub struct ClientScopeCatalogPublisher {
 	client: ConciergeClient,
 	/// `GetScopeCatalog` has no wrapper in `evconcierge_client`; the stub, with the same
@@ -83,7 +78,6 @@ pub struct ClientScopeCatalogPublisher {
 	client_id: AsciiMetadataValue,
 	bearer: AsciiMetadataValue,
 }
-
 impl ClientScopeCatalogPublisher {
 	/// Over the same credential as the permission catalog: `ScopeCatalogService` resolves
 	/// the namespace from the client, so nothing new is configured.
@@ -102,6 +96,47 @@ impl ClientScopeCatalogPublisher {
 			client_id,
 			bearer,
 		})
+	}
+}
+
+/// What [`publish_at_boot`] ended with.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Published {
+	Done,
+	/// concierge refused it; retrying the same catalog cannot change the answer.
+	Refused,
+	/// Shutdown came first.
+	Cancelled,
+}
+/// Publish `catalog` at `version`, retrying while concierge is unreachable — with backoff,
+/// for as long as it takes: until it lands, an `invest:admin` grant holds nothing. A
+/// refusal is logged and not retried. Publishing the same catalog again is a no-op on
+/// concierge's side, so every boot of every replica does it.
+pub async fn publish_at_boot(publisher: &dyn CatalogPublisher, catalog: &PermissionCatalog, version: u64, shutdown: &CancellationToken) -> Published {
+	retry_publish("permission catalog", "invest:* seats resolve against the last one it stored", version, shutdown, || {
+		publisher.publish(catalog, version)
+	})
+	.await
+}
+/// The scope catalog, the same way: until it lands concierge refuses an `invest:*` proposal
+/// and an emit on an `invest:*` topic, and a refusal leaves the last stored catalog in force.
+/// Once it lands, the catalog is read back: a concierge older than v0.21.0 stores a required
+/// topic as an ordinary one, and members could then switch the holders' fee notice off.
+pub async fn publish_scope_at_boot(publisher: &dyn ScopeCatalogPublisher, catalog: &ScopeCatalog, version: u64, shutdown: &CancellationToken) -> Published {
+	let published = retry_publish("scope catalog", "invest topics and kinds stay as the last one it stored", version, shutdown, || {
+		publisher.publish(catalog, version)
+	})
+	.await;
+	if published == Published::Done {
+		check_required(publisher, catalog).await;
+	}
+	published
+}
+fn publish_error(err: ConciergeError) -> PublishError {
+	if err.is_transient() {
+		PublishError::Unavailable(err.to_string())
+	} else {
+		PublishError::Refused(err.to_string())
 	}
 }
 
@@ -168,46 +203,6 @@ fn kind_spec(spec: &KindSpec) -> ApprovalKindSpec {
 	}
 }
 
-/// The first wait after a failed attempt; doubled per failure up to [`MAX_BACKOFF`].
-const FIRST_BACKOFF: Duration = Duration::from_secs(1);
-const MAX_BACKOFF: Duration = Duration::from_secs(300);
-
-/// What [`publish_at_boot`] ended with.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Published {
-	Done,
-	/// concierge refused it; retrying the same catalog cannot change the answer.
-	Refused,
-	/// Shutdown came first.
-	Cancelled,
-}
-
-/// Publish `catalog` at `version`, retrying while concierge is unreachable — with backoff,
-/// for as long as it takes: until it lands, an `invest:admin` grant holds nothing. A
-/// refusal is logged and not retried. Publishing the same catalog again is a no-op on
-/// concierge's side, so every boot of every replica does it.
-pub async fn publish_at_boot(publisher: &dyn CatalogPublisher, catalog: &PermissionCatalog, version: u64, shutdown: &CancellationToken) -> Published {
-	retry_publish("permission catalog", "invest:* seats resolve against the last one it stored", version, shutdown, || {
-		publisher.publish(catalog, version)
-	})
-	.await
-}
-
-/// The scope catalog, the same way: until it lands concierge refuses an `invest:*` proposal
-/// and an emit on an `invest:*` topic, and a refusal leaves the last stored catalog in force.
-/// Once it lands, the catalog is read back: a concierge older than v0.21.0 stores a required
-/// topic as an ordinary one, and members could then switch the holders' fee notice off.
-pub async fn publish_scope_at_boot(publisher: &dyn ScopeCatalogPublisher, catalog: &ScopeCatalog, version: u64, shutdown: &CancellationToken) -> Published {
-	let published = retry_publish("scope catalog", "invest topics and kinds stay as the last one it stored", version, shutdown, || {
-		publisher.publish(catalog, version)
-	})
-	.await;
-	if published == Published::Done {
-		check_required(publisher, catalog).await;
-	}
-	published
-}
-
 /// Warn when a topic the catalog requires is not required in the catalog concierge holds.
 /// Only a warning: the notices still go out, and one a member switched off is given up on.
 async fn check_required(publisher: &dyn ScopeCatalogPublisher, catalog: &ScopeCatalog) {
@@ -262,6 +257,8 @@ where
 
 #[cfg(test)]
 mod tests {
+	use std::collections::BTreeSet;
+
 	use invest_domain::authz::CatalogAlias;
 
 	use super::*;
@@ -398,7 +395,7 @@ mod tests {
 			assert!(key_ok(rest), "{}", kind.name);
 			assert!(text_ok(kind.label, 80) && text_ok(kind.description, 500), "{}", kind.name);
 			assert!(kind.fields.len() <= 16, "{}", kind.name);
-			let mut seen = std::collections::BTreeSet::new();
+			let mut seen = BTreeSet::new();
 			for field in &kind.fields {
 				assert!(key_ok(field.key) && seen.insert(field.key), "{} field {}", kind.name, field.key);
 				assert!(text_ok(field.label, 60), "{} field {}", kind.name, field.key);
@@ -416,7 +413,7 @@ mod tests {
 		// concierge's rules on topics (SCOPES-AND-APPROVALS §6, scopes.proto), checked here
 		// so a bad constant fails a test and not the boot-time publication.
 		let catalog = ScopeCatalog::invest();
-		let mut seen = std::collections::BTreeSet::new();
+		let mut seen = BTreeSet::new();
 		for t in &catalog.topics {
 			let rest = t.topic.strip_prefix("invest:").unwrap_or_else(|| panic!("{} is outside the invest namespace", t.topic));
 			let segment_ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');

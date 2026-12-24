@@ -42,6 +42,7 @@ const REAUTH_REQUIRED: &str = "reauth_required:";
 /// unknown or ended session) — unlike one about invest's own credential.
 const INVALID_USER_TOKEN: &str = "invalid user token";
 
+const UNCONFIGURED: &str = "no concierge is configured (CONCIERGE_GRPC_ADDR unset), so the owners cannot be asked";
 pub struct ConciergeApprovals {
 	client: ApprovalExecutionServiceClient<Channel>,
 	client_id: AsciiMetadataValue,
@@ -72,6 +73,10 @@ impl ConciergeApprovals {
 	}
 }
 
+/// No concierge configured: nothing can be proposed. A change the owners decide is refused
+/// at once (closed `rejected`, FAILED_PRECONDITION to the operator) rather than left waiting
+/// for an approval nobody can open. The approvals round does not run without concierge.
+pub struct UnconfiguredApprovals;
 /// Which failures a retry of the same call can cure. A refusal of the request itself is for
 /// good; RESOURCE_EXHAUSTED is concierge's cap on live proposals in one scope.
 /// UNAUTHENTICATED and UNIMPLEMENTED are configuration (a wrong secret, a concierge without
@@ -223,13 +228,6 @@ impl Approvals for ConciergeApprovals {
 		view(approval)
 	}
 }
-
-/// No concierge configured: nothing can be proposed. A change the owners decide is refused
-/// at once (closed `rejected`, FAILED_PRECONDITION to the operator) rather than left waiting
-/// for an approval nobody can open. The approvals round does not run without concierge.
-pub struct UnconfiguredApprovals;
-
-const UNCONFIGURED: &str = "no concierge is configured (CONCIERGE_GRPC_ADDR unset), so the owners cannot be asked";
 
 #[async_trait]
 impl Approvals for UnconfiguredApprovals {

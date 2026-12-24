@@ -40,21 +40,28 @@ use crate::{
 	users::UserId,
 };
 
+/// The longest accepted client order id.
+pub const MAX_CLIENT_ORDER_ID_LEN: usize = 64;
+/// One hundred percent, in basis points — the denominator of every `_bps` field.
+pub const BPS_DENOMINATOR: u128 = 10_000;
 /// A unique order id (UUID). Minted by the application layer.
 pub type OrderId = Id<OrderTag>;
+/// A unique trade id (UUID). Minted by the persistence adapter as the fill is recorded.
+pub type TradeId = Id<TradeTag>;
+/// The matching seam. Pure: no clock, no I/O, no ledger — the adapter runs it under the
+/// book's write lock and persists what it returns. Replace the implementation to change
+/// how the book matches; nothing about escrow, settlement or persistence moves with it.
+pub trait MatchingEngine: Send + Sync {
+	/// Match `incoming` against `resting`, the opposite side best first. `policy` is
+	/// available for engines that price or size differently; [`PriceTimeEngine`] has
+	/// already had both checked upstream and ignores it.
+	fn match_order(&self, incoming: &IncomingOrder, resting: &[RestingOrder], policy: &BookPolicy) -> Result<MatchOutcome, Rejection>;
+}
 /// Phantom tag making [`OrderId`] a distinct, incompatible identity type.
 pub struct OrderTag;
 
-/// A unique trade id (UUID). Minted by the persistence adapter as the fill is recorded.
-pub type TradeId = Id<TradeTag>;
 /// Phantom tag making [`TradeId`] a distinct, incompatible identity type.
 pub struct TradeTag;
-
-/// The longest accepted client order id.
-pub const MAX_CLIENT_ORDER_ID_LEN: usize = 64;
-
-/// One hundred percent, in basis points — the denominator of every `_bps` field.
-pub const BPS_DENOMINATOR: u128 = 10_000;
 
 /// The caller's own idempotency key for one order, unique per user. Trimmed, 1..=64
 /// chars — the same shape as an issuance's key, for the same reason: a client retrying
@@ -450,7 +457,7 @@ impl BookPolicy {
 	/// grid admits every price and every size and would make "aligned" meaningless.
 	/// A rise is not bound by this constructor: the fee a request names is judged against
 	/// the live one by [`TakerFeeRiseTerms::plan`], and only a cut or no change binds at once.
-	pub fn new(book_open: bool, taker_fee_bps: u32, price_tick: Price, lot_size: Shares, market_slippage_bps: u32, allow_unbacked_trading: bool) -> Result<Self, DomainError> {
+	pub fn try_new(book_open: bool, taker_fee_bps: u32, price_tick: Price, lot_size: Shares, market_slippage_bps: u32, allow_unbacked_trading: bool) -> Result<Self, DomainError> {
 		if taker_fee_bps > Self::MAX_TAKER_FEE_BPS {
 			return Err(DomainError::Validation(format!("taker fee must be at most {} bps", Self::MAX_TAKER_FEE_BPS)));
 		}
@@ -509,7 +516,7 @@ impl BookPolicy {
 	/// The same terms under another taker fee — how a request that raises the fee is
 	/// written down with the fee still in force, while the rise itself waits out its notice.
 	pub fn with_taker_fee_bps(&self, taker_fee_bps: u32) -> Result<Self, DomainError> {
-		Self::new(
+		Self::try_new(
 			self.book_open,
 			taker_fee_bps,
 			self.price_tick,
@@ -592,24 +599,11 @@ impl BookPolicy {
 /// [`BookPolicy::MAX_TAKER_FEE_BPS`] in a single unannounced step: it waits `delay_secs`
 /// (holders are told in that time) and may add at most `ceiling_bps` to the fee in force.
 /// A cut is not paced — traders only gain by it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub struct TakerFeeRiseTerms {
-	delay_secs: i64,
-	ceiling_bps: u32,
+	delay_secs: i64 = Self::DEFAULT_DELAY_SECS,
+	ceiling_bps: u32 = Self::DEFAULT_CEILING_BPS,
 }
-
-/// What a request's taker fee does to the one in force.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TakerFeeMove {
-	/// The same fee: nothing is scheduled and nothing pending is touched.
-	Unchanged,
-	/// A lower fee, bound at once. It also withdraws a pending rise: the operator has since
-	/// decided the other way, and the rise's notices must not outlive that.
-	Cut,
-	/// A higher fee, bound at `effective_from_unix` and not before.
-	Rise { effective_from_unix: i64 },
-}
-
 impl TakerFeeRiseTerms {
 	/// +0.25 % per rise: a quarter of the hard cap, so reaching the cap takes four notices
 	/// of a day each, and no single step is more than a trader can shrug off.
@@ -619,7 +613,7 @@ impl TakerFeeRiseTerms {
 
 	/// A zero delay is no notice and a zero ceiling forbids every rise; a ceiling above the
 	/// hard cap would be a limit that never binds.
-	pub fn new(delay_secs: i64, ceiling_bps: u32) -> Result<Self, DomainError> {
+	pub fn try_new(delay_secs: i64, ceiling_bps: u32) -> Result<Self, DomainError> {
 		if delay_secs < 1 {
 			return Err(DomainError::Validation("the taker-fee rise delay must be at least one second".into()));
 		}
@@ -662,13 +656,16 @@ impl TakerFeeRiseTerms {
 	}
 }
 
-impl Default for TakerFeeRiseTerms {
-	fn default() -> Self {
-		Self {
-			delay_secs: Self::DEFAULT_DELAY_SECS,
-			ceiling_bps: Self::DEFAULT_CEILING_BPS,
-		}
-	}
+/// What a request's taker fee does to the one in force.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TakerFeeMove {
+	/// The same fee: nothing is scheduled and nothing pending is touched.
+	Unchanged,
+	/// A lower fee, bound at once. It also withdraws a pending rise: the operator has since
+	/// decided the other way, and the rise's notices must not outlive that.
+	Cut,
+	/// A higher fee, bound at `effective_from_unix` and not before.
+	Rise { effective_from_unix: i64 },
 }
 
 impl Default for BookPolicy {
@@ -1018,16 +1015,6 @@ pub struct MatchOutcome {
 	pub rests: bool,
 }
 
-/// The matching seam. Pure: no clock, no I/O, no ledger — the adapter runs it under the
-/// book's write lock and persists what it returns. Replace the implementation to change
-/// how the book matches; nothing about escrow, settlement or persistence moves with it.
-pub trait MatchingEngine: Send + Sync {
-	/// Match `incoming` against `resting`, the opposite side best first. `policy` is
-	/// available for engines that price or size differently; [`PriceTimeEngine`] has
-	/// already had both checked upstream and ignores it.
-	fn match_order(&self, incoming: &IncomingOrder, resting: &[RestingOrder], policy: &BookPolicy) -> Result<MatchOutcome, Rejection>;
-}
-
 /// Strict price-time priority: walk the opposite side best first, fill at each maker's
 /// price while it crosses the incoming limit, stop at the first that does not.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1168,7 +1155,7 @@ mod tests {
 	}
 
 	fn open_policy(fee_bps: u32) -> BookPolicy {
-		BookPolicy::new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap()
+		BookPolicy::try_new(true, fee_bps, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, false).unwrap()
 	}
 
 	fn incoming(user: UserId, side: Side, tif: Tif, at: &str, size: &str) -> IncomingOrder {
@@ -1234,14 +1221,14 @@ mod tests {
 
 	#[test]
 	fn a_taker_fee_rise_waits_a_cut_does_not_and_a_step_has_a_ceiling() {
-		let terms = TakerFeeRiseTerms::new(100, 25).unwrap();
+		let terms = TakerFeeRiseTerms::try_new(100, 25).unwrap();
 		assert_eq!(terms.plan(10, 10, 1_000).unwrap(), TakerFeeMove::Unchanged);
 		assert_eq!(terms.plan(10, 0, 1_000).unwrap(), TakerFeeMove::Cut);
 		assert_eq!(terms.plan(10, 35, 1_000).unwrap(), TakerFeeMove::Rise { effective_from_unix: 1_100 });
 		assert!(terms.plan(10, 36, 1_000).is_err(), "26 bps in one step is over the ceiling");
-		assert!(TakerFeeRiseTerms::new(0, 25).is_err(), "no delay is no notice");
-		assert!(TakerFeeRiseTerms::new(1, 0).is_err());
-		assert!(TakerFeeRiseTerms::new(1, BookPolicy::MAX_TAKER_FEE_BPS + 1).is_err());
+		assert!(TakerFeeRiseTerms::try_new(0, 25).is_err(), "no delay is no notice");
+		assert!(TakerFeeRiseTerms::try_new(1, 0).is_err());
+		assert!(TakerFeeRiseTerms::try_new(1, BookPolicy::MAX_TAKER_FEE_BPS + 1).is_err());
 		assert_eq!(TakerFeeRiseTerms::default().delay_secs(), 86_400);
 	}
 
@@ -1266,21 +1253,21 @@ mod tests {
 
 	#[test]
 	fn policy_terms_are_bounded() {
-		assert!(BookPolicy::new(true, BookPolicy::MAX_TAKER_FEE_BPS, price("0.01"), shares("1"), 0, false).is_ok());
+		assert!(BookPolicy::try_new(true, BookPolicy::MAX_TAKER_FEE_BPS, price("0.01"), shares("1"), 0, false).is_ok());
 		assert!(
-			BookPolicy::new(true, BookPolicy::MAX_TAKER_FEE_BPS + 1, price("0.01"), shares("1"), 0, false).is_err(),
+			BookPolicy::try_new(true, BookPolicy::MAX_TAKER_FEE_BPS + 1, price("0.01"), shares("1"), 0, false).is_err(),
 			"a fee above 1% is refused"
 		);
 		assert!(
-			BookPolicy::new(true, 10_000, price("0.01"), shares("1"), 0, false).is_err(),
+			BookPolicy::try_new(true, 10_000, price("0.01"), shares("1"), 0, false).is_err(),
 			"a fee of the whole trade is refused"
 		);
-		assert!(BookPolicy::new(true, 0, price("0.01"), shares("1"), 10_001, false).is_err(), "slippage above 100% is refused");
+		assert!(BookPolicy::try_new(true, 0, price("0.01"), shares("1"), 10_001, false).is_err(), "slippage above 100% is refused");
 		assert!(
-			BookPolicy::new(true, 0, Price::from_base_units(0), shares("1"), 0, false).is_err(),
+			BookPolicy::try_new(true, 0, Price::from_base_units(0), shares("1"), 0, false).is_err(),
 			"a zero tick admits every price"
 		);
-		assert!(BookPolicy::new(true, 0, price("0.01"), Shares::ZERO, 0, false).is_err(), "a zero lot admits every size");
+		assert!(BookPolicy::try_new(true, 0, price("0.01"), Shares::ZERO, 0, false).is_err(), "a zero lot admits every size");
 	}
 
 	#[test]
@@ -1295,13 +1282,13 @@ mod tests {
 			"got {err:?}"
 		);
 
-		let acknowledged = BookPolicy::new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+		let acknowledged = BookPolicy::try_new(true, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 		assert!(acknowledged.allow_unbacked_trading());
 		acknowledged.ensure_tradable_for(&svc(), AllocationBacking::InKind).expect("acknowledged, so it trades");
 		acknowledged.ensure_tradable_for(&svc(), AllocationBacking::Cash).expect("the flag is harmless on a cash product");
 
 		// A closed book is closed whatever the backing and whatever was acknowledged.
-		let closed = BookPolicy::new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
+		let closed = BookPolicy::try_new(false, 0, BookPolicy::DEFAULT_PRICE_TICK, BookPolicy::DEFAULT_LOT_SIZE, 500, true).unwrap();
 		for backing in [AllocationBacking::Cash, AllocationBacking::InKind] {
 			let err = closed.ensure_tradable_for(&svc(), backing).unwrap_err();
 			assert!(matches!(err, DomainError::Precondition(ref m) if m.contains("closed")), "got {err:?}");
@@ -1351,7 +1338,7 @@ mod tests {
 		assert_eq!(policy.market_limit(Side::Buy, price("1.03")).unwrap(), price("1.09"));
 		assert_eq!(policy.market_limit(Side::Sell, price("1.03")).unwrap(), price("0.97"));
 		// Full slippage on a sell rounds to nothing — refused, never sold for zero.
-		let all_the_way = BookPolicy::new(true, 0, price("0.01"), shares("1"), 10_000, false).unwrap();
+		let all_the_way = BookPolicy::try_new(true, 0, price("0.01"), shares("1"), 10_000, false).unwrap();
 		assert!(all_the_way.market_limit(Side::Sell, price("1")).is_err());
 	}
 

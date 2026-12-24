@@ -36,6 +36,10 @@ mod common;
 /// Slack for the second or two between a test's `now()` and the one the write path stamps.
 const CLOCK_SLACK: i64 = 30;
 
+const REASON: &str = "the new mandate costs more to run";
+/// The requester's freshly confirmed token, as the BFF forwards it. Opaque here: concierge is
+/// the one that verifies it.
+const PROOF: &str = "requester-invest-token";
 type Harness = common::Engine;
 
 /// The engine, with the owner changes earlier tests of this binary left waiting closed: each
@@ -72,14 +76,8 @@ fn now() -> i64 {
 
 /// The house terms with the management rate raised past the envelope — the owners' to carry.
 fn dearer() -> FeePolicy {
-	FeePolicy::new(300, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
+	FeePolicy::try_new(300, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap()
 }
-
-const REASON: &str = "the new mandate costs more to run";
-
-/// The requester's freshly confirmed token, as the BFF forwards it. Opaque here: concierge is
-/// the one that verifies it.
-const PROOF: &str = "requester-invest-token";
 
 async fn open_fund(h: &Harness) -> ServiceId {
 	let service = ServiceId::parse(&format!("fpa-{}", Uuid::new_v4())).unwrap();
@@ -222,7 +220,7 @@ async fn an_owner_change_without_the_requesters_proof_is_refused_before_it_is_wr
 	assert!(h.changes.pending(&service).await.unwrap().is_none(), "nothing was recorded");
 	assert_eq!(h.changes.list(&service).await.unwrap().len(), 1, "only the installed terms are on record");
 	assert!(h.approvals.proposals().is_empty() && h.approvals.proofs().is_empty(), "nothing was proposed");
-	let cheaper = FeePolicy::new(100, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
+	let cheaper = FeePolicy::try_new(100, 2_000, 0, ManagementBasis::InvestedCapital, CrystallizationPeriod::Annual).unwrap();
 	assert_eq!(schedule_with(&h, UserId::new(), &service, cheaper, None).await.unwrap().state, FeePolicyChangeState::Scheduled);
 }
 

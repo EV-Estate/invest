@@ -170,7 +170,7 @@ impl MoneyKey {
 pub struct SubjectRef(String);
 
 impl SubjectRef {
-	pub fn new(kind: &str, id: uuid::Uuid) -> Result<Self, DomainError> {
+	pub fn try_new(kind: &str, id: uuid::Uuid) -> Result<Self, DomainError> {
 		let mut bytes = kind.bytes();
 		let kind_ok = bytes.next().is_some_and(|b| b.is_ascii_lowercase()) && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
 		if !kind_ok {
@@ -542,10 +542,10 @@ mod tests {
 	#[test]
 	fn a_subject_ref_is_a_type_and_a_lowercase_uuid() {
 		let id = uuid::Uuid::from_u128(0x4f0c_aaaa_bbbb_cccc_dddd_eeee_ffff_0000);
-		let subject = SubjectRef::new("subscription", id).unwrap();
+		let subject = SubjectRef::try_new("subscription", id).unwrap();
 		assert_eq!(subject.as_str(), "subscription:4f0caaaa-bbbb-cccc-dddd-eeeeffff0000");
-		assert!(SubjectRef::new("Subscription", id).is_err());
-		assert!(SubjectRef::new("", id).is_err());
+		assert!(SubjectRef::try_new("Subscription", id).is_err());
+		assert!(SubjectRef::try_new("", id).is_err());
 	}
 
 	#[test]
