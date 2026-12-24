@@ -78,7 +78,7 @@ export function SubscribePanel({ service, nav }: { service: string; nav: FundNav
         )}
         {!!error && (
           <Panel key="error" from="bottom">
-            <Alert variant="destructive">
+            <Alert tone="error">
               <TriangleAlert className="size-4" />
               <AlertTitle>{t("invest.subscribeFailed", "Subscription failed")}</AlertTitle>
               <AlertDescription>{errorMessage(error, t)}</AlertDescription>
@@ -132,7 +132,7 @@ function SubscriptionReceipt({ subscription }: { subscription: Subscription }) {
       );
     case "failed":
       return (
-        <Alert variant="destructive">
+        <Alert tone="error">
           <TriangleAlert className="size-4" />
           <AlertTitle>{t("invest.subscribeFailed", "Subscription failed")}</AlertTitle>
           <AlertDescription className="space-y-1">

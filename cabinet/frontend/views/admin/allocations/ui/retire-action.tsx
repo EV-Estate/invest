@@ -111,7 +111,7 @@ export function RetireAction({ allocation }: { allocation: Allocation }) {
       )}
       {last && <IssuanceResult outcome={last} kind="retire" />}
       {error && (
-        <Alert variant="destructive">
+        <Alert tone="error">
           <TriangleAlert className="size-4" />
           <AlertDescription>{error}</AlertDescription>
         </Alert>

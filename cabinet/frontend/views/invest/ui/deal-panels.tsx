@@ -74,7 +74,7 @@ export function RedeemPanel({ service, position, nav, inKind = false }: { servic
         )}
         {!!error && (
           <Panel key="error" from="bottom">
-            <Alert variant="destructive">
+            <Alert tone="error">
               <TriangleAlert className="size-4" />
               <AlertTitle>{t("invest.redeemFailed", "Redemption failed")}</AlertTitle>
               <AlertDescription>{errorMessage(error, t)}</AlertDescription>

@@ -7,7 +7,7 @@
 
 import type { Translate } from "@evinvest/i18n";
 import { useT } from "@evinvest/i18n/react";
-import { Badge } from "@evinvest/uikit";
+import { Badge, type Tone } from "@evinvest/uikit";
 
 import type { AllocationBacking } from "@/shared/contracts/admin";
 import { cn } from "@/shared/lib/cn";
@@ -26,9 +26,9 @@ const hints = (t: Translate): Record<AllocationBacking, string> => ({
 });
 
 // Amber, like `closed`: a fact about how the product exits, not a fault.
-const TONE: Record<AllocationBacking, string> = {
-  cash: "border-border text-ink-soft",
-  in_kind: "border-accent-warn/40 text-accent-warn",
+const TONE: Record<AllocationBacking, Tone> = {
+  cash: "neutral",
+  in_kind: "warn",
 };
 
 export function BackingBadge({ backing, verbose, className }: { backing: AllocationBacking; verbose?: boolean; className?: string }) {
@@ -36,7 +36,7 @@ export function BackingBadge({ backing, verbose, className }: { backing: Allocat
   if (!verbose && backing === "cash") return null;
   return (
     // i18n-max: 12 — a chip beside the state cell.
-    <Badge variant="outline" className={cn("whitespace-nowrap", TONE[backing], className)} title={wordFor(hints(t), backing)}>
+    <Badge tone={TONE[backing]} className={cn("whitespace-nowrap", TONE[backing] === "neutral" && "text-ink-soft", className)} title={wordFor(hints(t), backing)}>
       {wordFor(labels(t), backing) ?? backing}
     </Badge>
   );

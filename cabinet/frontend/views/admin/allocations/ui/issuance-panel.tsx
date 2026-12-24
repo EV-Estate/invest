@@ -66,7 +66,7 @@ export function IssuancePanel({ allocation, onClose, className }: { allocation: 
         <PanelHeader allocation={allocation} onClose={onClose} />
 
         {error && (
-          <Alert variant="destructive">
+          <Alert tone="error">
             <TriangleAlert className="size-4" />
             <AlertDescription>{error}</AlertDescription>
           </Alert>

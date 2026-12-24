@@ -77,17 +77,17 @@ export function ProductBadges({ closed, locked, stale }: { closed: boolean; lock
   return (
     <div className="flex flex-wrap items-center gap-2">
       {closed && (
-        <Badge variant="outline" className="gap-1 border-accent-warn/40 text-accent-warn">
+        <Badge tone="warn" className="gap-1">
           {t("invest.badge.redeemOnly", "Redeem only")}
         </Badge>
       )}
       {locked && (
-        <Badge variant="outline" className="gap-1 border-border text-ink-soft">
+        <Badge className="gap-1 text-ink-soft">
           <Lock className="size-3" /> {t("invest.badge.locked", "Locked")}
         </Badge>
       )}
       {stale && (
-        <Badge variant="outline" className="gap-1 border-accent-warn/40 text-accent-warn">
+        <Badge tone="warn" className="gap-1">
           <Clock className="size-3" /> {t("invest.badge.staleNav", "Stale NAV")}
           <TipAnchor anchor="invest.position.stale-nav" />
         </Badge>

@@ -114,7 +114,7 @@ export function ResourceError({ message, error, variant = "inline", title, onRet
   if (variant === "alert") {
     return (
       <StaggerItem className={className}>
-        <Alert variant="destructive">
+        <Alert tone="error">
           <TriangleAlert className="size-4" />
           {title && <AlertTitle>{title}</AlertTitle>}
           <AlertDescription>{text}</AlertDescription>

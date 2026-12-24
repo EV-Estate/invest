@@ -71,7 +71,7 @@ export function OrderOutcome({ outcome }: { outcome: Outcome }) {
     const args = { filled: formatUnits(order.filled, locale), size: formatUnits(order.size, locale), avg: formatUsdt(order.avg_fill_price, locale), reason: order.reject_reason ?? "" };
     return (
       <div className="px-3 pb-3">
-        <Alert variant={placed === "rejected" ? "destructive" : undefined}>
+        <Alert tone={placed === "rejected" ? "error" : "neutral"}>
           {placed === "resting" ? <Clock className="size-4" /> : <CheckCircle2 className="size-4" />}
           <AlertTitle>{stateLabel ?? (order.state ?? "")}</AlertTitle>
           <AlertDescription>{placedWords(t, args)[placed]}</AlertDescription>
@@ -86,7 +86,7 @@ export function OrderOutcome({ outcome }: { outcome: Outcome }) {
   const title = refused ? t("trade.form.refusedTitle", "Order refused") : status === 409 ? t("trade.form.duplicateTitle", "Already submitted") : t("trade.form.failedTitle", "Order failed");
   return (
     <div className="px-3 pb-3">
-      <Alert variant="destructive">
+      <Alert tone="error">
         <TriangleAlert className="size-4" />
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>

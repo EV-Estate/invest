@@ -79,12 +79,12 @@ export function Chevron({ className }: { className?: string }) {
 
 const PILL_TONE = {
   // The brand highlight — a fact worth a glance ("Connected", "This device"), not a verdict.
-  accent: "bg-primary-ink/15 text-primary-ink",
-  pending: "bg-accent-warn/15 text-accent-warn",
-  neutral: "bg-ink/5 text-ink-soft",
+  accent: "primary",
+  pending: "warn",
+  neutral: "neutral",
   // The gain/loss pair (AGENTS.md § design), for a state that is a verdict rather than a wait.
-  success: "bg-positive/15 text-positive",
-  error: "bg-accent-error/15 text-accent-error",
+  success: "positive",
+  error: "error",
 } as const;
 
 export type PillTone = keyof typeof PILL_TONE;
@@ -92,7 +92,7 @@ export type PillTone = keyof typeof PILL_TONE;
 /** uikit's `Badge` in the pill silhouette these surfaces use — it sizes the icon too. */
 export function Pill({ tone = "accent", icon: Icon, className, children }: { tone?: PillTone; icon?: LucideIcon; className?: string; children: ReactNode }) {
   return (
-    <Badge className={cn("rounded-full font-semibold", PILL_TONE[tone], className)}>
+    <Badge tone={PILL_TONE[tone]} className={cn("rounded-full font-semibold", tone === "neutral" && "text-ink-soft", className)}>
       {Icon && <Icon aria-hidden />}
       {children}
     </Badge>

@@ -81,7 +81,7 @@ export function PendingCard({ change, current, onCancelled }: { change: FeePolic
       <CardContent className="space-y-3 py-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <p className="text-sm font-semibold">{t("admin.fees.pendingTitle", "Change on its way")}</p>
-          <Badge variant="outline" className={cn("shrink-0", changeStateTone(change.state))}>
+          <Badge tone={changeStateTone(change.state)} className={cn("shrink-0", changeStateTone(change.state) === "neutral" && "text-ink-soft")}>
             {changeStateLabel(change.state, t)}
           </Badge>
         </div>
@@ -103,7 +103,7 @@ export function PendingCard({ change, current, onCancelled }: { change: FeePolic
         {problem && <p className="text-xs text-accent-error">{problem}</p>}
 
         {confirming ? (
-          <Alert variant="destructive" role="status">
+          <Alert tone="error" role="status">
             <AlertDescription className="gap-3">
               <p className="text-sm leading-relaxed">{(awaiting ? t("admin.fees.cancelWarningWithdraws", "Cancelling withdraws the change and its proposal from the owners' approvals. The votes given so far stop counting, and a new request starts a new vote.") : t("admin.fees.cancelWarning", "Cancelling withdraws the change. The fund keeps its current terms, and the holders who were notified will not see the new ones."))}</p>
               <div className="flex flex-col gap-2.5 sm:flex-row">

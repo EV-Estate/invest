@@ -2,6 +2,7 @@
 // the caller's `t`, the contract `views/admin/lib/format.ts` follows.
 
 import type { Translate } from "@evinvest/i18n";
+import type { Tone } from "@evinvest/uikit";
 
 import { basisLabel, crystallizationLabel, type FeeTermsLike } from "@/shared/lib/fee-terms";
 import { pct } from "@/shared/lib/rate";
@@ -38,12 +39,12 @@ export function triggerLabel(trigger: string | undefined, t: Translate): string 
   return wordFor(triggerWords(t), trigger) ?? (trigger || "—");
 }
 
-/** Token classes for a state pill. Neutral unless the state carries real news. */
-export function changeStateTone(state: string | undefined): string {
-  if (state === "active") return "text-positive";
-  if (state === "scheduled" || state === "awaiting_consilium") return "text-accent-debug";
-  if (state === "rejected") return "text-accent-error";
-  return "text-ink-soft";
+/** Badge tone for a state pill. Neutral unless the state carries real news. */
+export function changeStateTone(state: string | undefined): Tone {
+  if (state === "active") return "positive";
+  if (state === "scheduled" || state === "awaiting_consilium") return "primary";
+  if (state === "rejected") return "error";
+  return "neutral";
 }
 
 /** The five terms in one line: "2% p.a. · 20% of the gain above 5% · Invested capital · Annually". */

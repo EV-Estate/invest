@@ -71,7 +71,7 @@ function StreamChip({ status }: { status: BookStreamStatus }) {
   if (status === "idle") return null;
   const live = status === "live";
   return (
-    <Badge variant="outline" className="ml-auto shrink-0 gap-1.5 rounded-full font-medium text-ink-soft">
+    <Badge className="ml-auto shrink-0 gap-1.5 rounded-full font-medium text-ink-soft">
       <span className={cn("size-1.5 rounded-full", live ? "bg-positive" : status === "paused" ? "bg-ink-soft" : "animate-pulse bg-accent-warn")} />
       {streamWords(t)[status]}
     </Badge>

@@ -47,7 +47,7 @@ export function ScheduledReceipt({ change, onDismiss }: { change: FeePolicyChang
   const awaiting = kind === "awaiting";
   const Icon = ICON[kind];
   return (
-    <Alert role="status" variant="success">
+    <Alert role="status" tone="positive">
       <Icon className="size-4" />
       <AlertTitle>{titles(t)[kind]}</AlertTitle>
       <AlertDescription className="gap-3">
