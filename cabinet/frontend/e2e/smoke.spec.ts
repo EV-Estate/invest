@@ -34,13 +34,15 @@ async function stubExternal(context: BrowserContext, seen: Set<string>): Promise
   );
 }
 
+const session = (user: string, baseURL: string | undefined) => ({ name: "invest_session", value: user.repeat(43), url: baseURL ?? "" });
+
 for (const who of ["guest", "signed-in"] as const) {
   test.describe(who, () => {
     const external = new Set<string>();
     test.afterAll(() => console.log(`${who}: stubbed external requests`, [...external]));
     test.beforeEach(async ({ context, baseURL }) => {
       await stubExternal(context, external);
-      if (who === "signed-in") await context.addCookies([{ name: "invest_session", value: "a".repeat(43), url: baseURL! }]);
+      if (who === "signed-in") await context.addCookies([session("a", baseURL)]);
     });
 
     for (const path of PAGES) {
@@ -63,3 +65,64 @@ for (const who of ["guest", "signed-in"] as const) {
     }
   });
 }
+
+test.describe("session", () => {
+  test.beforeEach(async ({ context }, { project }) => {
+    test.skip(project.name !== "desktop-1440", "the account menu is in the desktop top bar");
+    await stubExternal(context, new Set());
+  });
+
+  test("should end every tab's session when one signs out", async ({ context, baseURL }) => {
+    await context.addCookies([session("a", baseURL)]);
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    for (const tab of [one, two]) {
+      await tab.goto("/cabinet/en");
+      await expect(tab.getByRole("button", { name: "Account" })).toBeVisible();
+    }
+
+    await one.getByRole("button", { name: "Account" }).click();
+    await one.getByRole("menuitem", { name: "Sign out" }).click();
+
+    await expect(two.getByText("Sign in to see this")).toBeVisible();
+    await expect(two.getByRole("button", { name: "Account" })).toHaveCount(0);
+  });
+
+  test("should show the new account in a tab of the previous one", async ({ context, baseURL }) => {
+    await context.addCookies([session("a", baseURL)]);
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    await one.goto("/cabinet/en");
+    await expect(one.getByRole("button", { name: "Account" })).toBeVisible();
+
+    await context.addCookies([session("b", baseURL)]);
+    const reloaded = one.waitForEvent("load");
+    await two.goto("/cabinet/en");
+
+    await reloaded;
+    await one.getByRole("button", { name: "Account" }).click();
+    await expect(one.getByText("b@example.com")).toBeVisible();
+  });
+
+  test("should finish an OAuth round trip on the page it started from", async ({ page }) => {
+    await page.goto("/cabinet/en/invest");
+    await page.getByRole("main").getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/login/);
+    await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+
+    // Where concierge sends the browser once the provider is done.
+    await page.goto("/cabinet");
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest$/);
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+    await expect(page.getByText("Sign in to see this")).toHaveCount(0);
+  });
+
+  test("should reopen the dialog where a failed OAuth round trip started", async ({ page }) => {
+    await page.goto("/cabinet/en/invest?login");
+    await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+
+    await page.goto("/cabinet?auth_error=denied");
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/invest\?auth_error=denied&login=$/);
+    await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+  });
+});
