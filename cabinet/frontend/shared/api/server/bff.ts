@@ -3,6 +3,7 @@ import "server-only";
 import { cookies } from "next/headers";
 
 import { config } from "@/config";
+import { apiPath } from "@/shared/config/base-path";
 import { COOKIES, isSessionId } from "@/shared/config/cookies";
 
 // Server-render reads from the BFF — the server half of `shared/lib/api-client.ts`.
@@ -25,7 +26,9 @@ export interface ServerRead<T> {
 const READ_TIMEOUT_MS = 3_000;
 
 /**
- * GET a BFF path (`/api/…`) with the caller's session cookie.
+ * GET a BFF path (`/api/…`, as the browser clients spell it) with the caller's session
+ * cookie. `CABINET_BACKEND_URL` is the bare origin and the BFF serves everything under
+ * `/cabinet`, so the prefix is put on here as `next.config.ts` does for the browser.
  *
  * `accept` narrows the parsed body; a body it rejects is reported as no data rather than
  * cast into a type it does not have.
@@ -34,7 +37,7 @@ export async function bffRead<T>(path: `/api/${string}`, accept: (body: unknown)
   const session = (await cookies()).get(COOKIES.session)?.value;
   if (!isSessionId(session)) return null;
   try {
-    const res = await fetch(`${config.backendUrl.replace(/\/+$/, "")}${path}`, {
+    const res = await fetch(`${config.backendUrl.replace(/\/+$/, "")}${apiPath(path)}`, {
       headers: { accept: "application/json", cookie: `${COOKIES.session}=${session}` },
       cache: "no-store",
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
