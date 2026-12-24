@@ -14,7 +14,7 @@ import { useCallback, useState } from "react";
 
 import { HISTORY_RANGES, type HistoryRange, isHistoryRange, rangeFrom } from "@/entities/fund/lib/nav-series";
 import { cn } from "@/shared/lib/cn";
-import { VALENCE_BORDER_CLASS, VALENCE_CLASS } from "@/shared/lib/money";
+import { VALENCE_TONE } from "@/shared/lib/money";
 import { AnimatedNumber, StaggerItem } from "@/shared/ui/motion";
 import { TipAnchor } from "@/shared/tips";
 import { SectionLabel } from "@/shared/ui/page-frame";
@@ -68,7 +68,7 @@ export function PerfCard({ value, loading, allTimePct, allocation, className }: 
             {/* The figure's own line box — `leading-none` at 36px, 48px from `lg` — so it lands without a nudge. */}
             {loading ? <Skeleton className="h-9 w-40 lg:h-12 lg:w-48" /> : <p className="text-4xl font-semibold leading-none tabular-nums lg:text-5xl"><AnimatedNumber value={num(value)} format={usd} /></p>}
             {allTimePct !== null && (
-              <Badge variant="outline" className={cn("gap-1 rounded-full tabular-nums", VALENCE_BORDER_CLASS[trend], VALENCE_CLASS[trend])}>
+              <Badge tone={VALENCE_TONE[trend]} className="gap-1 rounded-full tabular-nums">
                 {trend === "loss" ? <TrendingDown /> : trend === "gain" ? <TrendingUp /> : <Minus />}
                 {t("dash.allTimeSuffix", "{pct} all-time", { pct: formatPct(allTimePct, locale) })}
                 <TipAnchor anchor="dashboard.performance.all-time-return" />

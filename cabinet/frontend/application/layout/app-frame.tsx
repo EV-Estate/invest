@@ -20,22 +20,23 @@ import { Link } from "@/shared/ui/cabinet-link";
 import { productGlyph } from "@/shared/ui/icons/products";
 import { Logo } from "@/shared/ui/logo";
 
+// `description` is required by the kit and only drawn by a folded rail or a top-bar menu, neither used here.
 // Zone-relative hrefs: `Link` puts the locale on and the router the `/cabinet` prefix.
-const portfolio = (t: Translate): NavItem => ({ id: "portfolio", href: "/", label: t("nav.portfolio", "Portfolio"), icon: Home });
+const portfolio = (t: Translate): NavItem => ({ id: "portfolio", href: "/", label: t("nav.portfolio", "Portfolio"), icon: Home, description: undefined });
 // Exactly `/invest`: each product has its own row, and a prefix match would light both.
-const invest = (t: Translate): NavItem => ({ id: "invest", href: "/invest", label: t("nav.invest", "Invest"), icon: LineChart, match: "exact" });
-const wallet = (t: Translate): NavItem => ({ id: "wallet", href: "/wallet", label: t("nav.wallet", "Wallet"), icon: Wallet });
-const account = (t: Translate): NavItem => ({ id: "account", href: "/account", label: t("nav.account", "Account"), icon: UserRound });
+const invest = (t: Translate): NavItem => ({ id: "invest", href: "/invest", label: t("nav.invest", "Invest"), icon: LineChart, description: undefined, match: "exact" });
+const wallet = (t: Translate): NavItem => ({ id: "wallet", href: "/wallet", label: t("nav.wallet", "Wallet"), icon: Wallet, description: undefined });
+const account = (t: Translate): NavItem => ({ id: "account", href: "/account", label: t("nav.account", "Account"), icon: UserRound, description: undefined });
 
 // The allocation console (D11). Each row is shown to the seats its screen admits
 // (`shared/config/route-permissions.ts`): an `invest:valuation:post` seat alone sees only
 // Valuation, since every other console route needs `invest:allocation:manage`.
 const ADMIN: readonly ((t: Translate) => NavItem)[] = [
-  (t) => ({ id: "admin-allocations", href: "/admin/allocations", label: t("nav.allocations", "Allocations"), icon: Boxes }),
-  (t) => ({ id: "admin-valuation", href: "/admin/valuation", label: t("nav.valuation", "Valuation & redemptions"), icon: Receipt }),
-  (t) => ({ id: "admin-fees", href: "/admin/fees", label: t("nav.fees", "Fees"), icon: Percent }),
-  (t) => ({ id: "admin-revenue", href: "/admin/revenue", label: t("nav.revenue", "Revenue stats"), icon: PiggyBank }),
-  (t) => ({ id: "admin-treasury", href: "/admin/treasury", label: t("nav.heldThrough", "Held through allocations"), icon: Layers }),
+  (t) => ({ id: "admin-allocations", href: "/admin/allocations", label: t("nav.allocations", "Allocations"), icon: Boxes, description: undefined }),
+  (t) => ({ id: "admin-valuation", href: "/admin/valuation", label: t("nav.valuation", "Valuation & redemptions"), icon: Receipt, description: undefined }),
+  (t) => ({ id: "admin-fees", href: "/admin/fees", label: t("nav.fees", "Fees"), icon: Percent, description: undefined }),
+  (t) => ({ id: "admin-revenue", href: "/admin/revenue", label: t("nav.revenue", "Revenue stats"), icon: PiggyBank, description: undefined }),
+  (t) => ({ id: "admin-treasury", href: "/admin/treasury", label: t("nav.heldThrough", "Held through allocations"), icon: Layers, description: undefined }),
 ];
 
 /**
@@ -63,7 +64,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
             id: "products",
             label: t("invest.products", "Products"),
             // A product's row owns its page and the terminal under it.
-            items: products.map((p): NavItem => ({ id: `product-${p.service}`, href: `/invest/${encodeURIComponent(p.service)}`, label: p.title, icon: productGlyph(p.icon) })),
+            items: products.map((p): NavItem => ({ id: `product-${p.service}`, href: `/invest/${encodeURIComponent(p.service)}`, label: p.title, icon: productGlyph(p.icon), description: undefined })),
           },
         ]
       : []),
@@ -75,7 +76,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       items: [
         account(t),
         // A mail link: there is no support page to be "on", so it never takes the marker.
-        { id: "support", href: `mailto:${encodeURIComponent(SUPPORT_EMAIL)}`, label: t("nav.support", "Support"), icon: LifeBuoy, external: true },
+        { id: "support", href: `mailto:${encodeURIComponent(SUPPORT_EMAIL)}`, label: t("nav.support", "Support"), icon: LifeBuoy, description: undefined, external: true },
       ],
     },
   ];
@@ -84,7 +85,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
     portfolio(t),
     { ...invest(t), match: "prefix" },
     wallet(t),
-    ...(isAdmin && admin[0] ? [{ id: "admin", href: admin[0].href, label: t("nav.admin", "Admin"), icon: Shield, also: ["/admin"] }] : []),
+    ...(isAdmin && admin[0] ? [{ id: "admin", href: admin[0].href, label: t("nav.admin", "Admin"), icon: Shield, description: undefined, also: ["/admin"] }] : []),
     account(t),
   ];
   const warm = (item: NavItem) => {

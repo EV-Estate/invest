@@ -91,7 +91,7 @@ export function ProductCardBody({ product, nav, navFailed, policy, bookOpen }: P
           <p className="min-w-0 flex-1 truncate text-base font-semibold">{product.title}</p>
           {/* A non-shrinking sibling of the `min-w-0 flex-1` title column, so a long badge
               is taken straight out of the fund's name. i18n-max: 12. */}
-          <Badge variant="outline" className={cn(closed || stale ? "border-accent-warn/40 text-accent-warn" : locked ? "border-border text-ink-soft" : "border-positive/40 text-positive")}>
+          <Badge tone={closed || stale ? "warn" : locked ? "neutral" : "positive"} className={cn(!closed && !stale && locked && "text-ink-soft")}>
             {closed ? t("invest.badge.redeemOnly", "Redeem only") : locked ? t("invest.badge.locked", "Locked") : stale ? t("invest.badge.staleNav", "Stale NAV") : t("invest.badge.open", "Open")}
           </Badge>
         </div>

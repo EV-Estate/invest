@@ -21,7 +21,7 @@ export function ApprovalStatus({ change }: { change: FeePolicyChange }) {
     <section aria-label={t("admin.fees.approval.title", "Owners' approval")} className="space-y-2 rounded-lg border border-border p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-xs font-medium text-ink-soft">{t("admin.fees.approval.title", "Owners' approval")}</p>
-        <Badge variant="outline" className={cn("shrink-0", approvalStateTone(change.approval_state))}>
+        <Badge tone={approvalStateTone(change.approval_state)} className={cn("shrink-0", approvalStateTone(change.approval_state) === "neutral" && "text-ink-soft")}>
           {approvalStateLabel(change, t)}
         </Badge>
       </div>

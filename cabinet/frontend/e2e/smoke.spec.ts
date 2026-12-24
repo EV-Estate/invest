@@ -1,0 +1,65 @@
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
+
+const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/wallet", "/cabinet/en/account"];
+
+/** Everything the browser reports as an error while the page runs. */
+function collectErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`${message.text()} ${message.location().url}`);
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  return errors;
+}
+
+// The wallet and account elements call evinvest.ltd when served from localhost. A test run
+// must never reach prod, so every request that leaves the machine is answered here.
+async function stubExternal(context: BrowserContext, seen: Set<string>): Promise<void> {
+  await context.route(
+    (url) => url.hostname !== "localhost" && url.hostname !== "127.0.0.1",
+    async (route) => {
+      const request = route.request();
+      seen.add(`${request.method()} ${request.url()}`);
+      await route.fulfill({
+        status: 200,
+        headers: {
+          "access-control-allow-origin": (await request.headerValue("origin")) ?? "*",
+          "access-control-allow-credentials": "true",
+          "access-control-allow-headers": "content-type,x-ev-csrf",
+        },
+        contentType: "application/json",
+        body: "{}",
+      });
+    },
+  );
+}
+
+for (const who of ["guest", "signed-in"] as const) {
+  test.describe(who, () => {
+    const external = new Set<string>();
+    test.afterAll(() => console.log(`${who}: stubbed external requests`, [...external]));
+    test.beforeEach(async ({ context, baseURL }) => {
+      await stubExternal(context, external);
+      if (who === "signed-in") await context.addCookies([{ name: "invest_session", value: "a".repeat(43), url: baseURL! }]);
+    });
+
+    for (const path of PAGES) {
+      test(`should open ${path} without console errors or horizontal scroll`, async ({ page }) => {
+        const errors = collectErrors(page);
+
+        const response = await page.goto(path);
+        await page.waitForLoadState("networkidle");
+
+        expect(response?.status()).toBe(200);
+        await expect(page.getByRole("main")).toBeVisible();
+        // The home page and the funds are the session's own: a wall for a guest, none for a session.
+        if (path === "/cabinet/en" || path === "/cabinet/en/invest") {
+          await expect(page.getByText("Sign in to see this")).toHaveCount(who === "guest" ? 1 : 0);
+        }
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, "horizontal overflow in px").toBeLessThanOrEqual(0);
+        expect(errors).toEqual([]);
+      });
+    }
+  });
+}

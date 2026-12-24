@@ -22,7 +22,7 @@ banking's on purpose.
 | `core/` (`invest-core`) | `services` (gRPC) → `application` (use cases) → `ports` → `infrastructure` (Postgres, TigerBeetle, banking). |
 | `core` — `import` | `invest-core import --file …` is the one-shot data-wave importer (`application/import`, `infrastructure/import.rs`, `import_cmd.rs`); format and runbook notes in [`docs/MIGRATION-IMPORT.md`](docs/MIGRATION-IMPORT.md). Not part of `serve`. |
 | `cabinet/backend/` (`invest-cabinet-backend`) | The cabinet's BFF (HTTP): concierge sign-in, sessions in the `cabinet` schema, routes → invest-core. Cut from banking's `cabinet/backend` at `9ffafce3`. |
-| `cabinet/frontend/` | The cabinet (Next.js, `basePath: /cabinet`, its own npm package). Talks to the BFF alone; its wire types in `shared/contracts` are hand-written against `cabinet/backend/src/dto.rs` — change both in one PR. Gate: `nix run .#check-frontend`. |
+| `cabinet/frontend/` | The cabinet (Next.js, `basePath: /cabinet`, its own npm package). Talks to the BFF alone; its wire types in `shared/contracts` are hand-written against `cabinet/backend/src/dto.rs` — change both in one PR. Gate: `nix run .#test`. |
 
 ## Invariants — what not to break
 
@@ -97,7 +97,7 @@ banking's on purpose.
   (`infrastructure::concierge::fake`); neither is wired into a running server.
 - Locally a missing `DATABASE_URL`/TigerBeetle **skips** a suite; with `CI=true` it fails.
   Run with `CI=true` and read the counts — a green run that skipped is not a run.
-  `nix run .#check-rust` is the gate CI runs.
+  `nix run .#test` is the gate CI runs.
 
 ## Commits
 

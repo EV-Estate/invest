@@ -2,6 +2,7 @@
 // Every helper takes the caller's `t`, like `./format.ts`.
 
 import type { Locale, Translate } from "@evinvest/i18n";
+import type { Tone } from "@evinvest/uikit";
 
 import type { FeePolicyChange } from "@/shared/contracts/admin";
 import { formatMoment, hasStamp } from "@/shared/lib/datetime";
@@ -61,10 +62,10 @@ export function approvalStateLine(change: FeePolicyChange, t: Translate, locale:
   return wordFor(lines(t), state) ?? null;
 }
 
-/** Token classes for the approval pill, in the same tones as the change's own pill. */
-export function approvalStateTone(state: string | null): string {
-  if (state === "executed") return "text-positive";
-  if (state === null || state === "open" || state === "passed") return "text-accent-debug";
-  if (state === "rejected" || state === "vetoed" || state === "execution_failed") return "text-accent-error";
-  return "text-ink-soft";
+/** Badge tone for the approval pill, in the same tones as the change's own pill. */
+export function approvalStateTone(state: string | null): Tone {
+  if (state === "executed") return "positive";
+  if (state === null || state === "open" || state === "passed") return "primary";
+  if (state === "rejected" || state === "vetoed" || state === "execution_failed") return "error";
+  return "neutral";
 }

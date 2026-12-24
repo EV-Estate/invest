@@ -63,7 +63,7 @@ export function ChangeHistory({ service }: { service: string }) {
                 <TableRow key={c.id}>
                   <TableCell className="align-top tabular-nums">{c.version}</TableCell>
                   <TableCell className="align-top">
-                    <Badge variant="outline" className={cn(changeStateTone(c.state))}>
+                    <Badge tone={changeStateTone(c.state)} className={cn(changeStateTone(c.state) === "neutral" && "text-ink-soft")}>
                       {changeStateLabel(c.state, t)}
                     </Badge>
                     {/* Only rows invest proposed carry a state; rows imported from banking

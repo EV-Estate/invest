@@ -42,7 +42,7 @@ export function UnbackedAckBadge({ acknowledged }: { acknowledged: boolean }) {
   if (!acknowledged) return null;
   return (
     // i18n-max: 32 — a chip above the form.
-    <Badge variant="outline" className="whitespace-nowrap border-accent-warn/40 text-accent-warn" title={t("admin.alloc.book.unbacked.warning", "Buyers pay cash for a claim on an asset held in kind and cannot redeem it — the book is their only exit")}>
+    <Badge tone="warn" className="whitespace-nowrap" title={t("admin.alloc.book.unbacked.warning", "Buyers pay cash for a claim on an asset held in kind and cannot redeem it — the book is their only exit")}>
       {t("admin.alloc.book.unbacked.acknowledged", "Unbacked trading acknowledged")}
     </Badge>
   );

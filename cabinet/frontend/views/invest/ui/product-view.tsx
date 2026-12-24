@@ -129,7 +129,7 @@ export function ProductView({ service, initial }: { service: string; initial?: P
 
       {error && (
         <StaggerItem>
-          <Alert variant="destructive">
+          <Alert tone="error">
             <TriangleAlert className="size-4" />
             <AlertTitle>{t("err.fundRefresh", "Couldn't refresh this fund")}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
