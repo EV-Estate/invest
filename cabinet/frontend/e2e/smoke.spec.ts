@@ -118,10 +118,7 @@ test.describe("/login", () => {
 });
 
 test.describe("session", () => {
-  test.beforeEach(async ({ context }, { project }) => {
-    test.skip(project.name !== "desktop-1440", "the account menu is in the desktop top bar");
-    await stubExternal(context, new Set());
-  });
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
 
   test("should end every tab's session when one signs out", async ({ context, baseURL }) => {
     await context.addCookies(session("a", baseURL));
@@ -570,5 +567,179 @@ test.describe("money", () => {
     await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
     // The browser reports the 503 answers themselves too.
     expect(errors.filter((text) => !text.includes("status of 503"))).toEqual([]);
+  });
+});
+
+// The field shows its chord once the palette's key is bound; a press before that is lost.
+const keysBound = (page: Page) => expect(page.getByRole("button", { name: /Search everything (⌘|Ctrl)/ })).toBeVisible();
+
+const horizontalOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const ADMIN = "1";
+const SUSPENDED = "2";
+
+test.describe("shell on a desktop", () => {
+  test.beforeEach(async ({ context }, { project }) => {
+    test.skip(project.name !== "desktop-1440", "the sections are in the top bar from md up");
+    await stubExternal(context, new Set());
+  });
+
+  test("should mark the section the reader is on as the current page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en");
+    const sections = page.getByRole("banner").getByRole("navigation", { name: "Primary" });
+    const portfolio = sections.getByRole("link", { name: "Portfolio" });
+    const wallet = sections.getByRole("link", { name: "Wallet" });
+    await expect(portfolio).toHaveAttribute("aria-current", "page");
+
+    await wallet.click();
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/wallet$/);
+    await expect(wallet).toHaveAttribute("aria-current", "page");
+    await expect(portfolio).not.toHaveAttribute("aria-current");
+  });
+
+  test("should open the search palette from the keyboard and go to the chosen screen", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en");
+    await keysBound(page);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Search" });
+    await expect(palette).toBeVisible();
+    await page.keyboard.type("Wallet");
+    await expect(palette.getByRole("option", { name: /Wallet/ })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/wallet$/);
+    await expect(palette).toHaveCount(0);
+  });
+
+  test("should give an admin the search and the go-to keys right after a full page load", async ({ page, context, baseURL }) => {
+    await context.addCookies(session(ADMIN, baseURL));
+    const errors = collectErrors(page);
+    await page.goto("/cabinet/en");
+    await expect(page.getByRole("banner").getByRole("link", { name: "Admin" })).toBeVisible();
+    await keysBound(page);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Search" });
+    await expect(palette.getByRole("option", { name: /Valuation & redemptions/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(palette).toHaveCount(0);
+    for (const key of ["z", "g", "v"]) await page.keyboard.press(key);
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/admin\/valuation$/);
+    await expect(page.getByRole("main").getByRole("heading", { name: "Valuation & redemptions" }).first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("should put the skip link first and move the focus to the page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en");
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+
+    await page.keyboard.press("Tab");
+    const skip = page.getByRole("link", { name: "Skip to content" });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeInViewport();
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("main")).toBeFocused();
+  });
+});
+
+test.describe("shell on a phone", () => {
+  test.beforeEach(async ({ context }, { project }) => {
+    test.skip(project.name !== "phone-390", "the tab bar is below md");
+    await stubExternal(context, new Set());
+  });
+
+  test("should navigate by the bottom bar and mark the current page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en");
+    const tabs = page.getByRole("navigation", { name: "Primary" });
+    await expect(tabs.getByRole("link", { name: "Portfolio" })).toHaveAttribute("aria-current", "page");
+
+    await tabs.getByRole("link", { name: "Wallet" }).tap();
+
+    await expect(page).toHaveURL(/\/cabinet\/en\/wallet$/);
+    await expect(tabs.getByRole("link", { name: "Wallet" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("should open the account menu from the top bar and sign out", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.goto("/cabinet/en");
+
+    await page.getByRole("banner").getByRole("button", { name: "Account" }).tap();
+    await expect(page.getByRole("menu").getByText("a@example.com")).toBeVisible();
+    const answered = page.waitForResponse("**/api/auth/logout");
+    const confirmPage = page.waitForURL((url) => url.hostname === "evinvest.ltd");
+    await page.getByRole("menuitem", { name: "Sign out" }).tap();
+
+    expect((await answered).status()).toBe(204);
+    await confirmPage;
+  });
+
+  for (const locale of ["en", "ru", "de"]) {
+    test(`should not scroll sideways for an admin in ${locale}`, async ({ page, context, baseURL }) => {
+      await context.addCookies(session(ADMIN, baseURL));
+      await page.goto(`/cabinet/${locale}/admin/valuation`);
+      await expect(page.getByRole("main").getByRole("heading").first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+
+      expect(await horizontalOverflow(page), "horizontal overflow in px").toBeLessThanOrEqual(0);
+    });
+  }
+});
+
+test.describe("access screens", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  const wall = "Sign in to see this";
+  const forbidden = "You don't have the credentials to view this page.";
+  const unavailable = "Sign-in is unavailable right now";
+
+  test("should put the sign-in wall up when the session ends under an open page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    await page.goto("/cabinet/en/wallet");
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+
+    await context.addCookies(session(ENDED, baseURL));
+    await page.goto("/cabinet/en/invest");
+
+    await expect(page.getByRole("main").getByText(wall)).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary" })).toHaveCount(0);
+  });
+
+  test("should replace the frame with a 403 for a suspended seat and keep its way out", async ({ page, context, baseURL }) => {
+    await context.addCookies(session(SUSPENDED, baseURL));
+    await page.goto("/cabinet/en");
+
+    await expect(page.getByRole("main").getByText(forbidden)).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Account" }).click();
+    await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  });
+
+  test("should show a 403 to an investor on a console page", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.goto("/cabinet/en/admin/fees");
+
+    await expect(page.getByRole("main").getByText(forbidden)).toBeVisible();
+  });
+
+  test("should offer a retry while the BFF cannot say, and recover", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("a", baseURL));
+    await page.route("**/api/auth/session", (route) => route.fulfill({ status: 503, json: { error: "unavailable", code: "unavailable" } }));
+    await page.goto("/cabinet/en");
+    await expect(page.getByRole("main").getByText(unavailable)).toBeVisible();
+    await expect(page.getByText(wall)).toHaveCount(0);
+
+    await page.unroute("**/api/auth/session");
+    await page.getByRole("button", { name: "Try again" }).click();
+
+    await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+    await expect(page.getByText(unavailable)).toHaveCount(0);
   });
 });
