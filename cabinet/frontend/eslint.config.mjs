@@ -2,6 +2,22 @@
 import next from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+const motionBan = ["motion/react", "framer-motion"].map((name) => ({
+  name,
+  importNames: ["motion"],
+  message:
+    "`motion` loads layout projection and drag on every route (~15 KB gz). Use `m` from `motion/react-m` under `MotionFeatures` (@/shared/ui/motion), or `Panel` (@/shared/ui/motion-panel) for a size-animating panel.",
+}));
+
+// Feature-Sliced Design, highest first: a layer imports only from the ones after it.
+const layers = ["app", "application", "views", "features", "entities", "shared"];
+
+// The alias and a relative climb both reach a layer, so both are matched.
+const noUpwardImports = (layer) => ({
+  regex: `^(@/|(\\.\\./)+)(${layers.slice(0, layers.indexOf(layer)).join("|")})(/|$)`,
+  message: `\`${layer}\` must not import from a higher layer (${layers.join(" → ")}).`,
+});
+
 const eslintConfig = [
   ...next,
   ...nextTs,
@@ -64,15 +80,20 @@ const eslintConfig = [
       "no-restricted-imports": [
         "error",
         {
-          paths: ["motion/react", "framer-motion"].map((name) => ({
-            name,
-            importNames: ["motion"],
-            message:
-              "`motion` loads layout projection and drag on every route (~15 KB gz). Use `m` from `motion/react-m` under `MotionFeatures` (@/shared/ui/motion), or `Panel` (@/shared/ui/motion-panel) for a size-animating panel.",
-          })),
+          paths: motionBan,
         },
       ],
     },
+  },
+  // Flat config replaces a rule's options instead of merging them, so every block
+  // below restates the `motion` ban next to its layer's own patterns.
+  ...layers.slice(1).map((layer) => ({
+    files: [`${layer}/**/*.{ts,tsx}`],
+    rules: { "no-restricted-imports": ["error", { paths: motionBan, patterns: [noUpwardImports(layer)] }] },
+  })),
+  {
+    files: ["shared/ui/motion-panel/**/*.{ts,tsx}"],
+    rules: { "no-restricted-imports": ["error", { patterns: [noUpwardImports("shared")] }] },
   },
 ];
 
