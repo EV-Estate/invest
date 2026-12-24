@@ -1,8 +1,9 @@
 // A stand-in for the invest BFF: just enough JSON for the smoke spec, no Rust stack.
-// The session cookie's first letter is the user, "a" or "b"; any other is a session that has
+// The session cookie's first letter is the user, "a" to "d"; any other is a session that has
 // ended, whose cookies stay in the browser. That caller, like one without a cookie, is a guest,
 // and a data route answers them 401, as the BFF does. The login needs no provider: it signs
 // "a" in and goes back, or "b" after the account chooser; with an auth_error it only goes back. An unknown route answers 404 and is logged as MISS.
+// "a" and "b" own nothing; "c" and "d" hold units of one product, and "d"'s positions never load.
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2] ?? 50972);
@@ -18,16 +19,51 @@ const guest = { authenticated: false, permissions: [] };
 const routes = {
   "GET /cabinet/api/allocations": { allocations: [] },
   "GET /cabinet/api/funds/positions": { positions: [] },
-  "GET /cabinet/api/funds/redemptions": { redemptions: [] },
+};
+
+const SERVICE = "quy-nhon";
+const allocation = { service: SERVICE, title: "Quy Nhon", summary: "A house by the sea.", icon: "real_estate", state: "open", access: "invest", caller_access: "invest", backing: "cash", unit_cap: "1000000", created_at: "1760000000", updated_at: "1760000000" };
+const holderRoutes = {
+  "GET /cabinet/api/allocations": { allocations: [allocation] },
+  "GET /cabinet/api/allocations/detail": allocation,
+  "GET /cabinet/api/funds/positions": {
+    positions: [{ service: SERVICE, units: "100", units_free: "35", units_in_orders: "90", nav: "10.25", value: "1281.25", cost_basis: "1250", pnl: "31.25", nav_as_of: "1790000000" }],
+  },
+  "GET /cabinet/api/funds/nav": { service: SERVICE, nav: "10.25", aum: "102500", units_outstanding: "10000", posted_at: "1790000000", stale: false, unit_cap: "1000000", remaining_capacity: "990000" },
+  "GET /cabinet/api/funds/nav/history": { allocation: SERVICE, marks: [], participation: [], truncated: false },
+  "GET /cabinet/api/funds/fee-policy": { service: SERVICE, configured: false, management_bps: 0, performance_bps: 0, hurdle_bps: 0, basis: "", crystallization: "", updated_at: "0", version: 0, effective_from: "0", pending: null },
+  "GET /cabinet/api/funds/accrued-fees": { service: SERVICE, configured: false, management: "0", performance: "0", debt: "0", total: "0", high_water_mark: "0" },
+  "GET /cabinet/api/book/policy": { service: SERVICE, book_open: false, taker_fee_bps: 0, price_tick: "0", lot_size: "0", market_slippage_bps: 0, allow_unbacked_trading: false, updated_at: "0" },
+};
+
+// One record per key, as the BFF keeps it; every other body rule is left to the BFF's own tests.
+const subscriptions = new Map();
+const redemptions = new Map();
+function recordOnce(records, { service, amount, idempotency_key: key }, make) {
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key ?? "")) return [400, { error: "bad key", code: "invalid_idempotency_key" }];
+  const known = records.get(key);
+  if (known && (known.service !== service || known.amount !== amount)) return [409, { error: "key reused", code: "idempotency_conflict" }];
+  const record = known?.record ?? { id: key, service, ...make(amount), failure_reason: "" };
+  records.set(key, { service, amount, record });
+  return [200, record];
+}
+const subscribe = (body) => recordOnce(subscriptions, body, (cash) => ({ cash, nav: "10.25", units: "1", state: "reserved", created_at: "1790000000" }));
+const redeem = (body) => recordOnce(redemptions, { ...body, amount: body.units }, (units) => ({ units, nav: "", cash: "", state: "queued" }));
+const recorded = (records) => [...records.values()].map(({ record }) => record);
+
+const readJson = async (req) => {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  return JSON.parse(text);
 };
 
 const signIn = (user) => [`invest_session=${user.repeat(43)}; Path=/; HttpOnly`, `invest_csrf=csrf-${user}; Path=/`];
 const SIGN_OUT = ["invest_session=; Path=/; Max-Age=0", "invest_csrf=; Path=/; Max-Age=0"];
 
-createServer((req, res) => {
+createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://stub");
   const route = `${req.method} ${url.pathname}`;
-  const user = /(?:^|;\s*)invest_session=([ab])/.exec(req.headers.cookie ?? "")?.[1];
+  const user = /(?:^|;\s*)invest_session=([a-d])/.exec(req.headers.cookie ?? "")?.[1];
   const answer = (status, body, headers = {}) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(JSON.stringify(body));
@@ -51,7 +87,12 @@ createServer((req, res) => {
     const chosen = url.searchParams.get("prompt") === "select_account" ? "b" : "a";
     return answer(failure === null ? 302 : 303, {}, { location: back.pathname + back.search, ...(failure === null ? { "set-cookie": signIn(chosen) } : {}) });
   }
-  const body = routes[route];
+  if (route === "POST /cabinet/api/funds/subscribe" && user) return answer(...subscribe(await readJson(req)));
+  if (route === "GET /cabinet/api/funds/subscriptions" && user) return answer(200, { subscriptions: recorded(subscriptions), next_cursor: null });
+  if (route === "POST /cabinet/api/funds/redeem" && user) return answer(...redeem(await readJson(req)));
+  if (route === "GET /cabinet/api/funds/redemptions" && user) return answer(200, { redemptions: recorded(redemptions), next_cursor: null });
+  if (route === "GET /cabinet/api/funds/positions" && user === "d") return answer(503, { error: "invest is unavailable", code: "unavailable" });
+  const body = (user === "c" || user === "d" ? holderRoutes : routes)[route];
   if (body === undefined) {
     console.warn("MISS", route);
     return answer(404, { error: "not found", code: "not_found" });

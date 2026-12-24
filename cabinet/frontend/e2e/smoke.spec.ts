@@ -1,4 +1,4 @@
-import { type BrowserContext, type Page, expect, test } from "@playwright/test";
+import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 
 const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/wallet", "/cabinet/en/account"];
 
@@ -284,5 +284,192 @@ test.describe("session", () => {
 
     await expect(page.getByText("another account is signed in now: b@example.com")).toBeVisible();
     await expect(page.getByRole("button", { name: "Account" })).toBeVisible();
+  });
+});
+
+test.describe("money", () => {
+  test.beforeEach(({ context }) => stubExternal(context, new Set()));
+
+  const PRODUCT = "/cabinet/en/invest/quy-nhon";
+  const POSITIONS = {
+    positions: [{ service: "quy-nhon", units: "100", units_free: "35", units_in_orders: "90", nav: "10.25", value: "1281.25", cost_basis: "1250", pnl: "31.25", nav_as_of: "1790000000" }],
+  };
+
+  /** How many the stub has recorded: the figure a repeated request must not raise twice. */
+  const recorded = async (page: Page, list: "subscriptions" | "redemptions"): Promise<number> => {
+    const response = await page.request.get(`/cabinet/api/funds/${list}`);
+    const body: Record<string, unknown[]> = await response.json();
+    return body[list]?.length ?? 0;
+  };
+
+  /** The key of every request the page sends to `route`. */
+  const sentKeys = (page: Page, route: "subscribe" | "redeem"): string[] => {
+    const keys: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith(`/api/funds/${route}`)) keys.push(request.postDataJSON().idempotency_key);
+    });
+    return keys;
+  };
+
+  const openSubscribe = async (page: Page) => {
+    await page.goto(PRODUCT);
+    await page.getByRole("button", { name: "Subscribe" }).click();
+    await page.getByRole("textbox").fill("100");
+  };
+
+  /** The stub acts on the next subscribe request, and the page never hears of it. */
+  const loseNextAnswer = (page: Page, lose: (route: Route) => Promise<void>) =>
+    page.route(
+      "**/api/funds/subscribe",
+      async (route) => {
+        await route.fetch();
+        await lose(route);
+      },
+      { times: 1 },
+    );
+
+  test("should create one subscription for a double click", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const before = await recorded(page, "subscriptions");
+    const keys = sentKeys(page, "subscribe");
+    await openSubscribe(page);
+
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).dblclick();
+
+    await expect(page.getByText("Subscription pending")).toBeVisible();
+    expect(keys).toHaveLength(1);
+    expect(await recorded(page, "subscriptions")).toBe(before + 1);
+  });
+
+  test("should create one subscription when its answer is lost and the reader tries again", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const before = await recorded(page, "subscriptions");
+    const keys = sentKeys(page, "subscribe");
+    await openSubscribe(page);
+    await loseNextAnswer(page, (route) => route.fulfill({ status: 503, json: { error: "no answer", code: "unavailable" } }));
+
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+    await expect(page.getByText("We don't know yet if this went through")).toBeVisible();
+    await page.getByRole("button", { name: "Try again" }).click();
+
+    await expect(page.getByText("Subscription pending")).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(await recorded(page, "subscriptions")).toBe(before + 1);
+  });
+
+  test("should create one subscription when its answer is lost and the page is reloaded", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const before = await recorded(page, "subscriptions");
+    const keys = sentKeys(page, "subscribe");
+    await openSubscribe(page);
+    await loseNextAnswer(page, (route) => route.abort());
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+    await expect(page.getByText("We don't know yet if this went through")).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("button", { name: "Subscribe" }).click();
+    await expect(page.getByText("Your earlier request may have gone through")).toBeVisible();
+    await expect(page.getByText("You asked to invest 100.00 USDT.")).toBeVisible();
+    await page.getByRole("button", { name: "Check and try again" }).click();
+
+    await expect(page.getByText("Subscription pending")).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(await recorded(page, "subscriptions")).toBe(before + 1);
+
+    await page.reload();
+    await page.getByRole("button", { name: "Subscribe" }).click();
+    await expect(page.getByRole("textbox")).toBeVisible();
+    await expect(page.getByText("Your earlier request may have gone through")).toHaveCount(0);
+  });
+
+  test("should ask to confirm again when the price changed before the retry", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const before = await recorded(page, "subscriptions");
+    const keys = sentKeys(page, "subscribe");
+    await openSubscribe(page);
+    await page.route("**/api/funds/subscribe", (route) => route.abort(), { times: 1 });
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+    await expect(page.getByText("We don't know yet if this went through")).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("button", { name: "Subscribe" }).click();
+    await page.route("**/api/funds/subscribe", (route) => route.fulfill({ status: 400, json: { error: "price moved", code: "stale_nav" } }), { times: 1 });
+    await page.route("**/api/funds/nav?*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), nav: "12.5" } });
+    });
+    await page.getByRole("button", { name: "Check and try again" }).click();
+
+    await expect(page.getByText("The price changed or is more than 24 hours old")).toBeVisible();
+    await expect(page.getByRole("button", { name: "try again" })).toHaveCount(0);
+    await expect(page.getByText("Buys 8.00 units at 12.50 USDT per unit.")).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(await recorded(page, "subscriptions")).toBe(before);
+
+    await page.getByRole("button", { name: "Invest 100.00 USDT" }).click();
+    await expect(page.getByText("Subscription pending")).toBeVisible();
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(await recorded(page, "subscriptions")).toBe(before + 1);
+  });
+
+  test("should redeem no more than the free units, once for a double click", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("c", baseURL));
+    const before = await recorded(page, "redemptions");
+    const keys = sentKeys(page, "redeem");
+    await page.goto(PRODUCT);
+    await page.getByRole("button", { name: "Redeem" }).click();
+    const units = page.getByRole("textbox");
+    const submit = page.getByRole("button", { name: "Redeem", exact: true }).last();
+
+    // 100 are in the holding account and 125 are owned; 35 are free.
+    await units.fill("36");
+    await expect(page.getByText("35.00 units are free to redeem.")).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await page.getByRole("button", { name: "Max" }).click();
+    await expect(units).toHaveValue("35");
+    await submit.dblclick();
+
+    await expect(page.getByText("Redemption queued")).toBeVisible();
+    expect(keys).toHaveLength(1);
+    expect(await recorded(page, "redemptions")).toBe(before + 1);
+  });
+
+  test("should not offer a redemption while the positions did not load", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("d", baseURL));
+    await page.goto(PRODUCT);
+    const main = page.getByRole("main");
+    const retry = main.getByRole("button", { name: "Try again" }).first();
+
+    await expect(retry).toBeVisible();
+    await expect(main.getByText("You hold no units")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Redeem" })).toHaveCount(0);
+
+    await page.route("**/api/funds/positions", (route) => route.fulfill({ json: POSITIONS }));
+    await retry.click();
+
+    await main.getByRole("button", { name: "Redeem" }).click();
+    await expect(main.getByText("35.00 units are free to redeem.")).toBeVisible();
+  });
+
+  test("should say that the positions did not load, and show them after a retry", async ({ page, context, baseURL }) => {
+    await context.addCookies(session("d", baseURL));
+    await page.goto("/cabinet/en");
+    const main = page.getByRole("main");
+    const retry = main.getByRole("button", { name: "Try again" }).first();
+
+    await expect(retry).toBeVisible();
+    await expect(main.getByText("$0.00")).toHaveCount(0);
+    await expect(main.getByText("Nothing invested yet")).toHaveCount(0);
+    await expect(main.getByText("0 strategies")).toHaveCount(0);
+
+    await page.route("**/api/funds/positions", (route) => route.fulfill({ json: POSITIONS }));
+    await retry.click();
+
+    await expect(main.getByText("$1,281.25").first()).toBeVisible();
+    await expect(retry).toHaveCount(0);
   });
 });
