@@ -1539,6 +1539,10 @@
     "en": "Continue to sign in",
     "t": "Перейти ко входу"
   },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "Не удалось выйти из аккаунта. Попробуйте ещё раз."
+  },
   "auth.unavailable.desc": {
     "en": "You are still signed in. Try again in a minute.",
     "t": "Вы всё ещё в системе. Попробуйте ещё раз через минуту."

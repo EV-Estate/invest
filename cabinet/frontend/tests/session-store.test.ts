@@ -125,6 +125,33 @@ describe("the session store", () => {
   });
 });
 
+describe("the cookie a session was read with", () => {
+  it("should count as moved when it is replaced, a read that was already running included", async () => {
+    let cookie: string | null = "one";
+    let answer: (session: SettledSession) => void = () => undefined;
+    const store = createSessionStore({ read: () => new Promise((resolve) => (answer = resolve)), cookie: () => cookie });
+    const reading = store.refresh();
+    expect(store.cookieMoved()).toBe(false);
+    cookie = "two";
+    answer(active("a"));
+    await reading;
+    expect(store.cookieMoved()).toBe(true);
+
+    const again = store.refresh();
+    answer(active("a"));
+    await again;
+    expect(store.cookieMoved()).toBe(false);
+  });
+
+  it("should not matter to a guest", async () => {
+    let cookie: string | null = "one";
+    const store = createSessionStore({ read: async () => GUEST, cookie: () => cookie });
+    await store.refresh();
+    cookie = null;
+    expect(store.cookieMoved()).toBe(false);
+  });
+});
+
 describe("tabs of one browser", () => {
   async function twoTabs(session: SettledSession) {
     const { browser, posts, openTab } = browserWith(session);

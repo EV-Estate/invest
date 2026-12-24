@@ -384,6 +384,7 @@
   "approval.expiry.minutes": "{n, plural, one {# minute left} other {# minutes left}}",
   "approval.expiry.passed": "The deadline has passed",
   "auth.continue": "Continue to sign in",
+  "auth.signOutFailed": "We couldn't sign you out. Please try again.",
   "auth.unavailable.desc": "You are still signed in. Try again in a minute.",
   "auth.unavailable.title": "Sign-in is unavailable right now",
   "auth.wall.action": "Sign in",

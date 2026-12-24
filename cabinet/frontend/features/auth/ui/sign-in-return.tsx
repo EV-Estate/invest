@@ -4,7 +4,7 @@ import { rpLoginHref } from "@evinvest/concierge";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { AUTH_ERROR_PARAM, takeReturnPage } from "@/features/auth/model/return-page";
+import { AUTH_ERROR_PARAM, forgetReturnPage, takeReturnPage } from "@/features/auth/model/return-page";
 import { BASE_PATH, apiPath } from "@/shared/config/base-path";
 import { useCabinetPathname } from "@/shared/lib/cabinet-route";
 import { SIGN_IN_PARAM } from "@/shared/lib/session-gate";
@@ -27,7 +27,11 @@ export function SignInReturn() {
   useEffect(() => {
     if (decided.current || status === "loading" || status === "unavailable") return;
     decided.current = true;
-    if (pathname !== "/" || params.has(SIGN_IN_PARAM)) return;
+    if (pathname !== "/" || params.has(SIGN_IN_PARAM)) {
+      // Signed in some other way: left behind, the page would start a login after a sign-out.
+      if (status !== "guest") forgetReturnPage();
+      return;
+    }
 
     const page = takeReturnPage();
     const failure = params.get(AUTH_ERROR_PARAM);

@@ -46,7 +46,7 @@ export function SignInDialog() {
   // the element, it just takes the full concierge page instead of the dialog.
   const fallback = open ? (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80">
-      <a href={loginHref} className={buttonVariants()}>
+      <a href={loginHref} onClick={forgetReturnPage} className={buttonVariants()}>
         {t("auth.continue", "Continue to sign in")}
       </a>
     </div>

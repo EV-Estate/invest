@@ -71,8 +71,12 @@ cosmetic: the BFF and invest-core re-check every request.
   suspended seat). Components read it with `useSession()`. Only `shared/lib/api-client.ts`
   handles a 401. Client caches belong to one user id and are cleared when it changes. Tabs
   tell each other the new user id over a `BroadcastChannel`, and each asks the BFF itself.
-- **Sign-out** (`features/sign-out`) from the account chip and the account element: `POST /cabinet/api/auth/logout`, then
-  concierge's confirm page ends the evinvest.ltd session and returns to
+  Before a request the api client also checks that the CSRF cookie, one per session, is still
+  the one the known user was read with, so a tab that missed the message sends nothing in
+  another user's name.
+- **Sign-out** (`features/sign-out`) from the account chip and the account element:
+  `POST /cabinet/api/auth/logout`, tried twice. If the session is still alive, the page says
+  so and stays signed in, and the next page load in the tab tries again. Then concierge's confirm page ends the evinvest.ltd session and returns to
   `https://invest.evinvest.ltd/cabinet` (the cabinet navigates there itself; the element's
   own sign-out would return to the host's `/`, which concierge refuses for `invest`).
 

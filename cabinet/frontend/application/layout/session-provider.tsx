@@ -3,25 +3,29 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { finishSignOut } from "@/features/sign-out";
 import { adoptResources, clearResources } from "@/shared/lib/resource";
 import { currentSession, onSessionChange, refreshIfStale, verifySession } from "@/shared/lib/session";
 import { LOADING, sessionEffect, type KnownUser, type SessionState } from "@/shared/lib/session-state";
 import { SessionContext, type SessionView } from "@/shared/lib/use-session";
 
 /** What the components see: the store's state, once its consequences have been dealt with. */
-function createView(): SessionView & { show(next: SessionState): void } {
+function createView(): SessionView & { show(next: SessionState, newVisitor?: boolean): void } {
   let state = LOADING;
+  let visit = 0;
   const listeners = new Set<() => void>();
   return {
     current: () => state,
+    visit: () => visit,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
-    show(next) {
+    show(next, newVisitor = false) {
       state = next;
+      if (newVisitor) visit += 1;
       for (const listener of listeners) listener();
     },
   };
@@ -46,17 +50,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         window.location.reload();
         return;
       }
-      view.show(state);
+      view.show(state, page === "refresh");
       if (page === "refresh") router.refresh();
     };
 
     const stop = onSessionChange(apply);
     view.show(currentSession());
-    void refreshIfStale();
+    void finishSignOut().then(refreshIfStale);
 
     // A page the browser kept whole (Back after a sign-out) heard no message meanwhile.
     const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) verifySession();
+      if (event.persisted) void finishSignOut().then(verifySession);
     };
     window.addEventListener("pageshow", restored);
     return () => {

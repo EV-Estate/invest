@@ -10,6 +10,7 @@ const SESSION = "/cabinet/api/auth/session";
 let sessions: Answer[];
 let answers: Answer[];
 let sent: string[];
+let sentCsrf: (string | null)[];
 
 /** The last answer of a list repeats. */
 const next = (list: Answer[]): Response => {
@@ -29,12 +30,14 @@ async function page() {
 
 beforeEach(() => {
   sent = [];
+  sentCsrf = [];
   vi.stubGlobal("document", { cookie: "" });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url === SESSION) return next(sessions);
       sent.push(`${init?.method} ${url}`);
+      sentCsrf.push(new Headers(init?.headers).get("x-ev-csrf"));
       return next(answers);
     }),
   );
@@ -91,4 +94,84 @@ it("should not send a known guest's request at all", async () => {
   const { getJson, SessionExpiredError } = await page();
   await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
   expect(sent).toEqual([]);
+});
+
+// Node has no `window`, so the store opens no channel: these tabs hear nothing of each other.
+describe("a session cookie replaced by another tab, unheard", () => {
+  const cookieOf = (user: string) => vi.stubGlobal("document", { cookie: `invest_csrf=csrf-${user}` });
+
+  async function pageOfA() {
+    cookieOf("a");
+    const opened = await page();
+    await opened.refreshSession();
+    return opened;
+  }
+
+  it("should not send one user's mutation on another's session", async () => {
+    sessions = [() => signedIn("a"), () => signedIn("b")];
+    answers = [() => Response.json({ ok: 1 })];
+    const { postJson, currentUserId, SessionExpiredError } = await pageOfA();
+    cookieOf("b");
+    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(sent).toEqual([]);
+    expect(currentUserId()).toBe("b");
+  });
+
+  it("should send nothing while the BFF cannot say whose cookie it is", async () => {
+    sessions = [() => signedIn("a"), () => new Response(null, { status: 503 })];
+    answers = [() => Response.json({ ok: 1 })];
+    const { postJson, SessionExpiredError } = await pageOfA();
+    cookieOf("b");
+    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(sent).toEqual([]);
+  });
+
+  it("should go on, with the new token, when the same user signed in again", async () => {
+    sessions = [() => signedIn("a")];
+    answers = [() => Response.json({ ok: 1 })];
+    const { postJson } = await pageOfA();
+    cookieOf("a2");
+    await expect(postJson("/api/orders", {})).resolves.toEqual({ ok: 1 });
+    expect(sentCsrf).toEqual(["csrf-a2"]);
+  });
+
+  it("should not replay a refused mutation on the new session", async () => {
+    sessions = [() => signedIn("a"), () => signedIn("b")];
+    answers = [
+      () => {
+        cookieOf("b");
+        return refused();
+      },
+      () => Response.json({ ok: 1 }),
+    ];
+    const { postJson, SessionExpiredError } = await pageOfA();
+    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("should not hand another user's figures to the page that asked", async () => {
+    sessions = [() => signedIn("a"), () => signedIn("b")];
+    answers = [
+      () => {
+        cookieOf("b");
+        return Response.json({ balance: "b's" });
+      },
+    ];
+    const { getJson, SessionExpiredError } = await pageOfA();
+    await expect(getJson("/api/x")).rejects.toBeInstanceOf(SessionExpiredError);
+  });
+
+  it("should not end the newer session for a replay the older one was refused", async () => {
+    sessions = [() => signedIn("a")];
+    answers = [
+      refused,
+      () => {
+        cookieOf("b");
+        return refused();
+      },
+    ];
+    const { postJson, currentSession, SessionExpiredError } = await pageOfA();
+    await expect(postJson("/api/orders", {})).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(currentSession().status).toBe("active");
+  });
 });

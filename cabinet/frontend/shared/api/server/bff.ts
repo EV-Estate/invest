@@ -40,6 +40,8 @@ export async function bffRead<T>(path: `/api/${string}`, accept: (body: unknown)
     const res = await fetch(`${config.backendUrl.replace(/\/+$/, "")}${apiPath(path)}`, {
       headers: { accept: "application/json", cookie: `${COOKIES.session}=${session}` },
       cache: "no-store",
+      // The BFF answers its API itself; the session cookie follows no redirect.
+      redirect: "error",
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     if (!res.ok) return null;

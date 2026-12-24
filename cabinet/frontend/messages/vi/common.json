@@ -1539,6 +1539,10 @@
     "en": "Continue to sign in",
     "t": "Tiếp tục đăng nhập"
   },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "Không thể đăng xuất. Vui lòng thử lại."
+  },
   "auth.unavailable.desc": {
     "en": "You are still signed in. Try again in a minute.",
     "t": "Bạn vẫn đang đăng nhập. Hãy thử lại sau một phút."

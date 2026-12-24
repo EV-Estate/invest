@@ -9,6 +9,7 @@
     "admin.fees.period.quarterly",
     "admin.fees.period.semiAnnual",
     "auth.continue",
+    "auth.signOutFailed",
     "auth.unavailable.desc",
     "auth.unavailable.title",
     "auth.wall.action",

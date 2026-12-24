@@ -16,15 +16,29 @@ import { LOADING, type SessionState } from "@/shared/lib/session-state";
 
 export interface SessionView {
   current(): SessionState;
+  /** Moves each time the page passes from one known visitor (a user or a guest) to another. */
+  visit(): number;
   subscribe(listener: () => void): () => void;
 }
 
 export const SessionContext = createContext<SessionView | null>(null);
 
 const serverSnapshot = (): SessionState => LOADING;
+const firstVisit = (): number => 0;
 
-export function useSession(): SessionState {
+function useView(): SessionView {
   const view = useContext(SessionContext);
   if (view === null) throw new Error("useSession outside SessionProvider");
+  return view;
+}
+
+export function useSession(): SessionState {
+  const view = useView();
   return useSyncExternalStore(view.subscribe, view.current, serverSnapshot);
+}
+
+/** A `key` for what must not outlive its visitor: a form, a fetched profile. */
+export function useVisit(): number {
+  const view = useView();
+  return useSyncExternalStore(view.subscribe, view.visit, firstVisit);
 }

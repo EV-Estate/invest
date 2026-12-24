@@ -1539,6 +1539,10 @@
     "en": "Continue to sign in",
     "t": "Weiter zur Anmeldung"
   },
+  "auth.signOutFailed": {
+    "en": "We couldn't sign you out. Please try again.",
+    "t": "Die Abmeldung hat nicht geklappt. Bitte versuche es erneut."
+  },
   "auth.unavailable.desc": {
     "en": "You are still signed in. Try again in a minute.",
     "t": "Du bist weiterhin angemeldet. Versuche es in einer Minute erneut."

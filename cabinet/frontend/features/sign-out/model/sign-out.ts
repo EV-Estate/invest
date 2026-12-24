@@ -2,10 +2,40 @@
 
 import { platformSignOutHref } from "@evinvest/concierge";
 
+import { forgetSignOut, pendingSignOut, rememberSignOut } from "@/features/sign-out/model/pending";
 import { BASE_PATH, apiPath } from "@/shared/config/base-path";
-import { csrfHeader } from "@/shared/lib/csrf-client";
+import { csrfHeader, csrfToken } from "@/shared/lib/csrf-client";
 import { clearResources } from "@/shared/lib/resource";
-import { expireSession } from "@/shared/lib/session";
+import { expireSession, refreshSession, verifySession } from "@/shared/lib/session";
+
+const ATTEMPTS = 2;
+
+let failed = false;
+const listeners = new Set<() => void>();
+
+function setFailed(next: boolean): void {
+  failed = next;
+  for (const listener of listeners) listener();
+}
+
+/** Whether the last sign-out left the session alive. */
+export const signOutFailed = (): boolean => failed;
+
+export function onSignOutFailed(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Whether the BFF confirmed that the session `token` belongs to is closed. */
+async function logOut(token: string | null): Promise<boolean> {
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    const res = await fetch(apiPath("/api/auth/logout"), { method: "POST", headers: csrfHeader(token), keepalive: true }).catch(() => null);
+    if (res?.ok) return true;
+  }
+  return false;
+}
 
 /**
  * Ends the invest RP session, then sends the browser to concierge's confirm page, which
@@ -19,12 +49,39 @@ import { expireSession } from "@/shared/lib/session";
  * `return_paths` — `/cabinet` is.
  *
  * The account element itself navigates to the confirm page right after its `signout` event,
- * so the page may unload before this POST returns; `keepalive` lets the request finish anyway.
+ * so the page may unload before this POST returns: `keepalive` lets the request finish, and the
+ * pending mark has the next page of this tab repeat one that failed unseen (`finishSignOut`).
  */
 export async function signOut(): Promise<void> {
+  setFailed(false);
+  const token = csrfToken();
+  if (token !== null) rememberSignOut(token);
   clearResources();
-  await fetch(apiPath("/api/auth/logout"), { method: "POST", headers: csrfHeader(), keepalive: true }).catch(() => undefined);
-  // After the POST, not before: the other tabs ask the BFF as soon as they hear of it.
-  expireSession();
+  if (await logOut(token)) {
+    // After the POST, not before: the other tabs ask the BFF as soon as they hear of it.
+    expireSession();
+  } else {
+    // Refused is also what a session that had already ended gets, so the BFF is asked.
+    verifySession();
+    if ((await refreshSession())?.status !== "guest") {
+      setFailed(true);
+      return;
+    }
+  }
+  forgetSignOut();
   window.location.assign(platformSignOutHref(`${window.location.origin}${BASE_PATH}`));
+}
+
+/** Repeats a sign-out an earlier page of this tab could not confirm, if its session is still here. */
+export async function finishSignOut(): Promise<void> {
+  const token = pendingSignOut();
+  if (token === null) return;
+  if (token !== csrfToken()) {
+    forgetSignOut();
+    return;
+  }
+  if (await logOut(token)) {
+    forgetSignOut();
+    expireSession();
+  }
 }

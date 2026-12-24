@@ -20,6 +20,11 @@
 //     replayed for the SAME user only: another tab may have switched the account meanwhile,
 //     and one person's order must not be sent in another's name.
 //
+// What the tab remembers cannot prove whose cookie the browser will attach: another tab may
+// have signed someone else in unheard. So every request also checks that the session cookie
+// is still the one the known user was read with (`sessionCookieMoved`), and a mutation takes
+// its CSRF header right after that check — the BFF refuses the pair if the cookie moves later.
+//
 // This is also the one place a 401 is handled. One that survives the heal ends the session
 // for the whole page (`expireSession`): the provider goes to guest once, however many
 // requests failed, and clears the caches; the request itself throws SessionExpiredError. A
@@ -32,7 +37,7 @@ import type { Translate } from "@evinvest/i18n";
 import { apiPath } from "@/shared/config/base-path";
 import { csrfHeader } from "@/shared/lib/csrf-client";
 import { replaying } from "@/shared/lib/replay";
-import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionGeneration } from "@/shared/lib/session";
+import { currentSession, currentUserId, expireSession, refreshIfStale, refreshSession, sessionCookieMoved, sessionGeneration } from "@/shared/lib/session";
 import { wordFor } from "@/shared/lib/wire-words";
 
 /** The session is provably gone — offer sign-in, not a retry. */
@@ -235,38 +240,45 @@ function statusMessage(status: number): { code: ErrorCode; en: string } {
 export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}): Promise<T> {
   const { method = "GET", body } = req;
   const url = apiPath(path);
-  const init: RequestInit = {
+  const request = (): RequestInit => ({
     method,
-    headers:
-      body === undefined
-        ? { accept: "application/json", ...(method === "GET" ? {} : csrfHeader()) }
-        : { accept: "application/json", "content-type": "application/json", ...csrfHeader() },
+    headers: {
+      accept: "application/json",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(method === "GET" ? {} : csrfHeader()),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  };
+  });
 
   // Pre-flight: rotate a cookie that is old enough to be at risk before spending the
   // request on it. Cheap — single-flight with every other session reader on the page.
   const caller = currentUserId();
   await refreshIfStale();
-  assertStill(caller);
+  await holdSession(caller);
   const sender = currentUserId();
   const generation = sessionGeneration();
 
   // A rollout blip (502/503/504, dropped connection) is retried for reads only — a
   // mutation that half-executed must not run twice; the why lives in `./replay.ts`.
   const replayable = method === "GET";
-  let res = await replaying(() => send(url, init), replayable);
+  let res = await replaying(() => send(url, request()), replayable);
   if (res.status === 401) {
     // Heal: if the BFF already answered while this request was in flight, the replay
     // just uses the cookie that answer re-set; otherwise refresh first.
     if (sessionGeneration() === generation) await refreshSession();
-    assertStill(sender);
-    res = await replaying(() => send(url, init), replayable);
+    await holdSession(sender);
+    res = await replaying(() => send(url, request()), replayable);
     if (res.status === 401 && sessionGeneration() !== generation) {
-      expireSession();
+      assertStill(sender);
+      // A cookie that moved during the replay is a newer session, and not the one refused.
+      if (!sessionCookieMoved()) expireSession();
       throw new SessionExpiredError();
     }
   }
+  // An answer that outlived its user reaches no screen and no cache. A read has no CSRF pair
+  // to bind it to a session, so its cookie is checked again too.
+  if (method === "GET") await holdSession(sender);
+  else assertStill(sender);
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -288,6 +300,17 @@ export async function requestJson<T>(path: `/${string}`, req: JsonRequest = {}):
     throw new RequestError(detail.en, res.status, detail.code, data);
   }
   return data;
+}
+
+/**
+ * Go on only as `userId`, with the session cookie that user was read with. A moved cookie is
+ * read once more, and again when that joined a read which had started before it moved.
+ */
+async function holdSession(userId: string | null): Promise<void> {
+  if (sessionCookieMoved()) await refreshSession();
+  if (sessionCookieMoved()) await refreshSession();
+  if (sessionCookieMoved()) throw new SessionExpiredError();
+  assertStill(userId);
 }
 
 /** Refuse to go on for a guest, or for anyone but the user the request was made by. */

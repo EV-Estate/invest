@@ -2,14 +2,14 @@
 
 import { useT } from "@evinvest/i18n/react";
 
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { AuthWall, Button } from "@evinvest/uikit";
 
 import { useSignInDialog } from "@/features/auth";
 import { meets, requirementOf } from "@/shared/config/route-permissions";
 import { useCabinetPathname } from "@/shared/lib/cabinet-route";
-import { useSession } from "@/shared/lib/use-session";
+import { useSession, useVisit } from "@/shared/lib/use-session";
 import { ForbiddenScreen } from "@/shared/ui/forbidden-screen";
 import { UnavailableScreen } from "@/shared/ui/unavailable-screen";
 
@@ -22,17 +22,21 @@ import { UnavailableScreen } from "@/shared/ui/unavailable-screen";
  *
  * `signedIn` is the server's word on whether a session cookie came with the page: until the
  * session is read, a signed-in reader gets the page and a guest the wall.
+ *
+ * The page is mounted anew for each visitor: one that needs no session (the account page)
+ * stays on screen through a sign-out, and would keep the last user's data for the next.
  */
 export function RouteGate({ signedIn, children }: { signedIn: boolean; children: ReactNode }) {
   const t = useT();
   const session = useSession();
+  const visit = useVisit();
   const pathname = useCabinetPathname();
   const dialog = useSignInDialog();
 
   const requirement = requirementOf(pathname);
   const unknown = session.status === "loading" || session.status === "unavailable";
 
-  if (meets(requirement, session) || (session.status === "loading" && signedIn)) return <>{children}</>;
+  if (meets(requirement, session) || (session.status === "loading" && signedIn)) return <Fragment key={visit}>{children}</Fragment>;
   if (session.status === "guest" || (unknown && !signedIn)) {
     return (
       <AuthWall

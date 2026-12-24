@@ -19,7 +19,8 @@ const routes = {
   "GET /cabinet/api/funds/redemptions": { redemptions: [] },
 };
 
-const COOKIE = "invest_session";
+const signIn = (user) => [`invest_session=${user.repeat(43)}; Path=/; HttpOnly`, `invest_csrf=csrf-${user}; Path=/`];
+const SIGN_OUT = ["invest_session=; Path=/; Max-Age=0", "invest_csrf=; Path=/; Max-Age=0"];
 
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://stub");
@@ -32,9 +33,12 @@ createServer((req, res) => {
 
   if (route === "GET /health") return answer(200, {});
   if (route === "GET /cabinet/api/auth/session") return answer(200, user ? investor(user) : guest);
-  if (route === "POST /cabinet/api/auth/logout") return answer(200, {}, { "set-cookie": `${COOKIE}=; Path=/; Max-Age=0` });
+  if (route === "POST /cabinet/api/auth/logout") {
+    const csrf = /(?:^|;\s*)invest_csrf=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+    return csrf && csrf === req.headers["x-ev-csrf"] ? answer(200, {}, { "set-cookie": SIGN_OUT }) : answer(403, { error: "csrf" });
+  }
   if (route === "GET /cabinet/api/auth/login") {
-    return answer(302, {}, { location: url.searchParams.get("return_to") ?? "/cabinet", "set-cookie": `${COOKIE}=${"a".repeat(43)}; Path=/; HttpOnly` });
+    return answer(302, {}, { location: url.searchParams.get("return_to") ?? "/cabinet", "set-cookie": signIn("a") });
   }
   const body = routes[route];
   if (body === undefined) {

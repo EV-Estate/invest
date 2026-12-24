@@ -17,9 +17,16 @@ function readCookie(name: string): string | null {
   }
 }
 
-export function csrfHeader(): Record<string, string> {
+/**
+ * The CSRF token of the session this browser holds now. The BFF mints one per session, and
+ * unlike the session cookie it is readable, so it also tells one session from another.
+ */
+export function csrfToken(): string | null {
   // Prefer the `__Host-` (host-locked) cookie so a subdomain-injected plain
   // `invest_csrf` can't shadow it; fall back to the dev (unprefixed) name.
-  const token = readCookie("__Host-invest_csrf") ?? readCookie("invest_csrf");
+  return readCookie("__Host-invest_csrf") ?? readCookie("invest_csrf");
+}
+
+export function csrfHeader(token = csrfToken()): Record<string, string> {
   return token ? { [CSRF_HEADER]: token } : {};
 }

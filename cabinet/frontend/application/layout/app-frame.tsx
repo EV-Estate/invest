@@ -10,6 +10,7 @@ import { AppShell, BottomTabBar, type NavGroup, type NavItem, ShellNav, TopBar }
 
 import { SessionControl } from "@/application/layout/session-control";
 import { prefetchRoute } from "@/application/prefetch";
+import { SignOutNotice } from "@/features/sign-out";
 import { allocationsResource } from "@/entities/fund/model/fund-resource";
 import { meets, requirementOf } from "@/shared/config/route-permissions";
 import { SUPPORT_EMAIL } from "@/shared/config/support";
@@ -106,6 +107,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
         />
       }
       topBar={<TopBar end={<SessionControl />} />}
+      banner={<SignOutNotice />}
       tabBar={<BottomTabBar items={tabs} pathname={pathname} linkComponent={Link} onItemIntent={warm} labels={{ nav: t("nav.a11y.primary", "Primary") }} />}
     >
       {children}

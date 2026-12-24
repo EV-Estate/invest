@@ -14,6 +14,7 @@
 // on its changes; components use `useSession()`. Only code below React reads it directly.
 
 import { apiPath } from "@/shared/config/base-path";
+import { csrfToken } from "@/shared/lib/csrf-client";
 import { openSessionChannel, type SessionChannel } from "@/shared/lib/session-channel";
 import { GUEST, LOADING, UNAVAILABLE, parseSession, sessionUser, type KnownUser, type SessionState, type SettledSession } from "@/shared/lib/session-state";
 
@@ -31,6 +32,8 @@ export interface SessionStoreOptions {
   /** One read of the BFF. `null` is "the answer is unknown"; it never rejects. */
   read: () => Promise<SettledSession | null>;
   channel?: SessionChannel | null;
+  /** What tells the session cookie the browser holds now from another one. */
+  cookie?: () => string | null;
   now?: () => number;
 }
 
@@ -41,6 +44,8 @@ export interface SessionStore {
   /** How many times the session was settled — a cheap "did it change under me". */
   generation(): number;
   subscribe(listener: SessionListener): () => void;
+  /** The browser holds another session's cookie than the one the known user was read with. */
+  cookieMoved(): boolean;
   /** Read the BFF now. Concurrent callers share one read. `null`: unknown, or overtaken. */
   refresh(): Promise<SettledSession | null>;
   /** Wait for the first answer, and read again once the last one is `STALE_MS` old. */
@@ -51,9 +56,10 @@ export interface SessionStore {
   verify(): void;
 }
 
-export function createSessionStore({ read, channel = null, now = Date.now }: SessionStoreOptions): SessionStore {
+export function createSessionStore({ read, channel = null, cookie = () => null, now = Date.now }: SessionStoreOptions): SessionStore {
   let state: SessionState = LOADING;
   let known: KnownUser;
+  let settledWith: string | null = null;
   let generation = 0;
   let inflight: Promise<SettledSession | null> | null = null;
   /// Moves when the session is settled by something other than a read, so that a read which
@@ -85,6 +91,8 @@ export function createSessionStore({ read, channel = null, now = Date.now }: Ses
   function refresh(announce = true): Promise<SettledSession | null> {
     if (inflight) return inflight;
     const started = epoch;
+    // Taken before the read: a cookie replaced while it runs must count as moved.
+    const seen = cookie();
     attemptedAt = now();
     const run = read()
       .then((answer) => {
@@ -94,6 +102,7 @@ export function createSessionStore({ read, channel = null, now = Date.now }: Ses
           if (state.status === "loading") move(UNAVAILABLE, known);
           return null;
         }
+        settledWith = seen;
         settle(answer, announce);
         return answer;
       })
@@ -132,6 +141,7 @@ export function createSessionStore({ read, channel = null, now = Date.now }: Ses
         listeners.delete(listener);
       };
     },
+    cookieMoved: () => typeof known === "string" && cookie() !== settledWith,
     refresh: () => refresh(),
     async ensureFresh() {
       if (state.status === "loading" && inflight) await inflight;
@@ -157,11 +167,12 @@ async function readBff(): Promise<SettledSession | null> {
   }
 }
 
-const store = createSessionStore({ read: readBff, channel: openSessionChannel() });
+const store = createSessionStore({ read: readBff, channel: openSessionChannel(), cookie: csrfToken });
 
 export const currentSession = store.current;
 export const onSessionChange = store.subscribe;
 export const sessionGeneration = store.generation;
+export const sessionCookieMoved = store.cookieMoved;
 export const refreshSession = store.refresh;
 export const refreshIfStale = store.ensureFresh;
 export const expireSession = store.expire;

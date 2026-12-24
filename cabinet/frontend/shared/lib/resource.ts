@@ -137,7 +137,11 @@ export interface Resource<T, A extends unknown[]> {
   peek: (...args: A) => T | undefined;
   /** Warm the cache ahead of a navigation. Fire-and-forget; failures are ignored. */
   prefetch: (...args: A) => void;
-  /** Write a value straight in — for a mutation whose response IS the new state. */
+  /**
+   * Write a value straight in — for a mutation whose response IS the new state. Nothing here
+   * checks whose value it is: publish in the same step as the answer of `api-client.ts`, which
+   * rejects one that outlived its user, or publish product-level data only (the book socket).
+   */
   publish: (value: T, ...args: A) => void;
   /**
    * Follow one key's snapshot outside React — for a store or a feed that has to act when a
