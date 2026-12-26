@@ -158,6 +158,9 @@ impl MoneyLedger for ScopeLedgerClient {
 			ttl_seconds: request.ttl_seconds.unwrap_or(0),
 			idempotency_key: request.key.as_str().to_owned(),
 			subject_ref: request.subject_ref.as_str().to_owned(),
+			// `true` lets banking cover a shortfall from the user's `main`. invest spends only
+			// what the user moved to their account in the scope.
+			started_by_person: false,
 		};
 		let hold = self
 			.send(&self.client, message, |mut client, request| async move { client.reserve(request).await })
@@ -261,6 +264,8 @@ impl MoneyLedger for ScopeLedgerClient {
 			subject_ref: request.subject_ref.as_str().to_owned(),
 			memo: String::new(),
 			reason: reason as i32,
+			// invest charges nobody, so no payout of its gives a charge back.
+			refund_of_charge: String::new(),
 		};
 		let payout = self
 			.send(&self.client, message, |mut client, request| async move { client.payout(request).await })

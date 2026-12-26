@@ -61,7 +61,18 @@ impl ScopeLedgerService for Banking {
 
 	async fn reserve(&self, request: Request<pb::ReserveRequest>) -> Result<Response<pb::Hold>, Status> {
 		authorized(&request)?;
+		if request.get_ref().started_by_person {
+			return Err(Status::invalid_argument("invest never draws on main"));
+		}
 		not_yet("Reserve")
+	}
+
+	async fn publish_unit(&self, _: Request<pb::PublishUnitRequest>) -> Result<Response<pb::ScopeUnit>, Status> {
+		not_yet("PublishUnit")
+	}
+
+	async fn get_user_balance(&self, _: Request<pb::GetUserBalanceRequest>) -> Result<Response<pb::UserBalance>, Status> {
+		not_yet("GetUserBalance")
 	}
 
 	async fn capture(&self, _: Request<pb::CaptureRequest>) -> Result<Response<pb::Hold>, Status> {
@@ -144,6 +155,7 @@ impl ScopeLedgerService for Banking {
 			subject_ref: format!("book_order:{id}"),
 			mandate_id: String::new(),
 			placed_by_client: "invest".into(),
+			spilled: String::new(),
 		};
 		Ok(Response::new(match req.page_token.as_str() {
 			"" => pb::ListHoldsResponse {

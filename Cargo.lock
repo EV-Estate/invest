@@ -1654,7 +1654,7 @@ dependencies = [
 [[package]]
 name = "evbanking_contracts"
 version = "0.1.0"
-source = "git+https://github.com/EV-Main/banking.git?rev=8c52e789f5f6740dc380e539e5474b8dc3c2ba1b#8c52e789f5f6740dc380e539e5474b8dc3c2ba1b"
+source = "git+https://github.com/EV-Main/banking.git?rev=457fe8401639136c0e02f1108afe34d5094ea204#457fe8401639136c0e02f1108afe34d5094ea204"
 dependencies = [
  "prost",
  "tonic 0.14.6",
