@@ -1,4 +1,8 @@
 {
+  "account.investNotifications": {
+    "en": "Invest notifications",
+    "t": "Уведомления invest"
+  },
   "account.limit.day": {
     "en": "In 24 hours",
     "t": "За 24 часа"
@@ -2727,6 +2731,58 @@
     "en": "Wallet",
     "t": "Кошелёк"
   },
+  "notify.byEmail": {
+    "en": "Also by email",
+    "t": "Также по почте"
+  },
+  "notify.channel.accountOff": {
+    "en": "This channel is off for your whole EV account, so nothing is sent through it.",
+    "t": "Этот канал выключен для всего аккаунта EV, поэтому через него ничего не приходит."
+  },
+  "notify.channel.email": {
+    "en": "By email",
+    "t": "По почте"
+  },
+  "notify.channel.inApp": {
+    "en": "In the cabinet",
+    "t": "В кабинете"
+  },
+  "notify.channels": {
+    "en": "How invest reaches you",
+    "t": "Как invest связывается с вами"
+  },
+  "notify.closed": {
+    "en": "Invest is closed and sends no notices.",
+    "t": "Invest закрыт и не отправляет уведомления."
+  },
+  "notify.emailOff": {
+    "en": "Email is off for your whole EV account, so invest sends you none.",
+    "t": "Почта выключена для всего аккаунта EV, поэтому invest не присылает вам писем."
+  },
+  "notify.emailUnverified": {
+    "en": "Your address {email} isn't confirmed, so no email is sent to it.",
+    "t": "Адрес {email} не подтверждён, поэтому письма на него не отправляются."
+  },
+  "notify.noTopics": {
+    "en": "Invest has no notices to choose from yet.",
+    "t": "У invest пока нет уведомлений на выбор."
+  },
+  "notify.required": {
+    "en": "Always on. You can't switch this notice off.",
+    "t": "Всегда включено. Это уведомление нельзя отключить."
+  },
+  "notify.requiredBecause": {
+    "en": "Always on. Reason: {reason}",
+    "t": "Всегда включено. Причина: {reason}"
+  },
+  "notify.topicByEmail": {
+    "en": "{topic}: also by email",
+    "t": "{topic}: также по почте"
+  },
+  "notify.topics": {
+    "en": "What to tell you about",
+    "t": "О чём вам сообщать"
+  },
   "payment.landing.aborted.body": {
     "en": "Open it again when you are ready.",
     "t": "Откройте его снова, когда будете готовы."
@@ -2862,6 +2918,14 @@
   "property.weight": {
     "en": "{pct} of the fund, as of {date}",
     "t": "{pct} фонда, на {date}"
+  },
+  "settings.subtitle": {
+    "en": "What invest tells you about, and how",
+    "t": "О чём и как invest вам сообщает"
+  },
+  "settings.title": {
+    "en": "Invest notifications",
+    "t": "Уведомления invest"
   },
   "shell.find.actions": {
     "en": "Actions",

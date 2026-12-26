@@ -1,4 +1,8 @@
 {
+  "account.investNotifications": {
+    "en": "Invest notifications",
+    "t": "Invest-Benachrichtigungen"
+  },
   "account.limit.day": {
     "en": "In 24 hours",
     "t": "In 24 Stunden"
@@ -2727,6 +2731,58 @@
     "en": "Wallet",
     "t": "Wallet"
   },
+  "notify.byEmail": {
+    "en": "Also by email",
+    "t": "Auch per E-Mail"
+  },
+  "notify.channel.accountOff": {
+    "en": "This channel is off for your whole EV account, so nothing is sent through it.",
+    "t": "Dieser Kanal ist für Ihr gesamtes EV-Konto ausgeschaltet, daher wird darüber nichts gesendet."
+  },
+  "notify.channel.email": {
+    "en": "By email",
+    "t": "Per E-Mail"
+  },
+  "notify.channel.inApp": {
+    "en": "In the cabinet",
+    "t": "Im Cabinet"
+  },
+  "notify.channels": {
+    "en": "How invest reaches you",
+    "t": "Wie invest Sie erreicht"
+  },
+  "notify.closed": {
+    "en": "Invest is closed and sends no notices.",
+    "t": "Invest ist geschlossen und sendet keine Benachrichtigungen."
+  },
+  "notify.emailOff": {
+    "en": "Email is off for your whole EV account, so invest sends you none.",
+    "t": "E-Mail ist für Ihr gesamtes EV-Konto ausgeschaltet, daher sendet Ihnen invest keine."
+  },
+  "notify.emailUnverified": {
+    "en": "Your address {email} isn't confirmed, so no email is sent to it.",
+    "t": "Ihre Adresse {email} ist nicht bestätigt, daher werden keine E-Mails dorthin gesendet."
+  },
+  "notify.noTopics": {
+    "en": "Invest has no notices to choose from yet.",
+    "t": "Invest hat noch keine Benachrichtigungen zur Auswahl."
+  },
+  "notify.required": {
+    "en": "Always on. You can't switch this notice off.",
+    "t": "Immer an. Sie können diese Benachrichtigung nicht ausschalten."
+  },
+  "notify.requiredBecause": {
+    "en": "Always on. Reason: {reason}",
+    "t": "Immer an. Grund: {reason}"
+  },
+  "notify.topicByEmail": {
+    "en": "{topic}: also by email",
+    "t": "{topic}: auch per E-Mail"
+  },
+  "notify.topics": {
+    "en": "What to tell you about",
+    "t": "Worüber wir Sie informieren"
+  },
   "payment.landing.aborted.body": {
     "en": "Open it again when you are ready.",
     "t": "Öffnen Sie es erneut, wenn Sie bereit sind."
@@ -2862,6 +2918,14 @@
   "property.weight": {
     "en": "{pct} of the fund, as of {date}",
     "t": "{pct} des Fonds, Stand {date}"
+  },
+  "settings.subtitle": {
+    "en": "What invest tells you about, and how",
+    "t": "Worüber invest Sie informiert und wie"
+  },
+  "settings.title": {
+    "en": "Invest notifications",
+    "t": "Invest-Benachrichtigungen"
   },
   "shell.find.actions": {
     "en": "Actions",

@@ -22,6 +22,7 @@ All under `/cabinet/{locale}`; a request without a locale is redirected into one
 | `/wallet` | Banking's wallet element, `scope="invest"` (`@evinvest/banking`). The only other cash on screen is the account that pays for a product, on `/invest/[service]` |
 | `/wallet/action/payment/[id]` | Landing of a payment-consent notice: the "Review the payment" button opens the answer page on evinvest.ltd in a popup (`openWalletAction`) and shows how it ended. No sign-in gate; it never answers the payment itself |
 | `/account` | Concierge's account element (`@evinvest/concierge`): profile, security, identity verification |
+| `/settings` | Invest's own notices: topics and channels (`features/notification-settings`, a block that needs no page of its own) |
 | `/admin/allocations` | Allocation registry; "Manage access" leads to `evinvest.ltd/admin/scopes`, where scope and panel grants live (§7) |
 | `/admin/valuation`, `/admin/fees`, `/admin/revenue` | Valuation and redemptions, fee terms, fund revenue |
 | `/admin/treasury` | Held through allocations: every allocation's cash, units, NAV and largest holders, `fee` and `fund` included (#36) |

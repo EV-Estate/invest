@@ -1,4 +1,8 @@
 {
+  "account.investNotifications": {
+    "en": "Invest notifications",
+    "t": "Thông báo của invest"
+  },
   "account.limit.day": {
     "en": "In 24 hours",
     "t": "Trong 24 giờ"
@@ -2727,6 +2731,58 @@
     "en": "Wallet",
     "t": "Ví"
   },
+  "notify.byEmail": {
+    "en": "Also by email",
+    "t": "Gửi cả qua email"
+  },
+  "notify.channel.accountOff": {
+    "en": "This channel is off for your whole EV account, so nothing is sent through it.",
+    "t": "Kênh này đang tắt cho toàn bộ tài khoản EV của bạn nên không có gì được gửi qua đó."
+  },
+  "notify.channel.email": {
+    "en": "By email",
+    "t": "Qua email"
+  },
+  "notify.channel.inApp": {
+    "en": "In the cabinet",
+    "t": "Trong cabinet"
+  },
+  "notify.channels": {
+    "en": "How invest reaches you",
+    "t": "Cách invest liên hệ với bạn"
+  },
+  "notify.closed": {
+    "en": "Invest is closed and sends no notices.",
+    "t": "Invest đã đóng và không gửi thông báo nào."
+  },
+  "notify.emailOff": {
+    "en": "Email is off for your whole EV account, so invest sends you none.",
+    "t": "Email đang tắt cho toàn bộ tài khoản EV của bạn nên invest không gửi email nào."
+  },
+  "notify.emailUnverified": {
+    "en": "Your address {email} isn't confirmed, so no email is sent to it.",
+    "t": "Địa chỉ {email} chưa được xác nhận nên không có email nào được gửi tới đó."
+  },
+  "notify.noTopics": {
+    "en": "Invest has no notices to choose from yet.",
+    "t": "Invest chưa có thông báo nào để chọn."
+  },
+  "notify.required": {
+    "en": "Always on. You can't switch this notice off.",
+    "t": "Luôn bật. Bạn không thể tắt thông báo này."
+  },
+  "notify.requiredBecause": {
+    "en": "Always on. Reason: {reason}",
+    "t": "Luôn bật. Lý do: {reason}"
+  },
+  "notify.topicByEmail": {
+    "en": "{topic}: also by email",
+    "t": "{topic}: gửi cả qua email"
+  },
+  "notify.topics": {
+    "en": "What to tell you about",
+    "t": "Những điều cần báo cho bạn"
+  },
   "payment.landing.aborted.body": {
     "en": "Open it again when you are ready.",
     "t": "Hãy mở lại khi bạn sẵn sàng."
@@ -2862,6 +2918,14 @@
   "property.weight": {
     "en": "{pct} of the fund, as of {date}",
     "t": "{pct} của quỹ, tính đến {date}"
+  },
+  "settings.subtitle": {
+    "en": "What invest tells you about, and how",
+    "t": "Invest báo cho bạn điều gì và bằng cách nào"
+  },
+  "settings.title": {
+    "en": "Invest notifications",
+    "t": "Thông báo của invest"
   },
   "shell.find.actions": {
     "en": "Actions",

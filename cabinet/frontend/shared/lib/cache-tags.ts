@@ -12,6 +12,8 @@
 export const TAG = {
   /** The accounts that pay for products: the balance, what is on hold, what is used of the mandate. */
   account: "account",
+  /** The Invest section of the notification settings. */
+  notifications: "notifications",
   /** Fund positions — units, cost basis, P&L. */
   positions: "positions",
   /** The caller's own redemption requests. */

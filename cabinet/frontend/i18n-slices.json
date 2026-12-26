@@ -125,6 +125,7 @@
   ],
   "routes": {
     "app/[locale]/(app)/account/page.tsx": [
+      "account.investNotifications",
       "account.loadFailed",
       "account.subtitle",
       "account.title"
@@ -1180,6 +1181,24 @@
       "tips.dashboard.stats.unrealized-pnl.body",
       "tips.dashboard.stats.unrealized-pnl.title",
       "ui.reloadPage"
+    ],
+    "app/[locale]/(app)/settings/page.tsx": [
+      "notify.byEmail",
+      "notify.channel.accountOff",
+      "notify.channel.email",
+      "notify.channel.inApp",
+      "notify.channels",
+      "notify.closed",
+      "notify.emailOff",
+      "notify.emailUnverified",
+      "notify.noTopics",
+      "notify.required",
+      "notify.requiredBecause",
+      "notify.topicByEmail",
+      "notify.topics",
+      "settings.subtitle",
+      "settings.title",
+      "status.notLoaded"
     ],
     "app/[locale]/(app)/statement/page.tsx": [
       "approval.expiry.days",

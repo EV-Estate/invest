@@ -22,6 +22,7 @@ import { adminAllocationsResource, allocationTreasuryResource, fundRevenueResour
 import { bookPolicyResource, bookSnapshotResource, bookTradesResource, openOrdersResource } from "@/entities/book/model/book-resource";
 import { allocationsResource, fundNavResource, positionsResource, redemptionsResource, subscriptionsResource } from "@/entities/fund/model/fund-resource";
 import { subscriptionPageResource } from "@/entities/fund/model/statement-resource";
+import { notificationSettingsResource } from "@/entities/notification/model/notification-resource";
 
 // Zone-relative paths, exactly as the navigation writes them (basePath is not part of these).
 // Ordered longest-prefix-first so `/invest/<service>` isn't answered by `/invest`.
@@ -43,6 +44,7 @@ const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = 
       allocationsResource.prefetch();
     },
   },
+  { prefix: "/settings", warm: () => notificationSettingsResource.prefetch() },
   {
     prefix: "/invest/",
     warm: (path) => {
