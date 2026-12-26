@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use invest_domain::architecture::Gateway;
 
 use crate::ports::money::{
-	AccountLabel, CaptureRequest, FeeSweepRequest, Hold, HoldId, MoneyKey, MoneyLedger, MoneyLedgerError, OperationId, Payout, PayoutRequest, PendingOperation, RequestPayoutRequest,
-	ReserveRequest, ScopeAccount, ScopeId, Transfer, VoidRequest,
+	AccountLabel, CaptureRequest, FeeSweepRequest, Hold, HoldId, MandateRequest, MoneyKey, MoneyLedger, MoneyLedgerError, NewMandateRequest, OperationId, Payout, PayoutRequest,
+	PendingOperation, RequestPayoutRequest, ReserveRequest, ScopeAccount, ScopeId, Transfer, UserBalance, VoidRequest,
 };
 
 pub mod fake;
@@ -72,6 +72,14 @@ impl MoneyLedger for Unconfigured {
 	}
 
 	async fn pending_operation(&self, _: &ScopeId, _: &OperationId) -> Result<PendingOperation, MoneyLedgerError> {
+		unconfigured()
+	}
+
+	async fn user_balance(&self, _: &ScopeId, _: &str) -> Result<UserBalance, MoneyLedgerError> {
+		unconfigured()
+	}
+
+	async fn request_mandate(&self, _: &NewMandateRequest) -> Result<MandateRequest, MoneyLedgerError> {
 		unconfigured()
 	}
 }

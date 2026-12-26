@@ -17,10 +17,12 @@
 //   · idle — once the shell is up, warm the handful of reads shared by most screens, at
 //     idle priority so they never race the reads the current screen is making for itself.
 
+import { accountResource } from "@/entities/account/model/account-resource";
 import { adminAllocationsResource, allocationTreasuryResource, fundRevenueResource, redemptionQueueResource } from "@/entities/admin/model/admin-resource";
 import { bookPolicyResource, bookSnapshotResource, bookTradesResource, openOrdersResource } from "@/entities/book/model/book-resource";
 import { allocationsResource, fundNavResource, positionsResource, redemptionsResource, subscriptionsResource } from "@/entities/fund/model/fund-resource";
 import { subscriptionPageResource } from "@/entities/fund/model/statement-resource";
+import { notificationSettingsResource } from "@/entities/notification/model/notification-resource";
 
 // Zone-relative paths, exactly as the navigation writes them (basePath is not part of these).
 // Ordered longest-prefix-first so `/invest/<service>` isn't answered by `/invest`.
@@ -42,6 +44,7 @@ const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = 
       allocationsResource.prefetch();
     },
   },
+  { prefix: "/settings", warm: () => notificationSettingsResource.prefetch() },
   {
     prefix: "/invest/",
     warm: (path) => {
@@ -54,6 +57,7 @@ const ROUTES: ReadonlyArray<{ prefix: string; warm: (path: string) => void }> = 
       const service = decodeURIComponent(slug ?? "");
       if (!service) return;
       fundNavResource.prefetch(service);
+      accountResource.prefetch(service);
       bookPolicyResource.prefetch(service);
       if (surface === "trade") {
         // The terminal: the book paints from the cache before the socket's first frame lands.

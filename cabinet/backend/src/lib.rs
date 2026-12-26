@@ -13,6 +13,7 @@ pub mod cookies;
 pub mod db;
 pub mod dto;
 pub mod error;
+pub mod notifications;
 pub mod routes;
 pub mod session;
 pub mod state;

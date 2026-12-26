@@ -6,10 +6,14 @@
 //
 // Kept in one file because the interesting cases cross entity boundaries: subscribing to a
 // fund moves the positions AND the fees accrued on them. A per-entity constant would put the
-// relationship nowhere. Cash is not among the facts: it is banking's, read only by its
-// wallet element.
+// relationship nowhere. The only cash among the facts is on the accounts that pay for products;
+// the main account is banking's, read by its wallet element.
 
 export const TAG = {
+  /** The accounts that pay for products: the balance, what is on hold, what is used of the mandate. */
+  account: "account",
+  /** The Invest section of the notification settings. */
+  notifications: "notifications",
   /** Fund positions — units, cost basis, P&L. */
   positions: "positions",
   /** The caller's own redemption requests. */

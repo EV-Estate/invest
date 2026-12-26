@@ -21,6 +21,7 @@ import { Skeleton } from "@evinvest/uikit";
 
 import { bookPolicyResource } from "@/entities/book/model/book-resource";
 import { accruedFeesResource, allocationDetailResource, allocationsResource, feePolicyResource, fundNavResource, positionsResource, redemptionsResource } from "@/entities/fund/model/fund-resource";
+import { AccountPanel } from "@/features/product-account";
 import type { AccruedFees, Allocation, FeePolicy, FundNav, PositionList, RedemptionList } from "@/shared/contracts";
 import type { BookPolicy } from "@/shared/contracts/book";
 import { type ResourceSeed, useResource, useSeededResource } from "@/shared/lib/resource";
@@ -104,8 +105,8 @@ export function ProductView({ service, initial }: { service: string; initial?: P
   // In every state of the product: whether a request went through does not depend on it.
   const outcomes = (subscribeOpen: boolean, redeemOpen: boolean) => (
     <>
-      <SubscribeOutcome deal={subscribing} formOpen={subscribeOpen} />
-      <RedeemOutcome deal={redeeming} formOpen={redeemOpen} />
+      <SubscribeOutcome service={service} deal={subscribing} formOpen={subscribeOpen} />
+      <RedeemOutcome service={service} deal={redeeming} formOpen={redeemOpen} />
     </>
   );
   if (product === undefined) return <ProductLoading entrance={entrance} />;
@@ -158,6 +159,9 @@ export function ProductView({ service, initial }: { service: string; initial?: P
           {inKind && <InKindNote />}
 
           {outcomes(card && side === "subscribe", card && side === "redeem" && held !== null)}
+
+          {/* What a deal can spend, and for a closed product where the cash of a redemption goes. */}
+          {!(closed && held === null) && <AccountPanel service={service} />}
 
           {nav === null ? (
             <ReadState read={navRead} skeleton={<Skeleton className="h-64 w-full" />}>

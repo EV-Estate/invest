@@ -10,7 +10,9 @@ use invest_cabinet_backend::{
 	analytics::Analytics,
 	config::AppConfig,
 	cookies::CookieNames,
-	db, routes,
+	db,
+	notifications::NoProductChannels,
+	routes,
 	session::Sessions,
 	state::{AppState, Grpc},
 };
@@ -76,12 +78,14 @@ async fn run(config: AppConfig) -> color_eyre::Result<()> {
 	db::migrate(&pool).await?;
 
 	// Lazy: the BFF boots and serves its probe while concierge or invest-core are down.
-	let concierge = ConciergeClient::connect_lazy(ClientConfig::new(
-		config.concierge_grpc_addr.clone(),
-		config.concierge_client_id.clone(),
-		config.concierge_client_secret.clone(),
-	))
-	.context("invalid CONCIERGE_GRPC_ADDR")?;
+	let concierge = Arc::new(
+		ConciergeClient::connect_lazy(ClientConfig::new(
+			config.concierge_grpc_addr.clone(),
+			config.concierge_client_id.clone(),
+			config.concierge_client_secret.clone(),
+		))
+		.context("invalid CONCIERGE_GRPC_ADDR")?,
+	);
 	let grpc = Grpc::connect_lazy(&config.invest_core_grpc_addr).context("invalid INVEST_CORE_GRPC_ADDR")?;
 	let analytics = Analytics::from_base_url(config.analytics_base_url.as_deref()).context("invalid ANALYTICS_BASE_URL")?;
 
@@ -95,7 +99,9 @@ async fn run(config: AppConfig) -> color_eyre::Result<()> {
 	);
 	let state = AppState {
 		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
-		sessions: Arc::new(Sessions::new(pool, Arc::new(concierge))),
+		sessions: Arc::new(Sessions::new(pool, concierge.clone())),
+		inbox: concierge,
+		channels: Arc::new(NoProductChannels),
 		grpc,
 		analytics: Arc::new(analytics),
 		config: Arc::new(config),

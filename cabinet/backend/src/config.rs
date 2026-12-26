@@ -27,7 +27,8 @@ ev::settings! {
 		#[secret]
 		concierge_client_secret: String,
 		/// The public origin of concierge's web surface; the browser is sent to
-		/// `<origin>/api/auth/authorize`.
+		/// `<origin>/api/auth/authorize`. The wallet is on the same site, so a mandate's grant
+		/// page is accepted from this origin only.
 		concierge_public_origin: String = "https://evinvest.ltd",
 		/// The analytics service inside the cluster (`http://host:59079`): the buildings behind
 		/// a fund. Unset ⇒ `funds/property-exposure` answers 503 and the cabinet hides the
@@ -72,6 +73,12 @@ impl AppConfig {
 	/// The origin without a trailing slash — what a browser sends as `Origin`.
 	pub fn cabinet_origin(&self) -> &str {
 		self.cabinet_public_origin.trim_end_matches('/')
+	}
+
+	/// Whether `url` is a page of evinvest.ltd, where the wallet is. The slash after the origin
+	/// is what tells `https://evinvest.ltd.example/` from it.
+	pub fn is_wallet_page(&self, url: &str) -> bool {
+		url.strip_prefix(self.concierge_public_origin.trim_end_matches('/')).is_some_and(|path| path.starts_with('/'))
 	}
 
 	/// Where concierge sends the browser back with the code. Must equal the URI registered
@@ -139,6 +146,25 @@ mod tests {
 		assert!(!AppConfig::required_var_names("production").contains(&"SENTRY_DSN".to_string()));
 		let config = load(&[("APP_ENV", "production")]);
 		assert_eq!(config.sentry_dsn, None);
+	}
+
+	#[test]
+	fn a_wallet_page_is_of_the_configured_origin_and_no_look_alike() {
+		for origin in ["https://evinvest.ltd", "https://evinvest.ltd/"] {
+			let config = load(&[("CONCIERGE_PUBLIC_ORIGIN", origin)]);
+			assert!(config.is_wallet_page("https://evinvest.ltd/wallet/mandate?request=r-1"));
+			for wrong in [
+				"https://evinvest.ltd.example/wallet",
+				"https://evinvest.ltd@example.com/",
+				"https://evinvest.ltd:8443/wallet",
+				"http://evinvest.ltd/wallet",
+				"https://evinvest.ltd",
+				"javascript:alert(1)",
+				"",
+			] {
+				assert!(!config.is_wallet_page(wrong), "{wrong}");
+			}
+		}
 	}
 
 	/// A cabinet without analytics loses one block, so a deploy must not wait for it.

@@ -15,7 +15,9 @@
 use std::{future::Future, time::Duration};
 
 use async_trait::async_trait;
-use evbanking_contracts::scope::v1::{self as pb, money_event::Kind, money_events_client::MoneyEventsClient, scope_ledger_service_client::ScopeLedgerServiceClient};
+use evbanking_contracts::scope::v1::{
+	self as pb, mandate_request_service_client::MandateRequestServiceClient, money_event::Kind, money_events_client::MoneyEventsClient, scope_ledger_service_client::ScopeLedgerServiceClient,
+};
 use invest_domain::{architecture::Gateway, money::Usdt};
 use tonic::{
 	Code, Request, Status,
@@ -24,9 +26,9 @@ use tonic::{
 
 use super::token::TokenSource;
 use crate::ports::money::{
-	AccountLabel, CaptureRequest, CaptureTo, FeeSweepRequest, Hold, HoldId, HoldState, MoneyEvent, MoneyEventKind, MoneyEventPage, MoneyEventSource, MoneyKey, MoneyLedger, MoneyLedgerError,
-	OperationId, Payout, PayoutLine, PayoutReason, PayoutRequest, PendingOperation, PendingOperationState, Refusal, RequestPayoutRequest, ReserveRequest, ScopeAccount, ScopeId, Transfer,
-	VoidRequest,
+	AccountLabel, CaptureRequest, CaptureTo, FeeSweepRequest, Hold, HoldId, HoldState, MandateOperation, MandateRequest, MoneyEvent, MoneyEventKind, MoneyEventPage, MoneyEventSource,
+	MoneyKey, MoneyLedger, MoneyLedgerError, NewMandateRequest, OperationId, Payout, PayoutLine, PayoutReason, PayoutRequest, PendingOperation, PendingOperationState, Refusal,
+	RequestPayoutRequest, ReserveRequest, ScopeAccount, ScopeId, Transfer, UserBalance, UserMandate, VoidRequest,
 };
 
 /// What [`ScopeLedgerClient::request_payout`] calls banking's RESOURCE_EXHAUSTED: too many
@@ -35,6 +37,12 @@ pub const APPROVAL_QUEUE_FULL: &str = "approval_queue_full";
 /// Deadline on one call. A saga step that times out is retried with the same key, so a
 /// short bound costs nothing but a retry, and a hung banking cannot hold a relay pass.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Deadline on one call a user's page waits for, the token included. Half of what the cabinet's
+/// BFF waits for invest-core, so a hung banking is `money_unavailable` there and not a lost
+/// answer of invest-core's.
+const USER_CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many of those calls may be in flight at once.
+const USER_CALLS_IN_FLIGHT: usize = 16;
 
 /// Holds asked per `ListHolds` page (banking's maximum) and the pages one walk may take
 /// before it is called broken.
@@ -64,6 +72,10 @@ pub struct ScopeLedgerClient {
 	/// banking serves `MoneyEvents` on the scope ledger's listener, behind the same mTLS
 	/// identity and token.
 	events: MoneyEventsClient<Channel>,
+	/// The calls a user's page waits for, on a connection of their own: banking serves 64 calls
+	/// at once per connection, and page views must not take them from the money sagas.
+	user_accounts: ScopeLedgerServiceClient<Channel>,
+	mandates: MandateRequestServiceClient<Channel>,
 	tokens: TokenSource,
 }
 
@@ -77,23 +89,37 @@ impl ScopeLedgerClient {
 		if let Some(domain) = &config.tls_domain {
 			tls = tls.domain_name(domain.clone());
 		}
-		let channel = Endpoint::from_shared(config.addr.clone())?.timeout(CALL_TIMEOUT).tls_config(tls)?.connect_lazy();
-		let tokens = TokenSource::over_channel(channel.clone());
-		Ok(Self::from_parts(channel, tokens))
+		Ok(Self::from_parts(Endpoint::from_shared(config.addr.clone())?.tls_config(tls)?, TokenSource::over_channel))
 	}
 
-	/// A client over an already built channel and token source — the seam the tests use to
-	/// reach a stub server without TLS and to script the mint.
+	/// A client over a given endpoint and token source — the seam the tests use to reach a
+	/// stub server without TLS and to script the mint.
 	#[cfg(any(test, feature = "test-support"))]
-	pub fn with_parts(channel: Channel, tokens: TokenSource) -> Self {
-		Self::from_parts(channel, tokens)
+	pub fn with_parts(endpoint: Endpoint, tokens: impl FnOnce(Channel) -> TokenSource) -> Self {
+		Self::from_parts(endpoint, tokens)
 	}
 
-	fn from_parts(channel: Channel, tokens: TokenSource) -> Self {
+	fn from_parts(endpoint: Endpoint, tokens: impl FnOnce(Channel) -> TokenSource) -> Self {
+		let channel = endpoint.clone().timeout(CALL_TIMEOUT).connect_lazy();
+		// Its deadline is `user_call`'s: the endpoint's would not count the wait for a free slot.
+		let user_channel = endpoint.concurrency_limit(USER_CALLS_IN_FLIGHT).connect_lazy();
 		Self {
 			client: ScopeLedgerServiceClient::new(channel.clone()),
-			events: MoneyEventsClient::new(channel),
-			tokens,
+			events: MoneyEventsClient::new(channel.clone()),
+			user_accounts: ScopeLedgerServiceClient::new(user_channel.clone()),
+			mandates: MandateRequestServiceClient::new(user_channel),
+			tokens: tokens(channel),
+		}
+	}
+
+	/// [`Self::send`] for a call a user's page waits for, within [`USER_CALL_TIMEOUT`].
+	async fn user_call<C, T, R, Fut>(&self, rpc: &'static str, client: &C, message: T, call: impl FnOnce(C, Request<T>) -> Fut) -> Result<R, MoneyLedgerError>
+	where
+		C: Clone,
+		Fut: Future<Output = Result<tonic::Response<R>, Status>>, {
+		match tokio::time::timeout(USER_CALL_TIMEOUT, self.send(client, message, call)).await {
+			Ok(answer) => answer.map_err(|status| from_status(rpc, status)),
+			Err(_) => Err(MoneyLedgerError::Unavailable(format!("{rpc}: no answer in {USER_CALL_TIMEOUT:?}"))),
 		}
 	}
 
@@ -158,6 +184,9 @@ impl MoneyLedger for ScopeLedgerClient {
 			ttl_seconds: request.ttl_seconds.unwrap_or(0),
 			idempotency_key: request.key.as_str().to_owned(),
 			subject_ref: request.subject_ref.as_str().to_owned(),
+			// `true` lets banking cover a shortfall from the user's `main`. invest spends only
+			// what the user moved to their account in the scope.
+			started_by_person: false,
 		};
 		let hold = self
 			.send(&self.client, message, |mut client, request| async move { client.reserve(request).await })
@@ -261,6 +290,8 @@ impl MoneyLedger for ScopeLedgerClient {
 			subject_ref: request.subject_ref.as_str().to_owned(),
 			memo: String::new(),
 			reason: reason as i32,
+			// invest charges nobody, so no payout of its gives a charge back.
+			refund_of_charge: String::new(),
 		};
 		let payout = self
 			.send(&self.client, message, |mut client, request| async move { client.payout(request).await })
@@ -326,6 +357,52 @@ impl MoneyLedger for ScopeLedgerClient {
 			.await
 			.map_err(|status| from_status("GetPendingOperation", status))?;
 		operation_from_proto(operation)
+	}
+
+	async fn user_balance(&self, scope: &ScopeId, auth_subject: &str) -> Result<UserBalance, MoneyLedgerError> {
+		let message = pb::GetUserBalanceRequest {
+			scope: scope.as_str().to_owned(),
+			auth_subject: auth_subject.to_owned(),
+		};
+		let balance = self
+			.user_call("GetUserBalance", &self.user_accounts, message, |mut client, request| async move {
+				client.get_user_balance(request).await
+			})
+			.await?;
+		user_balance_from_proto(balance)
+	}
+
+	async fn request_mandate(&self, request: &NewMandateRequest) -> Result<MandateRequest, MoneyLedgerError> {
+		let message = pb::CreateMandateRequestRequest {
+			scope: request.scope.as_str().to_owned(),
+			operations: MandateOperation::REQUESTED.map(operation_to_proto).to_vec(),
+			cap_per_op: request.caps.per_op().to_decimal_string(),
+			cap_24h: request.caps.per_24h().to_decimal_string(),
+			cap_outstanding: request.caps.outstanding().to_decimal_string(),
+			cap_book_fill_24h: request.caps.book_fill_24h().to_decimal_string(),
+			// Until revoked. A date would differ between a request and its retry, and banking
+			// would refuse the retry as other terms.
+			mandate_expires_at: 0,
+			idempotency_key: request.key.as_str().to_owned(),
+		};
+		let created = self
+			.user_call("CreateMandateRequest", &self.mandates, message, |mut client, request| async move {
+				client.create_mandate_request(request).await
+			})
+			.await?;
+		// The browser is sent there, so anything but a web address stops here. Whose site it is,
+		// the cabinet's BFF checks: it is configured with the wallet's origin.
+		if created.request_id.is_empty() || !(created.grant_url.starts_with("https://") || created.grant_url.starts_with("http://")) {
+			return Err(MoneyLedgerError::Protocol(format!(
+				"CreateMandateRequest: request {:?} with the grant page {:?}",
+				created.request_id, created.grant_url
+			)));
+		}
+		Ok(MandateRequest {
+			id: created.request_id,
+			grant_url: created.grant_url,
+			expires_at: created.expires_at,
+		})
 	}
 }
 
@@ -442,6 +519,48 @@ fn account_from_proto(account: pb::ScopeAccount) -> Result<ScopeAccount, MoneyLe
 		label: AccountLabel::parse(&account.label).map_err(|err| MoneyLedgerError::Protocol(err.to_string()))?,
 		balance: amount(&account.balance)?,
 		opened_at: account.opened_at,
+	})
+}
+
+fn operation_to_proto(operation: MandateOperation) -> i32 {
+	let operation = match operation {
+		MandateOperation::Reserve => pb::MandateOperation::Reserve,
+		MandateOperation::Charge => pb::MandateOperation::Charge,
+		MandateOperation::BookFill => pb::MandateOperation::BookFill,
+		MandateOperation::Spill => pb::MandateOperation::Spill,
+	};
+	operation as i32
+}
+
+fn user_balance_from_proto(balance: pb::UserBalance) -> Result<UserBalance, MoneyLedgerError> {
+	// banking answers `mandate_required` rather than a balance with no mandate on it.
+	let mandate = balance
+		.mandate
+		.ok_or_else(|| MoneyLedgerError::Protocol("GetUserBalance: a balance without the mandate it is read under".into()))?;
+	Ok(UserBalance {
+		available: amount(&balance.available)?,
+		held: amount(&balance.held)?,
+		mandate: UserMandate {
+			id: mandate.mandate_id,
+			// One from a newer banking is left out: invest cannot use what it cannot name.
+			operations: mandate
+				.operations
+				.iter()
+				.filter_map(|raw| match pb::MandateOperation::try_from(*raw) {
+					Ok(pb::MandateOperation::Reserve) => Some(MandateOperation::Reserve),
+					Ok(pb::MandateOperation::Charge) => Some(MandateOperation::Charge),
+					Ok(pb::MandateOperation::BookFill) => Some(MandateOperation::BookFill),
+					Ok(pb::MandateOperation::Spill) => Some(MandateOperation::Spill),
+					Ok(pb::MandateOperation::Unspecified) | Err(_) => None,
+				})
+				.collect(),
+			cap_per_op: amount(&mandate.cap_per_op)?,
+			cap_24h: amount(&mandate.cap_24h)?,
+			cap_outstanding: amount(&mandate.cap_outstanding)?,
+			used_24h: amount(&mandate.used_24h)?,
+			outstanding: amount(&mandate.outstanding)?,
+			expires_at: (mandate.expires_at != 0).then_some(mandate.expires_at),
+		},
 	})
 }
 

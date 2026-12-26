@@ -103,23 +103,33 @@ export const KEY_AFTER: Readonly<Record<ApiErrorCode, "keep" | "drop">> = {
   insufficient_fund_cash: "drop",
   insufficient_funds: "drop",
   insufficient_units: "drop",
+  mandate_cap: "drop",
   mandate_required: "drop",
+  mandate_unavailable: "drop",
   method_not_allowed: "drop",
   money_refused: "drop",
   not_found: "drop",
+  not_granted: "drop",
   not_implemented: "drop",
   not_redeemable: "drop",
   payload_too_large: "drop",
   product_closed: "drop",
+  scope_closed: "drop",
   scope_frozen: "drop",
   user_frozen: "drop",
   valuation_cooldown: "drop",
 
   // Never an answer to a request with a key.
+  channels_unavailable: "drop",
   invalid_cursor: "drop",
+  not_a_member: "drop",
   not_enough_owners: "drop",
+  notifications_unavailable: "drop",
   reauth_required: "drop",
+  required_topic: "drop",
   too_many_feeds: "drop",
+  unknown_channel: "drop",
+  unknown_topic: "drop",
 };
 
 const namesCode = (body: unknown): boolean => typeof body === "object" && body !== null && "code" in body && typeof body.code === "string";

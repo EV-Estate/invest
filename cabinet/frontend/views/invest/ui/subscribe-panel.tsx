@@ -16,8 +16,11 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 import { Button } from "@evinvest/uikit";
 import { useState } from "react";
 
+import { shortfall } from "@/entities/account/lib/shortfall";
+import { accountResource } from "@/entities/account/model/account-resource";
 import type { FundNav, Subscription } from "@/shared/contracts";
 import { type Nav, pluralCount, toWire } from "@/shared/lib/money";
+import { useResource } from "@/shared/lib/resource";
 import { formatExactUsdt, formatUnits, formatUsdt } from "@/views/invest/lib/format";
 import { checkSubscribe, submittable } from "@/views/invest/lib/subscribe-check";
 import type { Deal } from "@/views/invest/lib/use-deal";
@@ -30,6 +33,7 @@ export function SubscribePanel({ deal, fund, nav, blocked }: { deal: Deal<Subscr
   const { amount, submission } = deal;
   const check = checkSubscribe({ amount, nav });
   const cash = submittable(check);
+  const short = shortfall(useResource(accountResource, nav.service).data, cash);
   /** The price the reader reviewed at; `null` while the form is up. */
   const [reviewed, setReviewed] = useState<Nav | null>(null);
   /** The form came back from its review step: the button that opened it takes the focus. */
@@ -75,6 +79,7 @@ export function SubscribePanel({ deal, fund, nav, blocked }: { deal: Deal<Subscr
         nav={nav}
         disabled={blocked}
         onChange={deal.setAmount}
+        short={short}
         action={
           <Button type="submit" autoFocus={returned} disabled={blocked || submission.submitting || cash === null}>
             {t("invest.review.subscribe", "Review subscription")}

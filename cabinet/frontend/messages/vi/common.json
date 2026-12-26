@@ -1,7 +1,111 @@
 {
+  "account.investNotifications": {
+    "en": "Invest notifications",
+    "t": "Thông báo của invest"
+  },
+  "account.limit.day": {
+    "en": "In 24 hours",
+    "t": "Trong 24 giờ"
+  },
+  "account.limit.fills": {
+    "en": "Paid to sellers in 24 hours",
+    "t": "Trả cho người bán trong 24 giờ"
+  },
+  "account.limit.outstanding": {
+    "en": "On hold at once",
+    "t": "Tạm giữ cùng lúc"
+  },
+  "account.limit.perOperation": {
+    "en": "One purchase",
+    "t": "Một lần mua"
+  },
+  "account.limit.upTo": {
+    "en": "up to {cap} USDT",
+    "t": "tối đa {cap} USDT"
+  },
+  "account.limit.used": {
+    "en": "{used} of {cap} USDT",
+    "t": "{used} trên {cap} USDT"
+  },
   "account.loadFailed": {
     "en": "Your account did not load. Your money is not affected.",
     "t": "Không tải được tài khoản. Tiền của bạn không bị ảnh hưởng."
+  },
+  "account.mandate.foreign": {
+    "en": "We couldn't open the permission page safely, so we stopped. Please contact support.",
+    "t": "Chúng tôi không thể mở trang cấp quyền một cách an toàn nên đã dừng lại. Vui lòng liên hệ bộ phận hỗ trợ."
+  },
+  "account.mandate.grant": {
+    "en": "Grant permission",
+    "t": "Cấp quyền"
+  },
+  "account.mandate.incompleteBody": {
+    "en": "The permission you gave doesn't cover everything invest needs to buy units for you. Grant the new one on evinvest.ltd.",
+    "t": "Quyền bạn đã cấp chưa bao gồm mọi thứ invest cần để mua đơn vị quỹ cho bạn. Hãy cấp quyền mới trên evinvest.ltd."
+  },
+  "account.mandate.incompleteTitle": {
+    "en": "Your permission needs an update",
+    "t": "Quyền của bạn cần được cập nhật"
+  },
+  "account.mandate.limits": {
+    "en": "Limits of your permission",
+    "t": "Hạn mức trong quyền của bạn"
+  },
+  "account.mandate.requiredBody": {
+    "en": "To buy units for you, invest has to put money on your invest account on hold. You allow this once on evinvest.ltd, within the limits below.",
+    "t": "Để mua đơn vị quỹ cho bạn, invest phải tạm giữ tiền trong tài khoản invest của bạn. Bạn cho phép việc này một lần trên evinvest.ltd, trong các hạn mức dưới đây."
+  },
+  "account.mandate.requiredTitle": {
+    "en": "Invest needs your permission",
+    "t": "Invest cần bạn cấp quyền"
+  },
+  "account.mandate.untilRevoked": {
+    "en": "Valid until you take it back in your wallet.",
+    "t": "Có hiệu lực cho đến khi bạn thu hồi trong ví."
+  },
+  "account.mandate.validUntil": {
+    "en": "Valid until {date}.",
+    "t": "Có hiệu lực đến {date}."
+  },
+  "account.openWallet": {
+    "en": "Manage this account in your EV wallet",
+    "t": "Quản lý tài khoản này trong ví EV"
+  },
+  "account.product.available": {
+    "en": "Available",
+    "t": "Khả dụng"
+  },
+  "account.product.balanceHidden": {
+    "en": "We can show your balance once you grant the permission.",
+    "t": "Chúng tôi có thể hiển thị số dư sau khi bạn cấp quyền."
+  },
+  "account.product.fromInvest": {
+    "en": "This product is paid from your invest account, never from your main account.",
+    "t": "Sản phẩm này được thanh toán từ tài khoản invest của bạn, không bao giờ từ tài khoản chính."
+  },
+  "account.product.fromOther": {
+    "en": "This product is paid from your {scope} account. The money on your invest account can't be used for it.",
+    "t": "Sản phẩm này được thanh toán từ tài khoản {scope} của bạn. Không thể dùng tiền trong tài khoản invest cho sản phẩm này."
+  },
+  "account.product.held": {
+    "en": "On hold",
+    "t": "Đang tạm giữ"
+  },
+  "account.product.noAccess": {
+    "en": "Invest can't see this account, so we can't show its balance or limits here.",
+    "t": "Invest không xem được tài khoản này nên chúng tôi không thể hiển thị số dư hay hạn mức ở đây."
+  },
+  "account.product.otherIncomplete": {
+    "en": "The permission invest has for this account doesn't cover everything it needs to buy units for you. Invest can't ask for a new one here.",
+    "t": "Quyền của invest đối với tài khoản này chưa bao gồm mọi thứ cần để mua đơn vị quỹ cho bạn. Invest không thể xin quyền mới tại đây."
+  },
+  "account.product.otherRequired": {
+    "en": "Invest doesn't have your permission for this account and can't ask for it here, so we can't show its balance.",
+    "t": "Invest chưa có quyền của bạn cho tài khoản này và không thể xin quyền tại đây nên chúng tôi không thể hiển thị số dư."
+  },
+  "account.product.title": {
+    "en": "Account for this product",
+    "t": "Tài khoản cho sản phẩm này"
   },
   "account.subtitle": {
     "en": "Profile, identity verification and security",
@@ -10,6 +114,22 @@
   "account.title": {
     "en": "Account",
     "t": "Tài khoản"
+  },
+  "account.transfer.failed": {
+    "en": "The transfer page reported an error. Check your balance before you try again.",
+    "t": "Trang chuyển tiền báo lỗi. Hãy kiểm tra số dư trước khi thử lại."
+  },
+  "account.transfer.open": {
+    "en": "Transfer from your main account",
+    "t": "Chuyển từ tài khoản chính"
+  },
+  "account.transfer.unopened": {
+    "en": "We couldn't open the transfer page. Open your wallet and make the transfer there.",
+    "t": "Chúng tôi không mở được trang chuyển tiền. Hãy mở ví và chuyển tiền tại đó."
+  },
+  "account.transfer.waiting": {
+    "en": "Waiting for the transfer window…",
+    "t": "Đang chờ cửa sổ chuyển tiền…"
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1795,6 +1915,10 @@
     "en": "Your account is suspended. Please contact support.",
     "t": "Tài khoản của bạn đang bị tạm ngưng. Vui lòng liên hệ bộ phận hỗ trợ."
   },
+  "err.accountUnavailable": {
+    "en": "We couldn't read this account. Your money is not affected. Please try again.",
+    "t": "Chúng tôi không đọc được tài khoản này. Tiền của bạn không bị ảnh hưởng. Vui lòng thử lại."
+  },
   "err.belowMinimum": {
     "en": "This amount is too small. Enter a larger one.",
     "t": "Số này quá nhỏ. Hãy nhập số lớn hơn."
@@ -1802,6 +1926,10 @@
   "err.capacityExceeded": {
     "en": "This product doesn't have enough units left for that amount.",
     "t": "Sản phẩm này không còn đủ đơn vị quỹ cho số tiền đó."
+  },
+  "err.channelsUnavailable": {
+    "en": "Invest has no channel settings of its own yet.",
+    "t": "Invest chưa có cài đặt kênh riêng."
   },
   "err.chunkLoad": {
     "en": "This part of the page didn't load.",
@@ -1840,8 +1968,8 @@
     "t": "Hiện quỹ không đủ tiền cho lệnh hoàn vốn này."
   },
   "err.insufficientFunds": {
-    "en": "There isn't enough money in your wallet for this.",
-    "t": "Ví của bạn không đủ tiền cho việc này."
+    "en": "There isn't enough money for this on the account that pays for this product.",
+    "t": "Tài khoản dùng để thanh toán cho sản phẩm này không đủ tiền."
   },
   "err.insufficientUnits": {
     "en": "You don't have that many free units. Units in sell orders and pending redemptions aren't free.",
@@ -1855,9 +1983,17 @@
     "en": "We couldn't identify this request, so we didn't act on it. Reload the page and try again.",
     "t": "Chúng tôi không xác định được yêu cầu này nên chưa thực hiện. Hãy tải lại trang rồi thử lại."
   },
+  "err.mandateCap": {
+    "en": "This amount is above a limit of the permission you gave invest. Enter a smaller amount, or wait until less of the limit is in use.",
+    "t": "Số tiền này vượt một hạn mức trong quyền bạn đã cấp cho invest. Hãy nhập số nhỏ hơn hoặc chờ đến khi hạn mức được giải phóng bớt."
+  },
   "err.mandateRequired": {
-    "en": "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again.",
-    "t": "Invest chưa được phép dùng số tiền này từ ví của bạn. Hãy tăng hạn mức trong ví rồi thử lại."
+    "en": "Invest doesn't have your permission to use the account that pays for this product. Grant it, then try again.",
+    "t": "Invest chưa được bạn cho phép dùng tài khoản thanh toán cho sản phẩm này. Hãy cấp quyền rồi thử lại."
+  },
+  "err.mandateUnavailable": {
+    "en": "Invest can't ask for your permission yet, so you can't buy units for now. Your money is not affected.",
+    "t": "Invest chưa thể xin quyền của bạn nên hiện bạn chưa mua được đơn vị quỹ. Tiền của bạn không bị ảnh hưởng."
   },
   "err.moneyRefused": {
     "en": "Your wallet refused this payment.",
@@ -1871,13 +2007,25 @@
     "en": "Can't reach the server. Check your connection and try again.",
     "t": "Không kết nối được máy chủ. Hãy kiểm tra kết nối và thử lại."
   },
+  "err.notAMember": {
+    "en": "Your EV account isn't a member of invest yet, so it has no invest notifications to set.",
+    "t": "Tài khoản EV của bạn chưa là thành viên của invest nên chưa có thông báo nào của invest để cài đặt."
+  },
   "err.notFound": {
     "en": "Not found.",
     "t": "Không tìm thấy."
   },
+  "err.notGranted": {
+    "en": "Invest can't work with this account right now. This is a problem on our side, and you can't fix it from here. Please contact support.",
+    "t": "Invest hiện không thể làm việc với tài khoản này. Đây là lỗi từ phía chúng tôi và bạn không thể tự khắc phục tại đây. Vui lòng liên hệ bộ phận hỗ trợ."
+  },
   "err.notRedeemable": {
     "en": "These units can't be redeemed for cash. You can sell them on the order book.",
     "t": "Không thể hoàn vốn các đơn vị quỹ này lấy tiền. Bạn có thể bán chúng trên sổ lệnh."
+  },
+  "err.notificationsUnavailable": {
+    "en": "The notification settings didn't answer. Check what is switched on before you try again.",
+    "t": "Phần cài đặt thông báo không phản hồi. Hãy kiểm tra những gì đang bật trước khi thử lại."
   },
   "err.productClosed": {
     "en": "This product isn't open for this right now.",
@@ -1894,6 +2042,14 @@
   "err.requestFailed": {
     "en": "Something went wrong on our side. Please try again.",
     "t": "Đã có sự cố từ phía chúng tôi. Vui lòng thử lại."
+  },
+  "err.requiredTopic": {
+    "en": "This notice can't be switched off.",
+    "t": "Không thể tắt thông báo này."
+  },
+  "err.scopeClosed": {
+    "en": "This section is closed and takes no new payments.",
+    "t": "Mục này đã đóng và không nhận thanh toán mới."
   },
   "err.scopeFrozen": {
     "en": "Payments to invest are paused right now. Please try again later.",
@@ -1918,6 +2074,14 @@
   "err.unauthenticated": {
     "en": "We couldn't confirm your session. Reload the page or sign in again.",
     "t": "Chúng tôi không xác nhận được phiên của bạn. Hãy tải lại trang hoặc đăng nhập lại."
+  },
+  "err.unknownChannel": {
+    "en": "Invest no longer sends notices this way. Reload the page.",
+    "t": "Invest không còn gửi thông báo theo cách này. Hãy tải lại trang."
+  },
+  "err.unknownTopic": {
+    "en": "Invest no longer sends these notices. Reload the page.",
+    "t": "Invest không còn gửi loại thông báo này. Hãy tải lại trang."
   },
   "err.unreadable": {
     "en": "We couldn't read the server's answer, so we don't show it. Please try again.",
@@ -2199,10 +2363,6 @@
     "en": "{pct} of the gain",
     "t": "{pct} của phần lãi"
   },
-  "invest.openWallet": {
-    "en": "Open your wallet",
-    "t": "Mở ví của bạn"
-  },
   "invest.outcomeUnknown": {
     "en": "We don't know yet if this went through",
     "t": "Chưa rõ giao dịch đã được thực hiện hay chưa"
@@ -2371,6 +2531,10 @@
     "en": "You redeem",
     "t": "Bạn hoàn vốn"
   },
+  "invest.shortHint": {
+    "en": "The account for this product is {amount} USDT short of this. Add money to it first.",
+    "t": "Tài khoản cho sản phẩm này còn thiếu {amount} USDT. Hãy nạp thêm tiền vào đó trước."
+  },
   "invest.subscribe": {
     "en": "Subscribe",
     "t": "Đăng ký mua"
@@ -2410,10 +2574,6 @@
   "invest.title": {
     "en": "Invest",
     "t": "Đầu tư"
-  },
-  "invest.topUp": {
-    "en": "Top up",
-    "t": "Nạp thêm"
   },
   "invest.trade": {
     "en": "Trade",
@@ -2571,6 +2731,58 @@
     "en": "Wallet",
     "t": "Ví"
   },
+  "notify.byEmail": {
+    "en": "Also by email",
+    "t": "Gửi cả qua email"
+  },
+  "notify.channel.accountOff": {
+    "en": "This channel is off for your whole EV account, so nothing is sent through it.",
+    "t": "Kênh này đang tắt cho toàn bộ tài khoản EV của bạn nên không có gì được gửi qua đó."
+  },
+  "notify.channel.email": {
+    "en": "By email",
+    "t": "Qua email"
+  },
+  "notify.channel.inApp": {
+    "en": "In the cabinet",
+    "t": "Trong cabinet"
+  },
+  "notify.channels": {
+    "en": "How invest reaches you",
+    "t": "Cách invest liên hệ với bạn"
+  },
+  "notify.closed": {
+    "en": "Invest is closed and sends no notices.",
+    "t": "Invest đã đóng và không gửi thông báo nào."
+  },
+  "notify.emailOff": {
+    "en": "Email is off for your whole EV account, so invest sends you none.",
+    "t": "Email đang tắt cho toàn bộ tài khoản EV của bạn nên invest không gửi email nào."
+  },
+  "notify.emailUnverified": {
+    "en": "Your address {email} isn't confirmed, so no email is sent to it.",
+    "t": "Địa chỉ {email} chưa được xác nhận nên không có email nào được gửi tới đó."
+  },
+  "notify.noTopics": {
+    "en": "Invest has no notices to choose from yet.",
+    "t": "Invest chưa có thông báo nào để chọn."
+  },
+  "notify.required": {
+    "en": "Always on. You can't switch this notice off.",
+    "t": "Luôn bật. Bạn không thể tắt thông báo này."
+  },
+  "notify.requiredBecause": {
+    "en": "Always on. Reason: {reason}",
+    "t": "Luôn bật. Lý do: {reason}"
+  },
+  "notify.topicByEmail": {
+    "en": "{topic}: also by email",
+    "t": "{topic}: gửi cả qua email"
+  },
+  "notify.topics": {
+    "en": "What to tell you about",
+    "t": "Những điều cần báo cho bạn"
+  },
   "payment.landing.aborted.body": {
     "en": "Open it again when you are ready.",
     "t": "Hãy mở lại khi bạn sẵn sàng."
@@ -2706,6 +2918,14 @@
   "property.weight": {
     "en": "{pct} of the fund, as of {date}",
     "t": "{pct} của quỹ, tính đến {date}"
+  },
+  "settings.subtitle": {
+    "en": "What invest tells you about, and how",
+    "t": "Invest báo cho bạn điều gì và bằng cách nào"
+  },
+  "settings.title": {
+    "en": "Invest notifications",
+    "t": "Thông báo của invest"
   },
   "shell.find.actions": {
     "en": "Actions",
@@ -3750,6 +3970,10 @@
   "trade.form.notionalEstimate": {
     "en": "Est. value",
     "t": "Giá trị ước tính"
+  },
+  "trade.form.openAccount": {
+    "en": "See the account for this product",
+    "t": "Xem tài khoản cho sản phẩm này"
   },
   "trade.form.placed.cancelled": {
     "en": "Nothing crossed, so the order was cancelled.",

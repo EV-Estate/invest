@@ -219,7 +219,7 @@ pub async fn cancel_redemption(State(st): State<AppState>, jar: Cookies, headers
 }
 /// The key of a money request. Required and checked here: invest-core still takes a request
 /// without one, and its retry would buy or redeem a second time.
-fn idempotency_key(body: &Value) -> Result<String, ApiError> {
+pub fn idempotency_key(body: &Value) -> Result<String, ApiError> {
 	let Some(key) = required(body, "idempotency_key") else {
 		return Err(DomainError::refused(RefusalCode::InvalidIdempotencyKey, "idempotency_key is required").into());
 	};

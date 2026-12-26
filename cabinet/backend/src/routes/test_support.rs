@@ -21,7 +21,10 @@ use axum::{
 	body::Body,
 	http::{Request, StatusCode, header},
 };
-use evconcierge_client::{ClientTokens, ConciergeError, Me, PkceVerifier};
+use evconcierge_client::{
+	ClientTokens, ConciergeError, Me, PkceVerifier,
+	proto::{NotificationSettings, TopicSubscription},
+};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, postgres::PgPoolOptions};
 use tokio::{
@@ -38,7 +41,9 @@ use crate::{
 	concierge::IdentityPlane,
 	config::AppConfig,
 	cookies::CookieNames,
-	db, now_secs,
+	db,
+	notifications::{NoProductChannels, ScopeInbox},
+	now_secs,
 	routes::router,
 	session::{Sessions, sign_in_tag},
 	state::{AppState, Grpc},
@@ -73,6 +78,14 @@ pub enum Refresh {
 	Rotate,
 	Refuse,
 	Unavailable,
+}
+/// How [`USER`] stands in invest's scope, for the notification settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Standing {
+	#[default]
+	Member,
+	Stranger,
+	ScopeClosed,
 }
 /// concierge as the BFF sees it through [`IdentityPlane`]. Every token it issues belongs to
 /// [`USER`]; access tokens are numbered so a rotation is visible.
@@ -126,6 +139,15 @@ impl FakeConcierge {
 	/// `auth_time` at all), as concierge does for a confirmed sign-in.
 	pub fn confirm_as(&self, user: Uuid, auth_time: Option<i64>) {
 		self.with(|f| f.confirmation = Some((user, auth_time)));
+	}
+
+	/// The notification settings stop answering, and nothing else does.
+	pub fn lose_inbox(&self) {
+		self.with(|f| f.inbox_lost = true);
+	}
+
+	pub fn stand(&self, standing: Standing) {
+		self.with(|f| f.standing = standing);
 	}
 
 	pub fn expect_challenge(&self, challenge: &str) {
@@ -338,7 +360,9 @@ fn state(core: &str, pool: PgPool, concierge: Arc<FakeConcierge>, database_url: 
 	let config = AppConfig::from_source(env(core, database_url)).expect("the test env loads");
 	AppState {
 		cookies: Arc::new(CookieNames::new(config.cookie_secure())),
-		sessions: Arc::new(Sessions::new(pool, concierge)),
+		sessions: Arc::new(Sessions::new(pool, concierge.clone())),
+		inbox: concierge,
+		channels: Arc::new(NoProductChannels),
 		grpc: Grpc::connect_lazy(core).expect("build the lazy channel"),
 		analytics: Arc::new(Analytics::from_base_url(config.analytics_base_url.as_deref()).expect("the test env names no analytics")),
 		config: Arc::new(config),
@@ -368,6 +392,10 @@ struct Fake {
 	me_gate: Option<Arc<Semaphore>>,
 	/// `GetMe` answers nothing at all: concierge being slower than anyone waits.
 	me_stalled: bool,
+	inbox_lost: bool,
+	standing: Standing,
+	/// The topics [`USER`] switched, over [`inbox_topics`].
+	topics: HashMap<String, (bool, bool)>,
 	exchanges: usize,
 	refreshes: usize,
 	me_calls: usize,
@@ -457,6 +485,80 @@ impl IdentityPlane for FakeConcierge {
 				permissions: f.permissions.clone(),
 			})
 		})
+	}
+}
+
+/// What invest publishes, before the user touched it.
+fn inbox_topics() -> [TopicSubscription; 2] {
+	[
+		TopicSubscription {
+			topic: "invest:fund:quy-nhon".into(),
+			label: "Quy Nhon".into(),
+			..Default::default()
+		},
+		TopicSubscription {
+			topic: "invest:fee-terms".into(),
+			label: "Fee terms".into(),
+			subscribed: true,
+			email_enabled: true,
+			required: true,
+			required_reason: "the notice period".into(),
+			..Default::default()
+		},
+	]
+}
+
+fn scope_closed() -> ConciergeError {
+	ConciergeError::Rejected {
+		code: Code::FailedPrecondition,
+		message: "the scope is closed".into(),
+	}
+}
+
+#[async_trait]
+impl ScopeInbox for FakeConcierge {
+	async fn settings(&self, user: Uuid) -> Result<NotificationSettings, ConciergeError> {
+		assert_eq!(user, USER, "the session's own user");
+		self.with(|f| {
+			if f.inbox_lost {
+				return Err(ConciergeError::Unavailable("concierge is down".into()));
+			}
+			match f.standing {
+				Standing::Member => {}
+				Standing::Stranger => return Ok(NotificationSettings::default()),
+				Standing::ScopeClosed => return Err(scope_closed()),
+			}
+			let mut topics = inbox_topics();
+			for topic in &mut topics {
+				if let Some((subscribed, email_enabled)) = f.topics.get(&topic.topic) {
+					(topic.subscribed, topic.email_enabled) = (*subscribed, *email_enabled);
+				}
+			}
+			Ok(NotificationSettings {
+				in_app_enabled: true,
+				email_enabled: false,
+				email: "investor@example.test".into(),
+				email_verified: true,
+				topics: topics.into(),
+			})
+		})
+	}
+
+	async fn set_topic(&self, access_token: &str, topic: &str, subscribed: bool, email_enabled: bool) -> Result<NotificationSettings, ConciergeError> {
+		assert_eq!(access_token, ACCESS_TOKEN);
+		let rejected = |code, message: &str| Err(ConciergeError::Rejected { code, message: message.into() });
+		match self.with(|f| f.standing) {
+			Standing::Member => {}
+			Standing::Stranger => return rejected(Code::FailedPrecondition, "not an active member of this scope"),
+			Standing::ScopeClosed => return Err(scope_closed()),
+		}
+		match inbox_topics().iter().find(|t| t.topic == topic) {
+			None => return rejected(Code::InvalidArgument, "unknown topic"),
+			Some(t) if t.required && !(subscribed && email_enabled) => return rejected(Code::FailedPrecondition, "required_topic: the notice period"),
+			Some(_) => {}
+		}
+		self.with(|f| f.topics.insert(topic.to_owned(), (subscribed, email_enabled)));
+		self.settings(USER).await
 	}
 }
 

@@ -116,8 +116,10 @@ export type ErrorCode =
   | "err.accessRequired"
   | "err.accountPending"
   | "err.accountSuspended"
+  | "err.accountUnavailable"
   | "err.belowMinimum"
   | "err.capacityExceeded"
+  | "err.channelsUnavailable"
   | "err.csrf"
   | "err.forbidden"
   | "err.fundServiceRequired"
@@ -127,22 +129,31 @@ export type ErrorCode =
   | "err.insufficientUnits"
   | "err.invalidCursor"
   | "err.invalidIdempotencyKey"
+  | "err.mandateCap"
   | "err.mandateRequired"
+  | "err.mandateUnavailable"
   | "err.moneyRefused"
   | "err.moneyUnavailable"
   | "err.network"
   | "err.notFound"
+  | "err.notAMember"
+  | "err.notGranted"
+  | "err.notificationsUnavailable"
   | "err.notRedeemable"
   | "err.productClosed"
   | "err.rateLimited"
   | "err.reauthRequired"
   | "err.requestFailed"
+  | "err.requiredTopic"
+  | "err.scopeClosed"
   | "err.scopeFrozen"
   | "err.serverUnavailable"
   | "err.sessionChanged"
   | "err.sessionExpired"
   | "err.staleNav"
   | "err.unauthenticated"
+  | "err.unknownChannel"
+  | "err.unknownTopic"
   | "err.unreadable"
   | "err.userFrozen"
   | "err.valuationCooldown";
@@ -151,33 +162,44 @@ const errorWords = (t: Translate): Record<ErrorCode, string> => ({
   "err.accessRequired": t("err.accessRequired", "You can view this product, but you can't invest in it."),
   "err.accountPending": t("err.accountPending", "Your account hasn't reached invest yet. Try again in a few minutes."),
   "err.accountSuspended": t("err.accountSuspended", "Your account is suspended. Please contact support."),
+  "err.accountUnavailable": t("err.accountUnavailable", "We couldn't read this account. Your money is not affected. Please try again."),
   "err.belowMinimum": t("err.belowMinimum", "This amount is too small. Enter a larger one."),
   "err.capacityExceeded": t("err.capacityExceeded", "This product doesn't have enough units left for that amount."),
+  "err.channelsUnavailable": t("err.channelsUnavailable", "Invest has no channel settings of its own yet."),
   "err.csrf": t("err.csrf", "This page went stale. Reload it and try again."),
   "err.forbidden": t("err.forbidden", "You don't have access to this."),
   "err.fundServiceRequired": t("err.fundServiceRequired", "Select a fund to continue."),
   "err.idempotencyConflict": t("err.idempotencyConflict", "This request was already sent with a different amount. Check your holdings before you try again."),
   "err.insufficientFundCash": t("err.insufficientFundCash", "The fund can't cover this redemption right now."),
-  "err.insufficientFunds": t("err.insufficientFunds", "There isn't enough money in your wallet for this."),
+  "err.insufficientFunds": t("err.insufficientFunds", "There isn't enough money for this on the account that pays for this product."),
   "err.insufficientUnits": t("err.insufficientUnits", "You don't have that many free units. Units in sell orders and pending redemptions aren't free."),
   "err.invalidCursor": t("err.invalidCursor", "This list has changed. Load it again from the start."),
   "err.invalidIdempotencyKey": t("err.invalidIdempotencyKey", "We couldn't identify this request, so we didn't act on it. Reload the page and try again."),
-  "err.mandateRequired": t("err.mandateRequired", "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again."),
+  "err.mandateCap": t("err.mandateCap", "This amount is above a limit of the permission you gave invest. Enter a smaller amount, or wait until less of the limit is in use."),
+  "err.mandateRequired": t("err.mandateRequired", "Invest doesn't have your permission to use the account that pays for this product. Grant it, then try again."),
+  "err.mandateUnavailable": t("err.mandateUnavailable", "Invest can't ask for your permission yet, so you can't buy units for now. Your money is not affected."),
   "err.moneyRefused": t("err.moneyRefused", "Your wallet refused this payment."),
   "err.moneyUnavailable": t("err.moneyUnavailable", "Your wallet didn't answer, so we closed this request. If the amount is on hold in your wallet, it is released within an hour. You can try again."),
   "err.network": t("err.network", "Can't reach the server. Check your connection and try again."),
   "err.notFound": t("err.notFound", "Not found."),
+  "err.notAMember": t("err.notAMember", "Your EV account isn't a member of invest yet, so it has no invest notifications to set."),
+  "err.notGranted": t("err.notGranted", "Invest can't work with this account right now. This is a problem on our side, and you can't fix it from here. Please contact support."),
+  "err.notificationsUnavailable": t("err.notificationsUnavailable", "The notification settings didn't answer. Check what is switched on before you try again."),
   "err.notRedeemable": t("err.notRedeemable", "These units can't be redeemed for cash. You can sell them on the order book."),
   "err.productClosed": t("err.productClosed", "This product isn't open for this right now."),
   "err.rateLimited": t("err.rateLimited", "Too many requests — give it a moment and try again."),
   "err.reauthRequired": t("err.reauthRequired", "Confirm it's you by signing in again, then repeat this."),
   "err.requestFailed": t("err.requestFailed", "Something went wrong on our side. Please try again."),
+  "err.requiredTopic": t("err.requiredTopic", "This notice can't be switched off."),
+  "err.scopeClosed": t("err.scopeClosed", "This section is closed and takes no new payments."),
   "err.scopeFrozen": t("err.scopeFrozen", "Payments to invest are paused right now. Please try again later."),
   "err.serverUnavailable": t("err.serverUnavailable", "The service is temporarily unavailable. Please try again."),
   "err.sessionChanged": t("err.sessionChanged", "Another account is signed in now. Check which account you are in, then try again."),
   "err.sessionExpired": t("err.sessionExpired", "Your session has ended. Sign in again to continue."),
   "err.staleNav": t("err.staleNav", "The price changed or is more than 24 hours old, so we closed this request. Check the current price and confirm again."),
   "err.unauthenticated": t("err.unauthenticated", "We couldn't confirm your session. Reload the page or sign in again."),
+  "err.unknownChannel": t("err.unknownChannel", "Invest no longer sends notices this way. Reload the page."),
+  "err.unknownTopic": t("err.unknownTopic", "Invest no longer sends these notices. Reload the page."),
   "err.unreadable": t("err.unreadable", "We couldn't read the server's answer, so we don't show it. Please try again."),
   "err.userFrozen": t("err.userFrozen", "Your wallet is frozen. Please contact support."),
   "err.valuationCooldown": t("err.valuationCooldown", "You posted a valuation in the last 7 days, so you can't redeem yet."),
@@ -200,6 +222,7 @@ const KEYED: Partial<Record<ApiErrorCode, ErrorCode>> = {
   account_suspended: "err.accountSuspended",
   below_minimum: "err.belowMinimum",
   capacity_exceeded: "err.capacityExceeded",
+  channels_unavailable: "err.channelsUnavailable",
   csrf: "err.csrf",
   idempotency_conflict: "err.idempotencyConflict",
   insufficient_fund_cash: "err.insufficientFundCash",
@@ -208,16 +231,23 @@ const KEYED: Partial<Record<ApiErrorCode, ErrorCode>> = {
   internal: "err.serverUnavailable",
   invalid_cursor: "err.invalidCursor",
   invalid_idempotency_key: "err.invalidIdempotencyKey",
+  mandate_cap: "err.mandateCap",
   mandate_required: "err.mandateRequired",
+  mandate_unavailable: "err.mandateUnavailable",
   method_not_allowed: "err.requestFailed",
   money_refused: "err.moneyRefused",
   money_unavailable: "err.moneyUnavailable",
   not_found: "err.notFound",
+  not_a_member: "err.notAMember",
+  not_granted: "err.notGranted",
   not_redeemable: "err.notRedeemable",
+  notifications_unavailable: "err.notificationsUnavailable",
   payload_too_large: "err.requestFailed",
   product_closed: "err.productClosed",
   rate_limited: "err.rateLimited",
   reauth_required: "err.reauthRequired",
+  required_topic: "err.requiredTopic",
+  scope_closed: "err.scopeClosed",
   scope_frozen: "err.scopeFrozen",
   session_unavailable: "err.serverUnavailable",
   stale_nav: "err.staleNav",
@@ -225,6 +255,8 @@ const KEYED: Partial<Record<ApiErrorCode, ErrorCode>> = {
   too_many_feeds: "err.rateLimited",
   unauthenticated: "err.unauthenticated",
   unavailable: "err.serverUnavailable",
+  unknown_channel: "err.unknownChannel",
+  unknown_topic: "err.unknownTopic",
   upstream_failed: "err.serverUnavailable",
   user_frozen: "err.userFrozen",
   valuation_cooldown: "err.valuationCooldown",

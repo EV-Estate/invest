@@ -51,6 +51,7 @@ use invest_core::{
 		book::{BookStore, OrderPresence},
 		catalog::{CATALOG_VERSION, CatalogPublisher, SCOPE_CATALOG_VERSION, ScopeCatalog, ScopeCatalogPublisher},
 		fees::FeePorts,
+		money::MandateCaps,
 		notices::HolderNotifier,
 	},
 	services,
@@ -109,9 +110,10 @@ fn main() -> color_eyre::Result<ExitCode> {
 			config.watch_streams().context("invalid WatchBook limits")?,
 			config.book_taker_fee_rise()?,
 			config.hold_reaper_after().context("invalid hold reaper configuration")?,
+			config.mandate_caps().context("invalid mandate configuration")?,
 		))
 	});
-	let (scope_ledger, concierge_streams, watch_streams, book_taker_fee_rise, hold_reaper_after) = wiring.unwrap_or_else(|err| {
+	let (scope_ledger, concierge_streams, watch_streams, book_taker_fee_rise, hold_reaper_after, mandate_caps) = wiring.unwrap_or_else(|err| {
 		eprintln!("{err:?}");
 		std::process::exit(ev::settings::EX_CONFIG);
 	});
@@ -137,7 +139,7 @@ fn main() -> color_eyre::Result<ExitCode> {
 	}
 
 	let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().context("failed to build tokio runtime")?;
-	runtime.block_on(run(config, scope_ledger, concierge_streams, watch_streams, book_taker_fee_rise, hold_reaper_after))?;
+	runtime.block_on(run(config, scope_ledger, concierge_streams, watch_streams, book_taker_fee_rise, hold_reaper_after, mandate_caps))?;
 	Ok(ExitCode::SUCCESS)
 }
 
@@ -148,12 +150,28 @@ async fn run(
 	watch_streams: Arc<WatchStreams>,
 	book_taker_fee_rise: TakerFeeRiseTerms,
 	hold_reaper_after: Duration,
+	mandate_caps: Option<MandateCaps>,
 ) -> color_eyre::Result<()> {
 	if scope_ledger.is_none() {
 		// Not refused in production: banking's listener and invest's client certificate
 		// are not provisioned yet, and invest-core serves the registry and issuance without
 		// them. Every cash read answers UNAVAILABLE until they are — loud, not wrong.
 		tracing::warn!("no scope ledger configured (SCOPE_LEDGER_ADDR unset) — the reserved allocations' NAV is unavailable until it is");
+	}
+	match mandate_caps {
+		// Users read these amounts before they grant, so what a deploy set must be visible.
+		Some(caps) => tracing::info!(
+			per_op = %caps.per_op().to_decimal_string(),
+			per_24h = %caps.per_24h().to_decimal_string(),
+			outstanding = %caps.outstanding().to_decimal_string(),
+			book_fill_24h = %caps.book_fill_24h().to_decimal_string(),
+			"mandate caps invest asks users for, in USDT"
+		),
+		// Not refused: the caps are the owners' choice, and a deploy may come before it.
+		None if scope_ledger.is_some() => {
+			tracing::warn!("no mandate caps configured (MANDATE_CAP_* unset) — invest cannot ask a user for the mandate a purchase needs")
+		}
+		None => {}
 	}
 	// Not refused: invest-core serves the registry without anyone known to it, and every
 	// check that needs a person fails closed — loud, not wrong. A cleartext address in
@@ -294,6 +312,7 @@ async fn run(
 		pool: pool.clone(),
 		ledger: ledger.clone(),
 		money,
+		mandate_caps,
 		users,
 		allocations,
 		issuances: Arc::new(PgUnitIssuances::new(pool.clone())),

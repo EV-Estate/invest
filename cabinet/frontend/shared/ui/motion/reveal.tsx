@@ -11,7 +11,7 @@
    Scoped to this file because these three are the only place it applies. */
 
 import { useCallback, useState, type ElementType, type ReactNode } from "react";
-import { useReducedMotion, type HTMLMotionProps } from "motion/react";
+import type { HTMLMotionProps } from "motion/react";
 
 import { asMotion } from "./element";
 import { EntranceContext, useEntranceLive } from "./entrance";
@@ -26,12 +26,16 @@ import { DUR, EASE, RISE, STAGGER } from "./tokens";
  * `Settled` does: two rises composed on one element make it stutter as it
  * settles. Captured at mount and kept, because what matters is the state of the
  * world when this element appeared, not when it next re-renders.
+ *
+ * Reduced motion is not asked here: the server cannot know it, and an offset that
+ * depended on it would be in the HTML and not in the first client render. The
+ * stylesheet cancels the travel instead (`[data-entrance]` in globals.css), which
+ * also holds before hydration.
  */
 function useRise(): number {
-  const reduce = useReducedMotion();
   const outerLive = useEntranceLive();
   const [nested] = useState(outerLive);
-  return reduce || nested ? 0 : RISE;
+  return nested ? 0 : RISE;
 }
 
 /**
@@ -95,6 +99,7 @@ export function Reveal({ delay = 0, as = "div", children, onAnimationComplete, .
   return (
     <MotionFeatures>
       <Comp
+        data-entrance=""
         initial={{ opacity: 0, y: rise }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: DUR.base, ease: EASE.out, delay }}
@@ -173,6 +178,7 @@ export function StaggerItem({ as = "div", children, onAnimationComplete, ...prop
   return (
     <MotionFeatures>
       <Comp
+        data-entrance=""
         variants={{
           hidden: { opacity: 0, y: rise },
           shown: {

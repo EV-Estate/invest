@@ -72,6 +72,15 @@ pub trait MoneyLedger: Gateway {
 	/// One operation invest requested, as it stands now — the authoritative verdict a money
 	/// event only announces.
 	async fn pending_operation(&self, scope: &ScopeId, operation_id: &OperationId) -> Result<PendingOperation, MoneyLedgerError>;
+
+	/// A user's account in the scope and their live mandate for invest there. Without a mandate
+	/// banking tells nothing, not even that the user exists: [`Refusal::MandateRequired`].
+	async fn user_balance(&self, scope: &ScopeId, auth_subject: &str) -> Result<UserBalance, MoneyLedgerError>;
+
+	/// Ask for a mandate: banking keeps the terms and answers with the page of its own where
+	/// the user grants them. Lets invest draw nothing by itself, and names no user — whoever
+	/// opens the page grants for themselves.
+	async fn request_mandate(&self, request: &NewMandateRequest) -> Result<MandateRequest, MoneyLedgerError>;
 }
 
 /// banking's money-event log (`scope.v1.MoneyEvents`) as invest reads it: what happened to
@@ -206,6 +215,125 @@ pub struct ScopeAccount {
 	pub balance: Usdt,
 	/// Unix seconds.
 	pub opened_at: i64,
+}
+
+/// What a mandate lets invest do with the user's account in the scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MandateOperation {
+	/// Hold cash for a subscription or a buy order.
+	Reserve,
+	/// Take cash with no hold first. invest never does.
+	Charge,
+	/// Send held cash to another user: the seller of a book fill.
+	BookFill,
+	/// Take a shortfall from the user's `main`. invest neither asks for it nor uses it: it
+	/// spends only what the user moved to their account in the scope.
+	Spill,
+}
+
+impl MandateOperation {
+	/// Everything invest's own flows need: a subscription and a buy reserve, a fill pays
+	/// the seller.
+	pub const REQUESTED: [Self; 2] = [Self::Reserve, Self::BookFill];
+
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Reserve => "reserve",
+			Self::Charge => "charge",
+			Self::BookFill => "book_fill",
+			Self::Spill => "spill",
+		}
+	}
+}
+
+/// The caps of the mandate invest asks a user for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MandateCaps {
+	per_op: Usdt,
+	per_24h: Usdt,
+	outstanding: Usdt,
+	book_fill_24h: Usdt,
+}
+
+impl MandateCaps {
+	/// banking's own rules for a grant, checked before it is asked: `per_op` positive, and the
+	/// other caps not below what one operation may take.
+	pub fn try_new(per_op: Usdt, per_24h: Usdt, outstanding: Usdt, book_fill_24h: Usdt) -> Result<Self, DomainError> {
+		if per_op.is_zero() {
+			return Err(DomainError::Validation("the mandate's cap per operation must be positive".into()));
+		}
+		for (name, cap) in [("24 hours", per_24h), ("open holds", outstanding), ("24 hours of book fills", book_fill_24h)] {
+			if cap < per_op {
+				return Err(DomainError::Validation(format!("the mandate's cap for {name} is below its cap per operation")));
+			}
+		}
+		Ok(Self {
+			per_op,
+			per_24h,
+			outstanding,
+			book_fill_24h,
+		})
+	}
+
+	pub fn per_op(&self) -> Usdt {
+		self.per_op
+	}
+
+	pub fn per_24h(&self) -> Usdt {
+		self.per_24h
+	}
+
+	/// Everything invest may hold at once.
+	pub fn outstanding(&self) -> Usdt {
+		self.outstanding
+	}
+
+	/// What book fills may send to other users in 24 hours.
+	pub fn book_fill_24h(&self) -> Usdt {
+		self.book_fill_24h
+	}
+}
+
+/// A request for [`MandateOperation::REQUESTED`], until the user revokes it.
+#[derive(Clone, Debug)]
+pub struct NewMandateRequest {
+	pub scope: ScopeId,
+	pub caps: MandateCaps,
+	pub key: MoneyKey,
+}
+
+/// A mandate request as banking keeps it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateRequest {
+	pub id: String,
+	/// The page of banking's where the user grants it.
+	pub grant_url: String,
+	/// Unix seconds until which it can be granted.
+	pub expires_at: i64,
+}
+
+/// A user's account in a scope, as banking would check a draw by invest now.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserBalance {
+	pub available: Usdt,
+	/// Held on the account, by any client.
+	pub held: Usdt,
+	pub mandate: UserMandate,
+}
+
+/// The user's live mandate for invest and what is used of it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserMandate {
+	pub id: String,
+	pub operations: Vec<MandateOperation>,
+	pub cap_per_op: Usdt,
+	pub cap_24h: Usdt,
+	pub cap_outstanding: Usdt,
+	pub used_24h: Usdt,
+	/// Held by invest now.
+	pub outstanding: Usdt,
+	/// Unix seconds; `None` until revoked.
+	pub expires_at: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -412,9 +540,11 @@ pub struct MoneyEventPage {
 pub enum Refusal {
 	InsufficientFunds,
 	MandateRequired,
+	MandateCap,
 	ApprovalRequired,
 	HoldNotActive,
 	ScopeFrozen,
+	ScopeClosed,
 	UserFrozen,
 	NotAccountOwner,
 	NotGranted,
@@ -427,9 +557,11 @@ impl Refusal {
 		match reason {
 			"insufficient_funds" => Self::InsufficientFunds,
 			"mandate_required" => Self::MandateRequired,
+			"mandate_cap" => Self::MandateCap,
 			"approval_required" => Self::ApprovalRequired,
 			"hold_not_active" => Self::HoldNotActive,
 			"scope_frozen" => Self::ScopeFrozen,
+			"scope_closed" => Self::ScopeClosed,
 			"user_frozen" => Self::UserFrozen,
 			"not_account_owner" => Self::NotAccountOwner,
 			"not_granted" => Self::NotGranted,
@@ -441,9 +573,11 @@ impl Refusal {
 		match self {
 			Self::InsufficientFunds => "insufficient_funds",
 			Self::MandateRequired => "mandate_required",
+			Self::MandateCap => "mandate_cap",
 			Self::ApprovalRequired => "approval_required",
 			Self::HoldNotActive => "hold_not_active",
 			Self::ScopeFrozen => "scope_frozen",
+			Self::ScopeClosed => "scope_closed",
 			Self::UserFrozen => "user_frozen",
 			Self::NotAccountOwner => "not_account_owner",
 			Self::NotGranted => "not_granted",
@@ -587,7 +721,8 @@ mod tests {
 	#[test]
 	fn refusal_reasons_round_trip_and_an_unknown_one_is_kept() {
 		for reason in [
-			"insufficient_funds", "mandate_required", "approval_required", "hold_not_active", "scope_frozen", "user_frozen", "not_account_owner", "not_granted",
+			"insufficient_funds", "mandate_required", "mandate_cap", "approval_required", "hold_not_active", "scope_frozen", "scope_closed", "user_frozen", "not_account_owner",
+			"not_granted",
 		] {
 			let refusal = Refusal::parse(reason);
 			assert!(!matches!(refusal, Refusal::Other(_)), "{reason}");
@@ -605,7 +740,8 @@ mod tests {
 			(MoneyLedgerError::Refused(Refusal::InsufficientFunds), "insufficient_funds"),
 			(MoneyLedgerError::Refused(Refusal::ScopeFrozen), "scope_frozen"),
 			(MoneyLedgerError::Refused(Refusal::ApprovalRequired), "approval_required"),
-			(MoneyLedgerError::Refused(Refusal::Other("scope_closed".into())), "scope_closed"),
+			(MoneyLedgerError::Refused(Refusal::MandateCap), "mandate_cap"),
+			(MoneyLedgerError::Refused(Refusal::Other("fee_route_unavailable".into())), "fee_route_unavailable"),
 			(MoneyLedgerError::Refused(Refusal::Other("Not a <reason>".into())), "refused"),
 			(MoneyLedgerError::NotFound, "not_found"),
 			(MoneyLedgerError::Unavailable("connection reset by 10.0.0.7".into()), "money_ledger_unavailable"),
@@ -616,6 +752,32 @@ mod tests {
 		}
 		assert_eq!(machine_reason("approval_expired", "x"), "approval_expired");
 		assert_eq!(machine_reason("", "approval_rejected"), "approval_rejected");
+	}
+
+	/// What a person can act on reaches them as its own code; the rest is `money_refused`.
+	#[test]
+	fn each_refusal_a_client_acts_on_has_its_own_code() {
+		for (refusal, expected) in [
+			(Refusal::MandateRequired, RefusalCode::MandateRequired),
+			(Refusal::MandateCap, RefusalCode::MandateCap),
+			(Refusal::NotGranted, RefusalCode::NotGranted),
+			(Refusal::ScopeClosed, RefusalCode::ScopeClosed),
+			(Refusal::InsufficientFunds, RefusalCode::InsufficientFunds),
+			(Refusal::Other("a_newer_reason".into()), RefusalCode::MoneyRefused),
+		] {
+			let err = DomainError::from(MoneyLedgerError::Refused(refusal));
+			assert!(matches!(err, DomainError::Refused { code, .. } if code == expected), "{err:?}");
+		}
+	}
+
+	#[test]
+	fn a_mandate_s_caps_hold_at_least_one_operation() {
+		let usdt = |raw: &str| Usdt::parse_decimal(raw).unwrap();
+		let caps = |per_op, day, open, fills| MandateCaps::try_new(usdt(per_op), usdt(day), usdt(open), usdt(fills));
+		assert!(caps("10", "10", "10", "10").is_ok());
+		for (per_op, day, open, fills) in [("0", "1", "1", "1"), ("10", "9", "10", "10"), ("10", "10", "9", "10"), ("10", "10", "10", "9")] {
+			assert!(caps(per_op, day, open, fills).is_err(), "{per_op} {day} {open} {fills}");
+		}
 	}
 
 	#[test]

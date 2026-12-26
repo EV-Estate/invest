@@ -28,20 +28,30 @@ describe("what the reader is told", () => {
     ["account_suspended", 403, "err.accountSuspended"],
     ["below_minimum", 400, "err.belowMinimum"],
     ["capacity_exceeded", 400, "err.capacityExceeded"],
+    ["channels_unavailable", 501, "err.channelsUnavailable"],
     ["idempotency_conflict", 409, "err.idempotencyConflict"],
     ["insufficient_fund_cash", 400, "err.insufficientFundCash"],
     ["insufficient_funds", 412, "err.insufficientFunds"],
     ["insufficient_units", 400, "err.insufficientUnits"],
     ["invalid_cursor", 400, "err.invalidCursor"],
     ["invalid_idempotency_key", 400, "err.invalidIdempotencyKey"],
+    ["mandate_cap", 412, "err.mandateCap"],
     ["mandate_required", 412, "err.mandateRequired"],
+    ["mandate_unavailable", 412, "err.mandateUnavailable"],
     ["money_unavailable", 503, "err.moneyUnavailable"],
     ["money_refused", 412, "err.moneyRefused"],
+    ["not_a_member", 412, "err.notAMember"],
+    ["not_granted", 412, "err.notGranted"],
     ["not_redeemable", 412, "err.notRedeemable"],
+    ["notifications_unavailable", 503, "err.notificationsUnavailable"],
     ["product_closed", 400, "err.productClosed"],
     ["reauth_required", 403, "err.reauthRequired"],
+    ["required_topic", 412, "err.requiredTopic"],
+    ["scope_closed", 412, "err.scopeClosed"],
     ["scope_frozen", 412, "err.scopeFrozen"],
     ["stale_nav", 400, "err.staleNav"],
+    ["unknown_channel", 400, "err.unknownChannel"],
+    ["unknown_topic", 400, "err.unknownTopic"],
     ["user_frozen", 412, "err.userFrozen"],
     ["valuation_cooldown", 412, "err.valuationCooldown"],
   ])("should be our own words for %s", async (code, status, key) => {
@@ -94,7 +104,7 @@ describe("an answer that does not have the agreed shape", () => {
 
 describe("the reason of a failed deal", () => {
   it("should borrow the words of the error with the same name", () => {
-    expect(refusalText("insufficient_funds", english)).toBe("There isn't enough money in your wallet for this.");
+    expect(refusalText("insufficient_funds", english)).toBe("There isn't enough money for this on the account that pays for this product.");
   });
   it.each(["hold_not_active", "units_unavailable", ""])("should be left to the caller when it has no words here: %j", (reason) => {
     expect(refusalText(reason, english)).toBeNull();

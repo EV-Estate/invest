@@ -4,10 +4,11 @@
 //! from banking — stay valid. The invest.v1 messages are banking.v1's under another
 //! package, so the conversions moved over unchanged.
 
+use evconcierge_client::proto as concierge;
 use invest_contracts::invest::v1 as iv;
 use serde::Serialize;
 
-use crate::analytics;
+use crate::{analytics, notifications::ProductChannel};
 
 /// Declares one of the list DTOs: a `Vec` of an already-converted element type, the scalar
 /// fields the wire shape carries alongside it, and the `From` that builds it from the proto
@@ -44,6 +45,242 @@ macro_rules! list_dto {
 			}
 		}
 	};
+}
+
+// ── the product accounts ──────────────────────────────────────────
+
+/// `GET /api/account` — the money invest may spend for the caller on a product, and the mandate
+/// that lets it. A product spends only from the account of its own scope, never from another
+/// one or from `main`: the user moves money to it themselves.
+#[derive(Serialize)]
+pub struct Account {
+	/// The scope whose account this is and the purchase draws on: `invest` for most products,
+	/// `sa` for `service_arb`. Never call it the invest account when it is another.
+	pub account_scope: String,
+	/// - `no_access`: banking lets invest read no account in `account_scope`, so the balance and
+	///   the mandate are unknown: null here, not zero and not missing. Never for `invest`.
+	/// - `required`: no live mandate. `balance` and `mandate` are null, because banking tells
+	///   nothing without one. For `invest`, ask for it: `POST /api/account/mandate`; in another
+	///   scope invest does not ask.
+	/// - `incomplete`: a mandate that lacks an operation of `terms.operations`. Ask again.
+	/// - `active`: a purchase can go through, inside the caps.
+	pub mandate_state: &'static str,
+	pub balance: Option<AccountBalance>,
+	pub mandate: Option<Mandate>,
+	/// What the request for a mandate would ask for, to show before it is sent. Null when invest
+	/// cannot ask: in any scope but `invest`, and in a deployment with no caps, where the
+	/// request answers `mandate_unavailable`.
+	pub terms: Option<MandateTerms>,
+}
+
+/// Decimal USDT.
+#[derive(Serialize)]
+pub struct AccountBalance {
+	/// What a purchase can take now, before the mandate's caps.
+	pub available: String,
+	/// Held for open buy orders and subscriptions.
+	pub held: String,
+}
+
+/// The live mandate and what is used of it. Amounts are decimal USDT.
+#[derive(Serialize)]
+pub struct Mandate {
+	pub id: String,
+	/// Of `reserve`, `book_fill`, `charge`, `spill`.
+	pub operations: Vec<String>,
+	pub cap_per_op: String,
+	pub cap_24h: String,
+	pub cap_outstanding: String,
+	/// Drawn in the last 24 hours, counted against `cap_24h`.
+	pub used_24h: String,
+	/// Held by invest now, counted against `cap_outstanding`.
+	pub outstanding: String,
+	/// Unix seconds as a string; null until revoked.
+	pub expires_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct MandateTerms {
+	pub operations: Vec<String>,
+	pub cap_per_op: String,
+	pub cap_24h: String,
+	pub cap_outstanding: String,
+	/// What fills of the caller's buy orders may pay to sellers in 24 hours.
+	pub cap_book_fill_24h: String,
+}
+
+/// `POST /api/account/mandate` — where to send the browser. The user reads the terms there and
+/// confirms with a second factor; until then nothing changed. Read `/api/account` again after.
+#[derive(Serialize)]
+pub struct MandateRequest {
+	pub request_id: String,
+	/// A page of evinvest.ltd, outside the cabinet.
+	pub grant_url: String,
+	/// Unix seconds as a string: until when the page works. Ask again after it: the page is the
+	/// same, with a new date.
+	pub expires_at: String,
+}
+
+impl From<iv::MyAccount> for Account {
+	fn from(a: iv::MyAccount) -> Self {
+		let (balance, mandate) = match a.balance {
+			Some(b) => (
+				Some(AccountBalance {
+					available: b.available,
+					held: b.held,
+				}),
+				b.mandate.map(Mandate::from),
+			),
+			None => (None, None),
+		};
+		Self {
+			account_scope: a.account_scope,
+			mandate_state: match (a.no_access, a.mandate_ready, &mandate) {
+				(true, ..) => "no_access",
+				(_, true, _) => "active",
+				(_, false, Some(_)) => "incomplete",
+				(_, false, None) => "required",
+			},
+			balance,
+			mandate,
+			terms: a.terms.map(MandateTerms::from),
+		}
+	}
+}
+
+impl From<iv::Mandate> for Mandate {
+	fn from(m: iv::Mandate) -> Self {
+		Self {
+			id: m.id,
+			operations: m.operations,
+			cap_per_op: m.cap_per_op,
+			cap_24h: m.cap_24h,
+			cap_outstanding: m.cap_outstanding,
+			used_24h: m.used_24h,
+			outstanding: m.outstanding,
+			expires_at: (m.expires_at != 0).then(|| m.expires_at.to_string()),
+		}
+	}
+}
+
+impl From<iv::MandateTerms> for MandateTerms {
+	fn from(t: iv::MandateTerms) -> Self {
+		Self {
+			operations: t.operations,
+			cap_per_op: t.cap_per_op,
+			cap_24h: t.cap_24h,
+			cap_outstanding: t.cap_outstanding,
+			cap_book_fill_24h: t.cap_book_fill_24h,
+		}
+	}
+}
+
+impl From<iv::MandateRequest> for MandateRequest {
+	fn from(r: iv::MandateRequest) -> Self {
+		Self {
+			request_id: r.request_id,
+			grant_url: r.grant_url,
+			expires_at: r.expires_at.to_string(),
+		}
+	}
+}
+
+// ── notification settings ─────────────────────────────────────────
+
+/// `GET /api/notifications/settings`, and the answer of every change to them: the Invest
+/// section of the settings screen.
+#[derive(Serialize)]
+pub struct NotificationSettings {
+	/// invest's own topics, in concierge's order. Someone who is not a member of invest's scope
+	/// has no settings at all: the error `not_a_member`, never an empty list.
+	pub topics: Vec<NotificationTopic>,
+	/// invest's own channel switches. Null while concierge has none per product: hide the
+	/// block then, and `POST /api/notifications/channels` answers `channels_unavailable`.
+	pub channels: Option<Vec<NotificationChannel>>,
+	/// The account's own switches, over every product. Read-only here; they are set on
+	/// evinvest.ltd. One that is off mutes that channel for invest's topics too.
+	pub account: AccountChannels,
+}
+
+#[derive(Serialize)]
+pub struct NotificationTopic {
+	/// For example `invest:fee-terms`.
+	pub topic: String,
+	/// `label` and `description` are the publisher's words, in English.
+	pub label: String,
+	pub description: String,
+	pub subscribed: bool,
+	/// Means something only while `subscribed`.
+	pub email_enabled: bool,
+	/// On and locked: switching it or its mail off is refused with `required_topic`.
+	pub required: bool,
+	/// Why; null unless `required`.
+	pub required_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct NotificationChannel {
+	/// `in_app` and `email`, always; then any invest declares. Render a key you do not know
+	/// by its `label`.
+	pub channel: String,
+	pub label: String,
+	pub description: String,
+	/// The user's switch for invest.
+	pub enabled: bool,
+	/// False while the account's switch of this channel is off: nothing goes out whatever
+	/// `enabled` says.
+	pub account_enabled: bool,
+}
+
+impl From<ProductChannel> for NotificationChannel {
+	fn from(c: ProductChannel) -> Self {
+		Self {
+			channel: c.channel,
+			label: c.label,
+			description: c.description,
+			enabled: c.enabled,
+			account_enabled: c.account_enabled,
+		}
+	}
+}
+
+#[derive(Serialize)]
+pub struct AccountChannels {
+	pub in_app_enabled: bool,
+	pub email_enabled: bool,
+	/// Where mail goes, and whether the address is confirmed: nothing is mailed to one that
+	/// is not.
+	pub email: String,
+	pub email_verified: bool,
+}
+
+impl NotificationSettings {
+	pub fn new(settings: concierge::NotificationSettings, channels: Option<Vec<ProductChannel>>) -> Self {
+		Self {
+			topics: settings.topics.into_iter().map(NotificationTopic::from).collect(),
+			channels: channels.map(|channels| channels.into_iter().map(NotificationChannel::from).collect()),
+			account: AccountChannels {
+				in_app_enabled: settings.in_app_enabled,
+				email_enabled: settings.email_enabled,
+				email: settings.email,
+				email_verified: settings.email_verified,
+			},
+		}
+	}
+}
+
+impl From<concierge::TopicSubscription> for NotificationTopic {
+	fn from(t: concierge::TopicSubscription) -> Self {
+		Self {
+			topic: t.topic,
+			label: t.label,
+			description: t.description,
+			subscribed: t.subscribed,
+			email_enabled: t.email_enabled,
+			required: t.required,
+			required_reason: non_empty(t.required_reason),
+		}
+	}
 }
 
 // ── fees (operator) ───────────────────────────────────────────────

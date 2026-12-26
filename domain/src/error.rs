@@ -72,15 +72,24 @@ pub enum RefusalCode {
 	ValuationCooldown,
 	/// banking: the compartment does not cover the hold.
 	InsufficientFunds,
-	/// banking: no mandate for invest, or one that is too small.
+	/// banking: no live mandate for invest, or one that does not allow the operation.
 	MandateRequired,
+	/// banking: the mandate stands, but the amount is above one of its caps.
+	MandateCap,
 	/// banking: the user is frozen.
 	UserFrozen,
 	/// banking: the scope is frozen.
 	ScopeFrozen,
+	/// invest cannot ask for a mandate: its caps are not configured in this deployment.
+	MandateUnavailable,
+	/// banking: the scope is closed and takes no new money.
+	ScopeClosed,
+	/// banking: invest itself is not granted this in the scope. Nothing the person does cures it.
+	NotGranted,
 	/// banking refused for a reason a client has no answer to.
 	MoneyRefused,
-	/// banking did not take the hold; the request is closed and moved nothing.
+	/// banking did not answer: a read has nothing to show, and a request that needed a hold is
+	/// closed and moved nothing.
 	MoneyUnavailable,
 	/// The account has not reached invest's projection yet.
 	AccountPending,
@@ -90,7 +99,7 @@ pub enum RefusalCode {
 	NotEnoughOwners,
 }
 impl RefusalCode {
-	pub const ALL: [Self; 21] = [
+	pub const ALL: [Self; 25] = [
 		Self::InvalidIdempotencyKey,
 		Self::IdempotencyConflict,
 		Self::InvalidCursor,
@@ -105,8 +114,12 @@ impl RefusalCode {
 		Self::ValuationCooldown,
 		Self::InsufficientFunds,
 		Self::MandateRequired,
+		Self::MandateCap,
+		Self::MandateUnavailable,
 		Self::UserFrozen,
 		Self::ScopeFrozen,
+		Self::ScopeClosed,
+		Self::NotGranted,
 		Self::MoneyRefused,
 		Self::MoneyUnavailable,
 		Self::AccountPending,
@@ -132,8 +145,12 @@ impl RefusalCode {
 			| Self::ValuationCooldown
 			| Self::InsufficientFunds
 			| Self::MandateRequired
+			| Self::MandateCap
 			| Self::UserFrozen
 			| Self::ScopeFrozen
+			| Self::ScopeClosed
+			| Self::NotGranted
+			| Self::MandateUnavailable
 			| Self::MoneyRefused
 			| Self::AccountPending
 			| Self::NotEnoughOwners => RefusalClass::Precondition,
@@ -157,8 +174,12 @@ wire_vocabulary!(RefusalCode, "refusal code", {
 	ValuationCooldown => "valuation_cooldown",
 	InsufficientFunds => "insufficient_funds",
 	MandateRequired => "mandate_required",
+	MandateCap => "mandate_cap",
+	MandateUnavailable => "mandate_unavailable",
 	UserFrozen => "user_frozen",
 	ScopeFrozen => "scope_frozen",
+	ScopeClosed => "scope_closed",
+	NotGranted => "not_granted",
 	MoneyRefused => "money_refused",
 	MoneyUnavailable => "money_unavailable",
 	AccountPending => "account_pending",

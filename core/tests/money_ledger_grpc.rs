@@ -1,16 +1,20 @@
 //! The money port's gRPC adapter against a stub `scope.v1.ScopeLedgerService` — banking's
 //! own server stubs (`evbanking_contracts`, the pinned rev), served in process. No TLS: the
-//! adapter is built over a plain channel (`ScopeLedgerClient::with_parts`); what is under
+//! adapter is built over a plain endpoint (`ScopeLedgerClient::with_parts`); what is under
 //! test is the wire shape — the bearer every call carries, the amounts parsed off the
 //! answer, and how banking's statuses reach the port. Needs no database and no ledger.
 
-use std::sync::{
-	Arc, Mutex,
-	atomic::{AtomicU32, Ordering},
+use std::{
+	sync::{
+		Arc, Mutex,
+		atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering},
+	},
+	time::Duration,
 };
 
 use evbanking_contracts::scope::v1::{
 	self as pb,
+	mandate_request_service_server::{MandateRequestService, MandateRequestServiceServer},
 	scope_auth_service_server::{ScopeAuthService, ScopeAuthServiceServer},
 	scope_ledger_service_server::{ScopeLedgerService, ScopeLedgerServiceServer},
 };
@@ -19,17 +23,36 @@ use invest_core::{
 		grpc::ScopeLedgerClient,
 		token::{HostClock, MintedToken, TokenMinter, TokenSource},
 	},
-	ports::money::{AccountLabel, MoneyKey, MoneyLedger, MoneyLedgerError, Refusal, ReserveRequest, ScopeId, SubjectRef},
+	ports::money::{AccountLabel, MandateCaps, MandateOperation, MandateRequest, MoneyKey, MoneyLedger, MoneyLedgerError, NewMandateRequest, Refusal, ReserveRequest, ScopeId, SubjectRef},
 };
 use invest_domain::{balance::ServiceId, money::Usdt};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{Request, Response, Status, transport::Server};
+use tonic::{
+	Request, Response, Status,
+	transport::{Endpoint, Server},
+};
 
 const TOKEN: &str = "service-token-for-invest";
 
 /// banking as it stands at the pin: balances and accounts served, the saga RPCs not yet.
-struct Banking;
+#[derive(Clone, Default)]
+struct Banking {
+	seen: Arc<Seen>,
+}
+
+/// What the stub saw: the client's port of the last call of each kind, one per connection, and
+/// how many reads of `subject-slow` arrived.
+#[derive(Default)]
+struct Seen {
+	saga_port: AtomicU16,
+	user_port: AtomicU16,
+	slow_reads: AtomicUsize,
+}
+
+fn port<T>(request: &Request<T>) -> u16 {
+	request.remote_addr().expect("served over TCP").port()
+}
 
 fn authorized<T>(request: &Request<T>) -> Result<(), Status> {
 	match request.metadata().get("authorization").and_then(|v| v.to_str().ok()) {
@@ -61,7 +84,46 @@ impl ScopeLedgerService for Banking {
 
 	async fn reserve(&self, request: Request<pb::ReserveRequest>) -> Result<Response<pb::Hold>, Status> {
 		authorized(&request)?;
+		if request.get_ref().started_by_person {
+			return Err(Status::invalid_argument("invest never draws on main"));
+		}
 		not_yet("Reserve")
+	}
+
+	async fn publish_unit(&self, _: Request<pb::PublishUnitRequest>) -> Result<Response<pb::ScopeUnit>, Status> {
+		not_yet("PublishUnit")
+	}
+
+	// `subject-1` granted a mandate, `subject-odd` one with an operation this build cannot name;
+	// `subject-slow` is never answered.
+	async fn get_user_balance(&self, request: Request<pb::GetUserBalanceRequest>) -> Result<Response<pb::UserBalance>, Status> {
+		authorized(&request)?;
+		self.seen.user_port.store(port(&request), Ordering::SeqCst);
+		let req = request.into_inner();
+		if req.auth_subject == "subject-slow" {
+			self.seen.slow_reads.fetch_add(1, Ordering::SeqCst);
+			std::future::pending::<()>().await;
+		}
+		let (operations, expires_at) = match (req.scope.as_str(), req.auth_subject.as_str()) {
+			("invest", "subject-1") => (vec![pb::MandateOperation::Reserve as i32, pb::MandateOperation::BookFill as i32], 0),
+			("invest", "subject-odd") => (vec![pb::MandateOperation::Reserve as i32, 99], 1_800_000_000),
+			_ => return Err(Status::failed_precondition("mandate_required")),
+		};
+		Ok(Response::new(pb::UserBalance {
+			available: "12.5".into(),
+			held: "3".into(),
+			main_available: String::new(),
+			mandate: Some(pb::UserMandate {
+				mandate_id: "m-1".into(),
+				operations,
+				cap_per_op: "100".into(),
+				cap_24h: "500".into(),
+				cap_outstanding: "500".into(),
+				used_24h: "3".into(),
+				outstanding: "3".into(),
+				expires_at,
+			}),
+		}))
 	}
 
 	async fn capture(&self, _: Request<pb::CaptureRequest>) -> Result<Response<pb::Hold>, Status> {
@@ -99,6 +161,7 @@ impl ScopeLedgerService for Banking {
 
 	async fn get_balances(&self, request: Request<pb::GetBalancesRequest>) -> Result<Response<pb::GetBalancesResponse>, Status> {
 		authorized(&request)?;
+		self.seen.saga_port.store(port(&request), Ordering::SeqCst);
 		let req = request.into_inner();
 		let mut accounts = Vec::new();
 		for label in req.labels {
@@ -144,6 +207,7 @@ impl ScopeLedgerService for Banking {
 			subject_ref: format!("book_order:{id}"),
 			mandate_id: String::new(),
 			placed_by_client: "invest".into(),
+			spilled: String::new(),
 		};
 		Ok(Response::new(match req.page_token.as_str() {
 			"" => pb::ListHoldsResponse {
@@ -155,6 +219,33 @@ impl ScopeLedgerService for Banking {
 				next_page_token: String::new(),
 			},
 			_ => return Err(Status::invalid_argument("unknown token")),
+		}))
+	}
+}
+
+#[tonic::async_trait]
+impl MandateRequestService for Banking {
+	async fn create_mandate_request(&self, request: Request<pb::CreateMandateRequestRequest>) -> Result<Response<pb::MandateRequest>, Status> {
+		authorized(&request)?;
+		let req = request.into_inner();
+		let grant_url = match req.idempotency_key.as_str() {
+			"ungranted" => return Err(Status::invalid_argument("client invest may not draw on compartments in scope invest")),
+			"script" => "javascript:alert(1)",
+			_ => "https://evinvest.test/wallet/mandate?request=r-1",
+		};
+		// The terms come back as banking stored them, so the test reads what was sent.
+		Ok(Response::new(pb::MandateRequest {
+			request_id: format!("{:?}|{}|{}|{}|{}", req.operations, req.cap_per_op, req.cap_24h, req.cap_outstanding, req.cap_book_fill_24h),
+			scope: req.scope,
+			operations: req.operations,
+			cap_per_op: req.cap_per_op,
+			cap_24h: req.cap_24h,
+			cap_outstanding: req.cap_outstanding,
+			cap_book_fill_24h: req.cap_book_fill_24h,
+			mandate_expires_at: req.mandate_expires_at,
+			expires_at: 1_760_086_400,
+			created_at: 1_760_000_000,
+			grant_url: grant_url.into(),
 		}))
 	}
 }
@@ -171,15 +262,23 @@ impl TokenMinter for FixedMinter {
 
 /// banking on an ephemeral port, and a client to it carrying `token`.
 async fn banking(token: &str) -> ScopeLedgerClient {
+	banking_seen(token).await.0
+}
+
+async fn banking_seen(token: &str) -> (ScopeLedgerClient, Arc<Seen>) {
+	let stub = Banking::default();
+	let seen = stub.seen.clone();
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let addr = listener.local_addr().unwrap();
 	tokio::spawn(
 		Server::builder()
-			.add_service(ScopeLedgerServiceServer::new(Banking))
+			.add_service(ScopeLedgerServiceServer::new(stub.clone()))
+			.add_service(MandateRequestServiceServer::new(stub))
 			.serve_with_incoming(TcpListenerStream::new(listener)),
 	);
-	let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect_lazy();
-	ScopeLedgerClient::with_parts(channel, TokenSource::new(Arc::new(FixedMinter(token.into())), Arc::new(HostClock)))
+	let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+	let tokens = TokenSource::new(Arc::new(FixedMinter(token.into())), Arc::new(HostClock));
+	(ScopeLedgerClient::with_parts(endpoint, |_| tokens), seen)
 }
 
 fn label(raw: &str) -> AccountLabel {
@@ -248,6 +347,71 @@ async fn list_holds_walks_every_page_and_carries_the_placement_time() {
 	assert_eq!(holds[1].subject_ref, "book_order:h-2");
 }
 
+#[tokio::test]
+async fn a_user_s_account_is_read_under_their_mandate_and_not_without_it() {
+	let client = banking(TOKEN).await;
+	let balance = client.user_balance(&ScopeId::invest(), "subject-1").await.unwrap();
+	assert_eq!((balance.available.to_decimal_string(), balance.held.to_decimal_string()), ("12.5".into(), "3".into()));
+	assert_eq!((balance.mandate.operations.as_slice(), balance.mandate.expires_at), (&MandateOperation::REQUESTED[..], None));
+
+	let odd = client.user_balance(&ScopeId::invest(), "subject-odd").await.unwrap().mandate;
+	assert_eq!((odd.operations.as_slice(), odd.expires_at), (&[MandateOperation::Reserve][..], Some(1_800_000_000)));
+
+	let none = client.user_balance(&ScopeId::invest(), "subject-2").await;
+	assert!(matches!(none, Err(MoneyLedgerError::Refused(Refusal::MandateRequired))), "{none:?}");
+}
+
+/// Pages waiting on a hung banking neither hold a connection's worth of calls nor touch the
+/// one the money sagas use, and each hears of it before the cabinet stops waiting (10 s).
+#[tokio::test]
+async fn user_reads_hang_apart_from_the_sagas_and_not_for_long() {
+	let (client, seen) = banking_seen(TOKEN).await;
+	let client = Arc::new(client);
+	let mut reads = tokio::task::JoinSet::new();
+	for _ in 0..20 {
+		let client = client.clone();
+		reads.spawn(async move { client.user_balance(&ScopeId::invest(), "subject-slow").await });
+	}
+	let arrived = async {
+		while seen.slow_reads.load(Ordering::SeqCst) < 16 {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	};
+	tokio::time::timeout(Duration::from_secs(3), arrived).await.expect("16 reads reach banking");
+	client.balances(&ScopeId::invest(), &[label("alloc:fee")]).await.unwrap();
+	assert_eq!(seen.slow_reads.load(Ordering::SeqCst), 16, "the rest wait for a free slot");
+	assert_ne!(seen.user_port.load(Ordering::SeqCst), seen.saga_port.load(Ordering::SeqCst), "one connection each");
+
+	let answers = tokio::time::timeout(Duration::from_secs(8), reads.join_all()).await.expect("the wait for a slot counts too");
+	assert_eq!(answers.len(), 20);
+	assert!(answers.iter().all(|answer| matches!(answer, Err(MoneyLedgerError::Unavailable(_)))), "{answers:?}");
+}
+
+#[tokio::test]
+async fn a_mandate_is_asked_for_with_the_caps_and_never_with_spill() {
+	let client = banking(TOKEN).await;
+	let usdt = |raw: &str| Usdt::parse_decimal(raw).unwrap();
+	let ask = async |key: &str| {
+		client
+			.request_mandate(&NewMandateRequest {
+				scope: ScopeId::invest(),
+				caps: MandateCaps::try_new(usdt("100"), usdt("500"), usdt("400"), usdt("300")).unwrap(),
+				key: MoneyKey::parse(key).unwrap(),
+			})
+			.await
+	};
+	assert_eq!(
+		ask("mandate:1").await.unwrap(),
+		MandateRequest {
+			id: "[1, 3]|100|500|400|300".into(),
+			grant_url: "https://evinvest.test/wallet/mandate?request=r-1".into(),
+			expires_at: 1_760_086_400,
+		}
+	);
+	assert!(matches!(ask("ungranted").await, Err(MoneyLedgerError::Invalid(_))));
+	assert!(matches!(ask("script").await, Err(MoneyLedgerError::Protocol(_))), "only a web address reaches the browser");
+}
+
 /// How the stub `ScopeAuthService` behaves.
 #[derive(Clone, Copy)]
 enum Mint {
@@ -307,11 +471,11 @@ async fn banking_that_mints(mode: Mint) -> (ScopeLedgerClient, Arc<AtomicU32>) {
 				mode,
 				last: Default::default(),
 			}))
-			.add_service(ScopeLedgerServiceServer::new(Banking))
+			.add_service(ScopeLedgerServiceServer::new(Banking::default()))
 			.serve_with_incoming(TcpListenerStream::new(listener)),
 	);
-	let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect_lazy();
-	(ScopeLedgerClient::with_parts(channel.clone(), TokenSource::over_channel(channel)), mints)
+	let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+	(ScopeLedgerClient::with_parts(endpoint, TokenSource::over_channel), mints)
 }
 
 async fn read_fee(client: &ScopeLedgerClient) -> Result<(), MoneyLedgerError> {

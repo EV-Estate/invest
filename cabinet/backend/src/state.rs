@@ -7,7 +7,13 @@ use tonic::{
 };
 use tonic_health::pb::{HealthCheckRequest, health_check_response::ServingStatus, health_client::HealthClient};
 
-use crate::{analytics::Analytics, config::AppConfig, cookies::CookieNames, session::Sessions};
+use crate::{
+	analytics::Analytics,
+	config::AppConfig,
+	cookies::CookieNames,
+	notifications::{ProductChannels, ScopeInbox},
+	session::Sessions,
+};
 
 /// Cap on establishing a TCP connection to invest-core: a black-holed or half-open replica
 /// must fail fast rather than wedge the awaiting request task.
@@ -26,6 +32,10 @@ pub struct AppState {
 	pub analytics: Arc<Analytics>,
 	pub sessions: Arc<Sessions>,
 	pub cookies: Arc<CookieNames>,
+	/// invest's own notification topics, in concierge.
+	pub inbox: Arc<dyn ScopeInbox>,
+	/// invest's own channel switches.
+	pub channels: Arc<dyn ProductChannels>,
 }
 
 /// gRPC egress to invest-core. The channel is lazily connected and cheap to clone, so a
@@ -42,6 +52,10 @@ impl Grpc {
 		Ok(Self {
 			core: endpoint(core_addr)?.connect_lazy(),
 		})
+	}
+
+	fn account(&self) -> iv::account_service_client::AccountServiceClient<Channel> {
+		iv::account_service_client::AccountServiceClient::new(self.core.clone())
 	}
 
 	fn funds(&self) -> iv::funds_service_client::FundsServiceClient<Channel> {
@@ -64,6 +78,19 @@ impl Grpc {
 	pub async fn check(&self) -> Result<bool, Status> {
 		let answer = HealthClient::new(self.core.clone()).check(HealthCheckRequest { service: String::new() }).await?.into_inner();
 		Ok(answer.status == ServingStatus::Serving as i32)
+	}
+
+	/// The account a purchase of `service` draws on (empty = the invest account) and the
+	/// caller's mandate there, live from banking.
+	pub async fn my_account(&self, token: &str, service: String) -> Result<iv::MyAccount, Status> {
+		let req = iv::GetMyAccountRequest { service };
+		Ok(self.account().get_my_account(bearer(token, req)?).await?.into_inner())
+	}
+
+	/// Every call on the same terms answers the same page to open, whatever `idempotency_key`.
+	pub async fn request_mandate(&self, token: &str, idempotency_key: String) -> Result<iv::MandateRequest, Status> {
+		let req = iv::RequestMandateRequest { idempotency_key };
+		Ok(self.account().request_mandate(bearer(token, req)?).await?.into_inner())
 	}
 
 	pub async fn subscribe(&self, token: &str, req: iv::SubscribeRequest) -> Result<iv::Subscription, Status> {

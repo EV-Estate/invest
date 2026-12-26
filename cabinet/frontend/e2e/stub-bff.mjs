@@ -70,6 +70,80 @@ const subscribe = (body) => recordOnce(subscriptions, body, (cash) => ({ cash, n
 const redeem = (body) => recordOnce(redemptions, { ...body, amount: body.units }, (units) => ({ units, nav: "", cash: "", state: "queued" }));
 const recorded = (records) => [...records.values()].map(({ record }) => record);
 
+// The account that pays for a product and invest's notification settings. The session letter says
+// who the caller is; two more cookies, set by the spec, say what banking and concierge answer:
+//   stub_account: "" (active), "low" (50 USDT available), "required", "incomplete", "no-terms",
+//                 "no-access", "unavailable", "foreign-grant" (required, with a page of another site),
+//                 "capped" (active, and a purchase above 10 is over the permission's limit)
+//   stub_notify:  "" (topics, no channels), "channels", "not-member", "closed"
+//   stub_run:     keeps one spec's notification changes apart from another's
+// A purchase of `service_arb` draws on the `sa` account, every other on the invest one.
+const SA_SERVICE = "service_arb";
+const terms = { operations: ["reserve", "book_fill"], cap_per_op: "1000", cap_24h: "5000", cap_outstanding: "5000", cap_book_fill_24h: "3000" };
+const mandate = { id: "m-1", operations: ["reserve", "book_fill"], cap_per_op: "1000000", cap_24h: "5000000", cap_outstanding: "5000000", used_24h: "30", outstanding: "30", expires_at: null };
+function accountOf(scenario, service) {
+  const own = service !== SA_SERVICE;
+  const account_scope = own ? "invest" : "sa";
+  // Outside invest there is nothing to ask for.
+  const asked = own && scenario !== "no-terms" ? terms : null;
+  const without = (mandate_state) => ({ account_scope, mandate_state, balance: null, mandate: null, terms: asked });
+  if (scenario === "no-access" && !own) return { ...without("no_access"), terms: null };
+  if (["required", "no-terms", "foreign-grant"].includes(scenario)) return without("required");
+  return {
+    account_scope,
+    mandate_state: scenario === "incomplete" ? "incomplete" : "active",
+    balance: { available: scenario === "low" ? "50" : own ? "100000000" : "7", held: "30" },
+    mandate,
+    terms: asked,
+  };
+}
+
+/** What banking answers a purchase that the account or the permission does not cover. */
+function purchaseRefusal(scenario, { service, amount }) {
+  const account = accountOf(scenario, service);
+  if (account.balance && Number(amount) > Number(account.balance.available)) return [412, { error: "not enough on the account", code: "insufficient_funds" }];
+  if (scenario === "capped" && Number(amount) > 10) return [412, { error: "over the cap", code: "mandate_cap" }];
+  return null;
+}
+
+const settingsOf = new Map();
+function notificationSettings(run, scenario) {
+  if (!settingsOf.has(run)) {
+    settingsOf.set(run, {
+      topics: [
+        { topic: "invest:fund:quy-nhon", label: "Quy Nhon", description: "News of the fund.", subscribed: false, email_enabled: false, required: false, required_reason: null },
+        { topic: "invest:fee-terms", label: "Fee terms", description: "", subscribed: true, email_enabled: true, required: true, required_reason: "you are told before dearer terms bind" },
+      ],
+      channels: scenario === "channels" ? [{ channel: "in_app", label: "In the cabinet", description: "", enabled: true, account_enabled: true }, { channel: "email", label: "Email", description: "", enabled: true, account_enabled: false }, { channel: "telegram", label: "Telegram", description: "To your chat with the bot.", enabled: false, account_enabled: true }] : null,
+      account: { in_app_enabled: true, email_enabled: true, email: "a@example.com", email_verified: true },
+    });
+  }
+  return settingsOf.get(run);
+}
+
+const refused = (status, code) => [status, { error: code.replaceAll("_", " "), code }];
+function membership(scenario) {
+  if (scenario === "not-member") return refused(412, "not_a_member");
+  if (scenario === "closed") return refused(412, "scope_closed");
+  return null;
+}
+function setTopic(settings, { topic, subscribed, email_enabled }) {
+  const found = settings.topics.find((one) => one.topic === topic);
+  if (!found) return refused(400, "unknown_topic");
+  if (typeof subscribed !== "boolean" || typeof email_enabled !== "boolean") return refused(400, "bad_request");
+  if (found.required && (!subscribed || !email_enabled)) return refused(412, "required_topic");
+  Object.assign(found, { subscribed, email_enabled });
+  return [200, settings];
+}
+function setChannel(settings, { channel, enabled }) {
+  if (settings.channels === null) return refused(501, "channels_unavailable");
+  const found = settings.channels.find((one) => one.channel === channel);
+  if (!found) return refused(400, "unknown_channel");
+  if (typeof enabled !== "boolean") return refused(400, "bad_request");
+  found.enabled = enabled;
+  return [200, settings];
+}
+
 const readJson = async (req) => {
   let text = "";
   for await (const chunk of req) text += chunk;
@@ -107,7 +181,38 @@ createServer(async (req, res) => {
     return answer(failure === null ? 302 : 303, {}, { location: back.pathname + back.search, ...(failure === null ? { "set-cookie": signIn(chosen) } : {}) });
   }
   if (UNAVAILABLE.has(`${user} ${route}`)) return answer(503, { error: "invest is unavailable", code: "unavailable" });
-  if (route === "POST /cabinet/api/funds/subscribe" && user) return answer(...subscribe(await readJson(req)));
+  const cookie = (name) => new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(req.headers.cookie ?? "")?.[1] ?? "";
+  const account = cookie("stub_account");
+  const forged = () => !csrf || csrf !== req.headers["x-ev-csrf"];
+  if (route === "GET /cabinet/api/account" && user) {
+    const service = url.searchParams.get("service") ?? "";
+    if (service && !/^[a-z0-9_-]+$/.test(service)) return answer(...refused(400, "bad_request"));
+    if (service && ![SERVICE, SA_SERVICE].includes(service)) return answer(...refused(404, "not_found"));
+    if (account === "unavailable") return answer(...refused(503, "money_unavailable"));
+    return answer(200, accountOf(account, service));
+  }
+  if (route === "POST /cabinet/api/account/mandate" && user) {
+    if (forged()) return answer(...refused(403, "csrf"));
+    const { idempotency_key: key } = await readJson(req);
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key ?? "")) return answer(...refused(400, "invalid_idempotency_key"));
+    const origin = account === "foreign-grant" ? "https://evil.test" : "https://evinvest.ltd";
+    // The same page whatever the key, as invest-core has one request per person and terms.
+    return answer(200, { request_id: "r-1", grant_url: `${origin}/wallet/mandate?request=r-1`, expires_at: "1900000000" });
+  }
+  if (url.pathname.startsWith("/cabinet/api/notifications/") && user) {
+    const scenario = cookie("stub_notify");
+    const settings = notificationSettings(cookie("stub_run"), scenario);
+    const change = { "POST /cabinet/api/notifications/topics": setTopic, "POST /cabinet/api/notifications/channels": setChannel }[route];
+    if (change && forged()) return answer(...refused(403, "csrf"));
+    const outsider = membership(scenario);
+    if (outsider) return answer(...outsider);
+    if (route === "GET /cabinet/api/notifications/settings") return answer(200, settings);
+    if (change) return answer(...change(settings, await readJson(req)));
+  }
+  if (route === "POST /cabinet/api/funds/subscribe" && user) {
+    const body = await readJson(req);
+    return answer(...(purchaseRefusal(account, body) ?? subscribe(body)));
+  }
   if (route === "GET /cabinet/api/funds/subscriptions" && user) return answer(200, { subscriptions: recorded(subscriptions), next_cursor: null });
   if (route === "POST /cabinet/api/funds/redeem" && user) return answer(...redeem(await readJson(req)));
   if (route === "POST /cabinet/api/funds/redemptions/cancel" && user) {
@@ -118,7 +223,9 @@ createServer(async (req, res) => {
     return answer(200, found);
   }
   if (route === "GET /cabinet/api/funds/redemptions" && user) return answer(200, { redemptions: recorded(redemptions), next_cursor: null });
-  const body = (routesOf[user] ?? routes)[route];
+  let body = (routesOf[user] ?? routes)[route];
+  // The product of the scope `sa` is the same made-up one under its own name.
+  if (url.searchParams.get("service") === SA_SERVICE && body !== undefined) body = { ...body, service: SA_SERVICE, ...(body.title ? { title: "Service Arb" } : {}) };
   if (body === undefined) {
     console.warn("MISS", route);
     return answer(404, { error: "not found", code: "not_found" });

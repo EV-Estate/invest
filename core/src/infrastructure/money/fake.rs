@@ -5,7 +5,8 @@
 //! the parts of the contract a saga leans on — the idempotency key (same terms → the
 //! original answer, other terms → ALREADY_EXISTS), a hold that cannot be over-captured,
 //! a compartment that cannot go below zero, NOT_FOUND for an account invest does not own —
-//! and none of banking's policy (mandates, ceilings, grants). Banking's side of a fee sweep
+//! and none of banking's policy (mandates, ceilings, grants), except that a balance is read
+//! only under a mandate a test granted ([`InMemoryMoneyLedger::grant_mandate`]). Banking's side of a fee sweep
 //! is played too, as ledger.proto promises it (D24(3)) — banking does not yet run it:
 //! what lands on `(invest, fee)` moves on to `(invest, alloc:fee)` at once, and what lands on
 //! any other scope's `fee` collector moves on to `(main, treasury)`, never to invest.
@@ -36,9 +37,9 @@ use invest_domain::{architecture::Gateway, balance::ServiceId, money::Usdt};
 use crate::{
 	infrastructure::now_unix,
 	ports::money::{
-		AccountLabel, CaptureRequest, CaptureTo, FeeSweepRequest, Hold, HoldId, HoldState, MoneyEvent, MoneyEventKind, MoneyEventPage, MoneyEventSource, MoneyKey, MoneyLedger,
-		MoneyLedgerError, OperationId, Payout, PayoutLine, PayoutRequest, PendingOperation, PendingOperationState, Refusal, RequestPayoutRequest, ReserveRequest, ScopeAccount, ScopeId,
-		Transfer, VoidRequest,
+		AccountLabel, CaptureRequest, CaptureTo, FeeSweepRequest, Hold, HoldId, HoldState, MandateRequest, MoneyEvent, MoneyEventKind, MoneyEventPage, MoneyEventSource, MoneyKey,
+		MoneyLedger, MoneyLedgerError, NewMandateRequest, OperationId, Payout, PayoutLine, PayoutRequest, PendingOperation, PendingOperationState, Refusal, RequestPayoutRequest,
+		ReserveRequest, ScopeAccount, ScopeId, Transfer, UserBalance, UserMandate, VoidRequest,
 	},
 };
 
@@ -100,6 +101,11 @@ impl InMemoryMoneyLedger {
 	/// A user's compartment balance in `scope`.
 	pub fn compartment(&self, scope: &ScopeId, auth_subject: &str) -> Usdt {
 		self.lock().compartments.get(&(scope.clone(), auth_subject.to_owned())).copied().unwrap_or_default()
+	}
+
+	/// The user grants invest `mandate` in `scope`, in place of any before it.
+	pub fn grant_mandate(&self, scope: &ScopeId, auth_subject: &str, mandate: UserMandate) {
+		self.lock().mandates.insert((scope.clone(), auth_subject.to_owned()), mandate);
 	}
 
 	/// What banking's treasury `(main, treasury)` has received from non-invest scopes' fee
@@ -283,6 +289,7 @@ struct State {
 	treasury: Usdt,
 	compartments: HashMap<(ScopeId, String), Usdt>,
 	holds: HashMap<HoldId, Hold>,
+	mandates: HashMap<(ScopeId, String), UserMandate>,
 	/// (rpc, scope, key) → (the terms first asked, the answer given).
 	keys: HashMap<(&'static str, ScopeId, String), (String, Answer)>,
 	next_id: u64,
@@ -365,6 +372,7 @@ enum Answer {
 	Payout(Payout),
 	Transfer(Transfer),
 	Operation(PendingOperation),
+	Mandate(MandateRequest),
 }
 
 fn unexpected(rpc: &str) -> MoneyLedgerError {
@@ -652,6 +660,44 @@ impl MoneyLedger for InMemoryMoneyLedger {
 			.filter(|op| op.scope == *scope)
 			.map(|op| op.view.clone())
 			.ok_or(MoneyLedgerError::NotFound)
+	}
+
+	async fn user_balance(&self, scope: &ScopeId, auth_subject: &str) -> Result<UserBalance, MoneyLedgerError> {
+		self.served("GetUserBalance")?;
+		let state = self.lock();
+		let account = (scope.clone(), auth_subject.to_owned());
+		let mandate = state.mandates.get(&account).cloned().ok_or(MoneyLedgerError::Refused(Refusal::MandateRequired))?;
+		let held = state
+			.holds
+			.values()
+			.filter(|hold| hold.scope == *scope && hold.auth_subject == auth_subject)
+			.try_fold(Usdt::ZERO, |sum, hold| sum.checked_add(hold.remaining))
+			.ok_or_else(|| MoneyLedgerError::Invalid("the holds overflow".into()))?;
+		Ok(UserBalance {
+			available: state.compartments.get(&account).copied().unwrap_or_default(),
+			held,
+			mandate,
+		})
+	}
+
+	async fn request_mandate(&self, request: &NewMandateRequest) -> Result<MandateRequest, MoneyLedgerError> {
+		self.served("CreateMandateRequest")?;
+		let mut state = self.lock();
+		let terms = format!("{:?}", request.caps);
+		if let Some(answer) = state.replay("CreateMandateRequest", &request.scope, &request.key, &terms) {
+			return match answer? {
+				Answer::Mandate(created) => Ok(created),
+				_ => Err(unexpected("CreateMandateRequest")),
+			};
+		}
+		let id = state.mint_id("mandate-request");
+		let created = MandateRequest {
+			grant_url: format!("https://evinvest.test/wallet/mandate?request={id}"),
+			id,
+			expires_at: now_unix() + 86_400,
+		};
+		state.remember("CreateMandateRequest", &request.scope, &request.key, terms, Answer::Mandate(created.clone()));
+		Ok(created)
 	}
 }
 

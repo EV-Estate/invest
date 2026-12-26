@@ -86,11 +86,11 @@ export const fillsResource = defineResource({
 
 /**
  * What a change to the caller's orders moves: the order lists themselves, and — because a
- * sell is an escrow inside the ledger — the position's free units. Named once here so the
- * socket and the mutations agree.
+ * sell is an escrow inside the ledger — the position's free units, and because a buy holds
+ * cash, the account that pays. Named once here so the socket and the mutations agree.
  */
 export function refreshOwnOrders(): void {
-  revalidateTag(TAG.orders, TAG.positions);
+  revalidateTag(TAG.account, TAG.orders, TAG.positions);
 }
 
 /** Place an order. Escrows cash (buy) or units (sell) the moment it is accepted. */

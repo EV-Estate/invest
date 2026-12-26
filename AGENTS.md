@@ -33,6 +33,10 @@ banking's on purpose.
   through the `MoneyLedger` port (`core/src/ports/money.rs`) only. An allocation's cash
   lives on `(<scope>, alloc:<slug>)` in banking; the reserved `fee`/`fund` cash on
   `(invest, alloc:fee|fund)`.
+- **invest never draws on `main`.** It spends a person's cash only from their account in the
+  product's scope, which they fill themselves on evinvest.ltd: no mandate asks for `SPILL` and
+  every `Reserve` says `started_by_person: false`. A short account is `insufficient_funds`.
+  The caps of the mandate invest asks for are `MANDATE_CAP_*` (`core/src/config.rs`), with no default.
 - **Fees reach the `fee` holders from invest's own scope only (D24(3)).** A product whose
   scope is not `invest` (`sa`) is never charged in units, takes no fee terms and has no fee
   class to settle; its taker fee is swept to `(<scope>, fee)` and is banking's treasury's.

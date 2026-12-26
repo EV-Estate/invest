@@ -32,6 +32,7 @@ const SECTIONS: readonly (readonly [prefix: `/${string}`, requirement: Exclude<R
   ["/admin/valuation", { kind: "anyOf", permissions: [PERMISSION.allocationManage, PERMISSION.valuationPost] }],
   ["/admin", { kind: "anyOf", permissions: [PERMISSION.allocationManage] }],
   ["/invest", SIGNED_IN],
+  ["/settings", SIGNED_IN],
 ];
 
 /**

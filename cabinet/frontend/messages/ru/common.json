@@ -1,7 +1,111 @@
 {
+  "account.investNotifications": {
+    "en": "Invest notifications",
+    "t": "Уведомления invest"
+  },
+  "account.limit.day": {
+    "en": "In 24 hours",
+    "t": "За 24 часа"
+  },
+  "account.limit.fills": {
+    "en": "Paid to sellers in 24 hours",
+    "t": "Выплаты продавцам за 24 часа"
+  },
+  "account.limit.outstanding": {
+    "en": "On hold at once",
+    "t": "Удержано одновременно"
+  },
+  "account.limit.perOperation": {
+    "en": "One purchase",
+    "t": "Одна покупка"
+  },
+  "account.limit.upTo": {
+    "en": "up to {cap} USDT",
+    "t": "до {cap} USDT"
+  },
+  "account.limit.used": {
+    "en": "{used} of {cap} USDT",
+    "t": "{used} из {cap} USDT"
+  },
   "account.loadFailed": {
     "en": "Your account did not load. Your money is not affected.",
     "t": "Аккаунт не загрузился. Ваших денег это не касается."
+  },
+  "account.mandate.foreign": {
+    "en": "We couldn't open the permission page safely, so we stopped. Please contact support.",
+    "t": "Мы не смогли безопасно открыть страницу разрешения и остановились. Обратитесь в поддержку."
+  },
+  "account.mandate.grant": {
+    "en": "Grant permission",
+    "t": "Дать разрешение"
+  },
+  "account.mandate.incompleteBody": {
+    "en": "The permission you gave doesn't cover everything invest needs to buy units for you. Grant the new one on evinvest.ltd.",
+    "t": "Ваше разрешение покрывает не всё, что нужно invest для покупки паёв. Дайте новое на evinvest.ltd."
+  },
+  "account.mandate.incompleteTitle": {
+    "en": "Your permission needs an update",
+    "t": "Разрешение нужно обновить"
+  },
+  "account.mandate.limits": {
+    "en": "Limits of your permission",
+    "t": "Лимиты вашего разрешения"
+  },
+  "account.mandate.requiredBody": {
+    "en": "To buy units for you, invest has to put money on your invest account on hold. You allow this once on evinvest.ltd, within the limits below.",
+    "t": "Чтобы купить для вас паи, invest должен удержать деньги на вашем счёте invest. Вы разрешаете это один раз на evinvest.ltd, в пределах лимитов ниже."
+  },
+  "account.mandate.requiredTitle": {
+    "en": "Invest needs your permission",
+    "t": "Invest нужно ваше разрешение"
+  },
+  "account.mandate.untilRevoked": {
+    "en": "Valid until you take it back in your wallet.",
+    "t": "Действует, пока вы не отзовёте его в кошельке."
+  },
+  "account.mandate.validUntil": {
+    "en": "Valid until {date}.",
+    "t": "Действует до {date}."
+  },
+  "account.openWallet": {
+    "en": "Manage this account in your EV wallet",
+    "t": "Управлять этим счётом в кошельке EV"
+  },
+  "account.product.available": {
+    "en": "Available",
+    "t": "Доступно"
+  },
+  "account.product.balanceHidden": {
+    "en": "We can show your balance once you grant the permission.",
+    "t": "Мы покажем баланс, когда вы дадите разрешение."
+  },
+  "account.product.fromInvest": {
+    "en": "This product is paid from your invest account, never from your main account.",
+    "t": "Этот продукт оплачивается с вашего счёта invest, а не с основного."
+  },
+  "account.product.fromOther": {
+    "en": "This product is paid from your {scope} account. The money on your invest account can't be used for it.",
+    "t": "Этот продукт оплачивается с вашего счёта {scope}. Деньги со счёта invest для него использовать нельзя."
+  },
+  "account.product.held": {
+    "en": "On hold",
+    "t": "Удержано"
+  },
+  "account.product.noAccess": {
+    "en": "Invest can't see this account, so we can't show its balance or limits here.",
+    "t": "Invest не видит этот счёт, поэтому мы не можем показать здесь его баланс и лимиты."
+  },
+  "account.product.otherIncomplete": {
+    "en": "The permission invest has for this account doesn't cover everything it needs to buy units for you. Invest can't ask for a new one here.",
+    "t": "Разрешение invest на этот счёт покрывает не всё, что нужно для покупки паёв. Запросить новое здесь нельзя."
+  },
+  "account.product.otherRequired": {
+    "en": "Invest doesn't have your permission for this account and can't ask for it here, so we can't show its balance.",
+    "t": "У invest нет вашего разрешения на этот счёт, и запросить его здесь нельзя, поэтому мы не можем показать баланс."
+  },
+  "account.product.title": {
+    "en": "Account for this product",
+    "t": "Счёт для этого продукта"
   },
   "account.subtitle": {
     "en": "Profile, identity verification and security",
@@ -10,6 +114,22 @@
   "account.title": {
     "en": "Account",
     "t": "Аккаунт"
+  },
+  "account.transfer.failed": {
+    "en": "The transfer page reported an error. Check your balance before you try again.",
+    "t": "Страница перевода сообщила об ошибке. Проверьте баланс, прежде чем пробовать снова."
+  },
+  "account.transfer.open": {
+    "en": "Transfer from your main account",
+    "t": "Перевести с основного счёта"
+  },
+  "account.transfer.unopened": {
+    "en": "We couldn't open the transfer page. Open your wallet and make the transfer there.",
+    "t": "Не удалось открыть страницу перевода. Откройте кошелёк и сделайте перевод там."
+  },
+  "account.transfer.waiting": {
+    "en": "Waiting for the transfer window…",
+    "t": "Ждём окно перевода…"
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1795,6 +1915,10 @@
     "en": "Your account is suspended. Please contact support.",
     "t": "Ваш аккаунт приостановлен. Обратитесь в поддержку."
   },
+  "err.accountUnavailable": {
+    "en": "We couldn't read this account. Your money is not affected. Please try again.",
+    "t": "Не удалось прочитать этот счёт. С деньгами всё в порядке. Попробуйте снова."
+  },
   "err.belowMinimum": {
     "en": "This amount is too small. Enter a larger one.",
     "t": "Слишком маленькая сумма. Введите больше."
@@ -1802,6 +1926,10 @@
   "err.capacityExceeded": {
     "en": "This product doesn't have enough units left for that amount.",
     "t": "В этом продукте осталось меньше паёв, чем нужно для такой суммы."
+  },
+  "err.channelsUnavailable": {
+    "en": "Invest has no channel settings of its own yet.",
+    "t": "У invest пока нет собственных настроек каналов."
   },
   "err.chunkLoad": {
     "en": "This part of the page didn't load.",
@@ -1840,8 +1968,8 @@
     "t": "Сейчас у фонда не хватает денег на это погашение."
   },
   "err.insufficientFunds": {
-    "en": "There isn't enough money in your wallet for this.",
-    "t": "В вашем кошельке недостаточно денег для этого."
+    "en": "There isn't enough money for this on the account that pays for this product.",
+    "t": "На счёте, с которого оплачивается этот продукт, недостаточно денег."
   },
   "err.insufficientUnits": {
     "en": "You don't have that many free units. Units in sell orders and pending redemptions aren't free.",
@@ -1855,9 +1983,17 @@
     "en": "We couldn't identify this request, so we didn't act on it. Reload the page and try again.",
     "t": "Мы не смогли распознать этот запрос и не выполнили его. Обновите страницу и попробуйте снова."
   },
+  "err.mandateCap": {
+    "en": "This amount is above a limit of the permission you gave invest. Enter a smaller amount, or wait until less of the limit is in use.",
+    "t": "Эта сумма выше лимита в разрешении, которое вы дали invest. Введите меньшую сумму или подождите, пока лимит освободится."
+  },
   "err.mandateRequired": {
-    "en": "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again.",
-    "t": "Invest не разрешено списать такую сумму с вашего кошелька. Увеличьте лимит в кошельке и попробуйте снова."
+    "en": "Invest doesn't have your permission to use the account that pays for this product. Grant it, then try again.",
+    "t": "У invest нет вашего разрешения использовать счёт, с которого оплачивается этот продукт. Дайте его и попробуйте снова."
+  },
+  "err.mandateUnavailable": {
+    "en": "Invest can't ask for your permission yet, so you can't buy units for now. Your money is not affected.",
+    "t": "Invest пока не может запросить ваше разрешение, поэтому купить паи сейчас нельзя. С деньгами всё в порядке."
   },
   "err.moneyRefused": {
     "en": "Your wallet refused this payment.",
@@ -1871,13 +2007,25 @@
     "en": "Can't reach the server. Check your connection and try again.",
     "t": "Не удаётся связаться с сервером. Проверьте соединение и попробуйте снова."
   },
+  "err.notAMember": {
+    "en": "Your EV account isn't a member of invest yet, so it has no invest notifications to set.",
+    "t": "Ваш аккаунт EV пока не подключён к invest, поэтому настраивать уведомления invest ещё нечего."
+  },
   "err.notFound": {
     "en": "Not found.",
     "t": "Не найдено."
   },
+  "err.notGranted": {
+    "en": "Invest can't work with this account right now. This is a problem on our side, and you can't fix it from here. Please contact support.",
+    "t": "Invest сейчас не может работать с этим счётом. Это проблема на нашей стороне, отсюда её не исправить. Обратитесь в поддержку."
+  },
   "err.notRedeemable": {
     "en": "These units can't be redeemed for cash. You can sell them on the order book.",
     "t": "Эти паи нельзя погасить за деньги. Их можно продать в стакане."
+  },
+  "err.notificationsUnavailable": {
+    "en": "The notification settings didn't answer. Check what is switched on before you try again.",
+    "t": "Настройки уведомлений не ответили. Проверьте, что включено, прежде чем пробовать снова."
   },
   "err.productClosed": {
     "en": "This product isn't open for this right now.",
@@ -1894,6 +2042,14 @@
   "err.requestFailed": {
     "en": "Something went wrong on our side. Please try again.",
     "t": "На нашей стороне что-то пошло не так. Попробуйте ещё раз."
+  },
+  "err.requiredTopic": {
+    "en": "This notice can't be switched off.",
+    "t": "Это уведомление нельзя отключить."
+  },
+  "err.scopeClosed": {
+    "en": "This section is closed and takes no new payments.",
+    "t": "Этот раздел закрыт и не принимает новые платежи."
   },
   "err.scopeFrozen": {
     "en": "Payments to invest are paused right now. Please try again later.",
@@ -1918,6 +2074,14 @@
   "err.unauthenticated": {
     "en": "We couldn't confirm your session. Reload the page or sign in again.",
     "t": "Не удалось подтвердить ваш сеанс. Обновите страницу или войдите снова."
+  },
+  "err.unknownChannel": {
+    "en": "Invest no longer sends notices this way. Reload the page.",
+    "t": "Invest больше не отправляет уведомления этим способом. Обновите страницу."
+  },
+  "err.unknownTopic": {
+    "en": "Invest no longer sends these notices. Reload the page.",
+    "t": "Invest больше не отправляет такие уведомления. Обновите страницу."
   },
   "err.unreadable": {
     "en": "We couldn't read the server's answer, so we don't show it. Please try again.",
@@ -2199,10 +2363,6 @@
     "en": "{pct} of the gain",
     "t": "{pct} от прибыли"
   },
-  "invest.openWallet": {
-    "en": "Open your wallet",
-    "t": "Открыть кошелёк"
-  },
   "invest.outcomeUnknown": {
     "en": "We don't know yet if this went through",
     "t": "Пока неизвестно, прошла ли операция"
@@ -2371,6 +2531,10 @@
     "en": "You redeem",
     "t": "Вы погашаете"
   },
+  "invest.shortHint": {
+    "en": "The account for this product is {amount} USDT short of this. Add money to it first.",
+    "t": "На счёте для этого продукта не хватает {amount} USDT. Сначала пополните его."
+  },
   "invest.subscribe": {
     "en": "Subscribe",
     "t": "Подписаться"
@@ -2410,10 +2574,6 @@
   "invest.title": {
     "en": "Invest",
     "t": "Инвестировать"
-  },
-  "invest.topUp": {
-    "en": "Top up",
-    "t": "Пополнить"
   },
   "invest.trade": {
     "en": "Trade",
@@ -2571,6 +2731,58 @@
     "en": "Wallet",
     "t": "Кошелёк"
   },
+  "notify.byEmail": {
+    "en": "Also by email",
+    "t": "Также по почте"
+  },
+  "notify.channel.accountOff": {
+    "en": "This channel is off for your whole EV account, so nothing is sent through it.",
+    "t": "Этот канал выключен для всего аккаунта EV, поэтому через него ничего не приходит."
+  },
+  "notify.channel.email": {
+    "en": "By email",
+    "t": "По почте"
+  },
+  "notify.channel.inApp": {
+    "en": "In the cabinet",
+    "t": "В кабинете"
+  },
+  "notify.channels": {
+    "en": "How invest reaches you",
+    "t": "Как invest связывается с вами"
+  },
+  "notify.closed": {
+    "en": "Invest is closed and sends no notices.",
+    "t": "Invest закрыт и не отправляет уведомления."
+  },
+  "notify.emailOff": {
+    "en": "Email is off for your whole EV account, so invest sends you none.",
+    "t": "Почта выключена для всего аккаунта EV, поэтому invest не присылает вам писем."
+  },
+  "notify.emailUnverified": {
+    "en": "Your address {email} isn't confirmed, so no email is sent to it.",
+    "t": "Адрес {email} не подтверждён, поэтому письма на него не отправляются."
+  },
+  "notify.noTopics": {
+    "en": "Invest has no notices to choose from yet.",
+    "t": "У invest пока нет уведомлений на выбор."
+  },
+  "notify.required": {
+    "en": "Always on. You can't switch this notice off.",
+    "t": "Всегда включено. Это уведомление нельзя отключить."
+  },
+  "notify.requiredBecause": {
+    "en": "Always on. Reason: {reason}",
+    "t": "Всегда включено. Причина: {reason}"
+  },
+  "notify.topicByEmail": {
+    "en": "{topic}: also by email",
+    "t": "{topic}: также по почте"
+  },
+  "notify.topics": {
+    "en": "What to tell you about",
+    "t": "О чём вам сообщать"
+  },
   "payment.landing.aborted.body": {
     "en": "Open it again when you are ready.",
     "t": "Откройте его снова, когда будете готовы."
@@ -2706,6 +2918,14 @@
   "property.weight": {
     "en": "{pct} of the fund, as of {date}",
     "t": "{pct} фонда, на {date}"
+  },
+  "settings.subtitle": {
+    "en": "What invest tells you about, and how",
+    "t": "О чём и как invest вам сообщает"
+  },
+  "settings.title": {
+    "en": "Invest notifications",
+    "t": "Уведомления invest"
   },
   "shell.find.actions": {
     "en": "Actions",
@@ -3750,6 +3970,10 @@
   "trade.form.notionalEstimate": {
     "en": "Est. value",
     "t": "Оценка суммы"
+  },
+  "trade.form.openAccount": {
+    "en": "See the account for this product",
+    "t": "Посмотреть счёт для этого продукта"
   },
   "trade.form.placed.cancelled": {
     "en": "Nothing crossed, so the order was cancelled.",

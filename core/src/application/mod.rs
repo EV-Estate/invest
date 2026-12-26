@@ -23,8 +23,10 @@
 //! [`fee_approvals`] takes a change of those terms to the owners through concierge, and
 //! [`fee_notices`] tells the holders about it.
 //! [`treasury`] lines every allocation's cash, supply, price and largest holders up for
-//! the console, read live from banking and the ledger.
+//! the console, read live from banking and the ledger. [`account`] is the user's own cash in
+//! banking that invest may spend, and the request for the mandate it takes.
 
+pub mod account;
 pub mod allocations;
 pub mod book;
 pub mod fee_approvals;

@@ -9,7 +9,8 @@ use std::{future::Future, net::SocketAddr};
 
 use evconcierge_auth::{Verifier, grpc_auth_layer};
 use invest_contracts::invest::v1::{
-	allocations_service_server::AllocationsServiceServer, book_service_server::BookServiceServer, fees_service_server::FeesServiceServer, funds_service_server::FundsServiceServer,
+	account_service_server::AccountServiceServer, allocations_service_server::AllocationsServiceServer, book_service_server::BookServiceServer, fees_service_server::FeesServiceServer,
+	funds_service_server::FundsServiceServer,
 };
 use tonic::transport::Server;
 use tower::Layer;
@@ -17,9 +18,10 @@ use tower_http::trace::{DefaultOnFailure, TraceLayer};
 
 use crate::{
 	AppState,
-	services::{allocations::AllocationsSvc, book::BookSvc, fees::FeesSvc, funds::FundsSvc, token_version::TokenVersionGuard},
+	services::{account::AccountSvc, allocations::AllocationsSvc, book::BookSvc, fees::FeesSvc, funds::FundsSvc, token_version::TokenVersionGuard},
 };
 
+pub mod account;
 pub mod allocations;
 pub mod book;
 pub mod fees;
@@ -45,6 +47,7 @@ pub async fn serve(addr: SocketAddr, state: AppState, verifier: Verifier, shutdo
 	Server::builder()
 		.layer(TraceLayer::new_for_grpc().on_failure(DefaultOnFailure::new().level(tracing::Level::WARN)))
 		.add_service(std_health)
+		.add_service(auth.layer(AccountServiceServer::new(AccountSvc::new(state.clone()))))
 		.add_service(auth.layer(AllocationsServiceServer::new(AllocationsSvc::new(state.clone()))))
 		.add_service(auth.layer(FundsServiceServer::new(FundsSvc::new(state.clone()))))
 		.add_service(auth.layer(BookServiceServer::new(BookSvc::new(state.clone()))))

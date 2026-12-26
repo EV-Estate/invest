@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package invest.v1;
+
+// AccountService — the caller's product accounts: their compartment in a product's scope at
+// banking, and the mandate that lets invest spend from it.
+//
+// A purchase draws only on the account of the product's own scope. Most products are of the
+// scope `invest` and draw on the invest account; a product of another scope (`service_arb` is
+// of `sa`) draws on the account there. The user fills an account from `main` on evinvest.ltd
+// (banking's MoveFunds, where the limits by KYC level are checked); invest never moves money
+// between accounts, and a short one is `insufficient_funds` whatever `main` holds.
+//
+// Both RPCs act on the caller's own access-token `sub`. Amounts are decimal USDT strings,
+// times are unix seconds. A refusal carries its code in the `x-invest-error-code` metadata:
+//   - `account_pending`      — invest does not know the caller yet; try again shortly.
+//   - `not_granted`          — banking gives invest no access to users' accounts. An operator's
+//                              to cure, not the user's.
+//   - `money_unavailable`    — banking did not answer; try again.
+//   - `scope_frozen`, `scope_closed`, `user_frozen` — banking's own.
+service AccountService {
+  // The account and the mandate as banking has them now. `service` malformed is
+  // INVALID_ARGUMENT; one the caller may not see is NOT_FOUND.
+  rpc GetMyAccount(GetMyAccountRequest) returns (MyAccount);
+
+  // Ask for a mandate in the scope `invest` (never another) with the caps configured in this
+  // deployment. Lets invest draw nothing by itself: the user opens `grant_url` and grants with
+  // a second factor.
+  //
+  // `idempotency_key` is a UUID in its 36-character form (else `invalid_idempotency_key`),
+  // required. It does not name the request: a caller has one per set of caps, so every call
+  // answers that one, whatever the key, and after the caps changed a new one. Also
+  // `mandate_unavailable` (no caps configured) and `account_suspended`.
+  rpc RequestMandate(RequestMandateRequest) returns (MandateRequest);
+}
+
+message GetMyAccountRequest {
+  // The product about to be bought: the answer is the account its purchase draws on. Empty =
+  // the invest account.
+  string service = 1;
+}
+
+message MyAccount {
+  // Whether the caller's mandate allows everything invest needs. False: ask for one.
+  bool mandate_ready = 1;
+  // Unset when there is no live mandate — banking tells no balance without one. Set with
+  // `mandate_ready` false when the mandate lacks an operation.
+  Balance balance = 2;
+  // What RequestMandate would ask for; unset when no caps are configured, and in any scope but
+  // `invest`.
+  MandateTerms terms = 3;
+  // The scope whose account this is and the purchase draws on: `invest`, `sa`, …
+  string account_scope = 4;
+  // banking gives invest no access to users' accounts in `account_scope`: the balance and the
+  // mandate are unknown, not absent. Never set for `invest`, where it is `not_granted`.
+  bool no_access = 5;
+
+  message Balance {
+    // What a subscription or a buy can take now, before the mandate's caps.
+    string available = 1;
+    // Held for open orders and subscriptions, by any service of the scope.
+    string held = 2;
+    Mandate mandate = 3;
+  }
+}
+
+// The live mandate and what is used of it.
+message Mandate {
+  string id = 1;
+  // `reserve`, `book_fill`, `charge`, `spill`.
+  repeated string operations = 2;
+  string cap_per_op = 3;
+  string cap_24h = 4;
+  string cap_outstanding = 5;
+  // Drawn in the rolling 24 hours.
+  string used_24h = 6;
+  // Held by invest now.
+  string outstanding = 7;
+  // Unix seconds; 0 = until revoked.
+  int64 expires_at = 8;
+}
+
+message MandateTerms {
+  repeated string operations = 1;
+  string cap_per_op = 2;
+  string cap_24h = 3;
+  string cap_outstanding = 4;
+  // What fills of the caller's buy orders may pay to sellers in 24 hours.
+  string cap_book_fill_24h = 5;
+}
+
+message RequestMandateRequest {
+  string idempotency_key = 1;
+}
+
+message MandateRequest {
+  string request_id = 1;
+  // banking's page on evinvest.ltd where the user grants it.
+  string grant_url = 2;
+  // Unix seconds until which it can be granted; ask again after it.
+  int64 expires_at = 3;
+}

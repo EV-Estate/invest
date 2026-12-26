@@ -1,6 +1,6 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 
-const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/statement", "/cabinet/en/wallet", "/cabinet/en/account"];
+const PAGES = ["/cabinet/en", "/cabinet/en/invest", "/cabinet/en/statement", "/cabinet/en/wallet", "/cabinet/en/account", "/cabinet/en/settings"];
 
 /** Everything the browser reports as an error while the page runs. */
 function collectErrors(page: Page): string[] {

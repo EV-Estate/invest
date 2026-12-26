@@ -6,6 +6,8 @@
 // one of them has the shape it says. Snake_case; 64-bit values and timestamps are strings.
 // `/api/auth/session` alone is camelCase (`SessionInfo`).
 
+export type { Account, Mandate, MandateRequest, MandateTerms } from "./account";
+export type { NotificationChannel, NotificationSettings, NotificationTopic } from "./notifications";
 export type { ApiErrorCode } from "./error";
 export { parseApiError } from "./error";
 export type {
