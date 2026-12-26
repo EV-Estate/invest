@@ -158,9 +158,20 @@ async fn run(
 		// them. Every cash read answers UNAVAILABLE until they are — loud, not wrong.
 		tracing::warn!("no scope ledger configured (SCOPE_LEDGER_ADDR unset) — the reserved allocations' NAV is unavailable until it is");
 	}
-	if scope_ledger.is_some() && mandate_caps.is_none() {
+	match mandate_caps {
+		// Users read these amounts before they grant, so what a deploy set must be visible.
+		Some(caps) => tracing::info!(
+			per_op = %caps.per_op().to_decimal_string(),
+			per_24h = %caps.per_24h().to_decimal_string(),
+			outstanding = %caps.outstanding().to_decimal_string(),
+			book_fill_24h = %caps.book_fill_24h().to_decimal_string(),
+			"mandate caps invest asks users for, in USDT"
+		),
 		// Not refused: the caps are the owners' choice, and a deploy may come before it.
-		tracing::warn!("no mandate caps configured (MANDATE_CAP_* unset) — invest cannot ask a user for the mandate a purchase needs");
+		None if scope_ledger.is_some() => {
+			tracing::warn!("no mandate caps configured (MANDATE_CAP_* unset) — invest cannot ask a user for the mandate a purchase needs")
+		}
+		None => {}
 	}
 	// Not refused: invest-core serves the registry without anyone known to it, and every
 	// check that needs a person fails closed — loud, not wrong. A cleartext address in
