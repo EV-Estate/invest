@@ -137,6 +137,15 @@
   display: none;
 }
 
+/* An entrance (`Reveal`, `StaggerItem`) fades without travelling under reduced motion.
+   Decided here and not in the component, because the server renders the first frame and
+   does not know the setting. `!important`: motion writes the offset inline. */
+@media (prefers-reduced-motion: reduce) {
+  [data-entrance] {
+    transform: none !important;
+  }
+}
+
 /* Every skeleton fades in, wherever it is used.
    This lives here rather than in `Settled` because most skeletons never pass
    through it: 40 of the 57 in this app are written inline next to the value they

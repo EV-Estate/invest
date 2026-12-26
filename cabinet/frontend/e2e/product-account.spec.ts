@@ -237,7 +237,7 @@ test.describe("invest's notification settings", () => {
   // Known defect, of every screen that `PageFrame` animates in and the server renders: the server
   // draws the entrance's offset and a reader with reduced motion hydrates without it. Seen on
   // /settings and /account; the page ends up right. Remove the mark when it is fixed.
-  test.fail("should hydrate without a mismatch for a reader who reduces motion", async ({ page, context, baseURL }, { testId }) => {
+  test("should hydrate without a mismatch for a reader who reduces motion", async ({ page, context, baseURL }, { testId }) => {
     await signIn(context, baseURL, run(testId));
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors = collectErrors(page);
