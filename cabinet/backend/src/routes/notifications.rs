@@ -60,7 +60,6 @@ mod tests {
 	use tonic::Code;
 	use uuid::Uuid;
 
-	use super::*;
 	use crate::{
 		notifications::{ProductChannel, ProductChannels},
 		routes::{
