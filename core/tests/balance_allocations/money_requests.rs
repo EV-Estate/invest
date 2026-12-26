@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use invest_contracts::{
 	REFUSAL_CODE_METADATA,
-	invest::v1::{self as pb, fees_service_server::FeesService, funds_service_server::FundsService},
+	invest::v1::{self as pb, account_service_server::AccountService, fees_service_server::FeesService, funds_service_server::FundsService},
 };
 use invest_core::{
 	AppState,
@@ -22,9 +22,9 @@ use invest_core::{
 		UserStanding,
 		book::BookStore,
 		ledger::HoldingScope,
-		money::{Hold, HoldState, MoneyKey, MoneyLedger, Refusal, ReserveRequest, ScopeId, SubjectRef},
+		money::{Hold, HoldState, MandateOperation, MoneyKey, MoneyLedger, Refusal, ReserveRequest, ScopeId, SubjectRef, UserMandate},
 	},
-	services::{fees::FeesSvc, funds::FundsSvc},
+	services::{account::AccountSvc, fees::FeesSvc, funds::FundsSvc},
 };
 use invest_domain::{
 	allocations::{AllocationAccess, AllocationIcon},
@@ -1015,9 +1015,12 @@ async fn each_refusal_of_a_subscription_has_its_code() {
 	let service = product(&h).await;
 	for (refused, code) in [
 		(Refusal::MandateRequired, "mandate_required"),
+		(Refusal::MandateCap, "mandate_cap"),
 		(Refusal::UserFrozen, "user_frozen"),
 		(Refusal::ScopeFrozen, "scope_frozen"),
-		(Refusal::NotGranted, "money_refused"),
+		(Refusal::ScopeClosed, "scope_closed"),
+		(Refusal::NotGranted, "not_granted"),
+		(Refusal::Other("fee_route_unavailable".into()), "money_refused"),
 	] {
 		h.money.refuse("Reserve", refused);
 		got.push((subscribe(&h, user, &service, "10", &key()).await, Code::FailedPrecondition, code));
@@ -1076,4 +1079,62 @@ async fn each_refusal_of_a_redemption_has_its_code() {
 	for (answer, status, code) in got {
 		assert_eq!(refusal(&answer.unwrap_err()), (status, code));
 	}
+}
+
+// ── the invest account ──────────────────────────────────────────────────────
+
+/// From no mandate to a purchase: the account is unreadable, the mandate is asked for once
+/// however often the request is sent, and once granted the balance follows the holds.
+#[tokio::test]
+async fn the_invest_account_opens_with_the_mandate_and_follows_the_holds() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = funded_user(&h, "100").await;
+	let accounts = AccountSvc::new(h.app_state());
+	let read = async || accounts.get_my_account(as_caller(user, pb::GetMyAccountRequest {})).await.unwrap().into_inner();
+
+	let before = read().await;
+	assert_eq!((before.mandate_ready, before.balance), (false, None));
+	let terms = before.terms.unwrap();
+	assert_eq!((terms.operations, terms.cap_per_op.as_str()), (vec!["reserve".to_owned(), "book_fill".to_owned()], "1000"));
+
+	let ask = async |idempotency_key: &str| {
+		let request = pb::RequestMandateRequest {
+			idempotency_key: idempotency_key.into(),
+		};
+		accounts.request_mandate(as_caller(user, request)).await.map(tonic::Response::into_inner)
+	};
+	let intent = key();
+	let asked = ask(&intent).await.unwrap();
+	assert_eq!(ask(&intent).await.unwrap(), asked);
+	assert_eq!(refusal(&ask("").await.unwrap_err()), (Code::InvalidArgument, "invalid_idempotency_key"));
+
+	let mandate = UserMandate {
+		id: "m-1".into(),
+		operations: MandateOperation::REQUESTED.to_vec(),
+		cap_per_op: usdt("1000"),
+		cap_24h: usdt("5000"),
+		cap_outstanding: usdt("5000"),
+		used_24h: Usdt::ZERO,
+		outstanding: Usdt::ZERO,
+		expires_at: None,
+	};
+	h.money.grant_mandate(&ScopeId::invest(), &common::auth_subject(user), mandate);
+	subscribe(&h, user, &service, "30", &key()).await.unwrap();
+	let after = read().await;
+	assert!(after.mandate_ready);
+	let balance = after.balance.unwrap();
+	assert_eq!((balance.available.as_str(), balance.held.as_str()), ("70", "30"));
+	assert_eq!(balance.mandate.unwrap().expires_at, 0);
+}
+
+/// A short invest account is refused as such; nothing makes up the difference.
+#[tokio::test]
+async fn a_purchase_past_the_invest_account_is_insufficient_funds() {
+	let Some(h) = harness().await else { return };
+	let service = product(&h).await;
+	let user = funded_user(&h, "10").await;
+	let refused = subscribe(&h, user, &service, "11", &key()).await.unwrap_err();
+	assert_eq!(refusal(&refused), (Code::FailedPrecondition, "insufficient_funds"));
+	assert_eq!(compartment(&h, user), usdt("10"));
 }

@@ -1,4 +1,6 @@
 #![feature(default_field_values)]
+// `ev::settings!` recurses once per variable of `config::AppConfig`, past the default 128.
+#![recursion_limit = "256"]
 //! `invest-core` — the allocation engine.
 //!
 //! The registry of investable products, the unit ledger (invest's own TigerBeetle
@@ -22,7 +24,7 @@ use application::{
 use invest_domain::book::{MatchingEngine, TakerFeeRiseTerms};
 use ports::{
 	AllocationRegistry, FundPositionReader, Ledger, MoneyLedger, NavMarks, RedemptionRepository, SubscriptionRepository, UnitIssuanceRepository, UserDirectory, book::BookStore,
-	fees::FeePorts,
+	fees::FeePorts, money::MandateCaps,
 };
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -44,6 +46,9 @@ pub struct AppState {
 	pub pool: PgPool,
 	pub ledger: Arc<dyn Ledger>,
 	pub money: Arc<dyn MoneyLedger>,
+	/// The caps of the mandate invest asks a user for; `None` when none are configured, and
+	/// invest then cannot ask.
+	pub mandate_caps: Option<MandateCaps>,
 	/// The people concierge knows — who may hold, and their `invest:*` permissions.
 	pub users: Arc<dyn UserDirectory>,
 	/// The registry of investable products — the gate every deal and issuance resolves its

@@ -53,6 +53,7 @@ use invest_core::{
 		RedemptionRepository, SubscriptionRecord, SubscriptionRepository,
 		fees::FeePorts,
 		ledger::Ledger,
+		money::MandateCaps,
 		users::{UserDirectory, UserStanding},
 	},
 };
@@ -270,6 +271,7 @@ impl Engine {
 			pool: pool.clone(),
 			ledger: self.ledger.clone(),
 			money: self.money.clone(),
+			mandate_caps: Some(mandate_caps()),
 			users: Arc::new(PgUsers::new(pool.clone())),
 			allocations: Arc::new(PgAllocations::new(pool.clone())),
 			issuances: Arc::new(PgUnitIssuances::new(pool.clone())),
@@ -293,6 +295,12 @@ impl Engine {
 			relay_notify: self.notify.clone(),
 		}
 	}
+}
+
+/// The caps this harness's invest asks a mandate with.
+fn mandate_caps() -> MandateCaps {
+	let usdt = |raw: &str| Usdt::parse_decimal(raw).unwrap();
+	MandateCaps::try_new(usdt("1000"), usdt("5000"), usdt("5000"), usdt("5000")).unwrap()
 }
 
 /// An [`Engine`], or `None` where [`pool`] or [`reachable_ledger`] skip; `suite` names the

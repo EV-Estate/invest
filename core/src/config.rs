@@ -1,11 +1,12 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use color_eyre::eyre::{Context, Result, ensure};
-use invest_domain::book::TakerFeeRiseTerms;
+use invest_domain::{book::TakerFeeRiseTerms, money::Usdt};
 
 use crate::{
 	application::book::WatchStreams,
 	infrastructure::{concierge::ConciergeStreamsConfig, money::grpc::ScopeLedgerConfig},
+	ports::money::MandateCaps,
 };
 
 ev::settings! {
@@ -53,6 +54,20 @@ ev::settings! {
 		/// The name to verify banking's certificate against, when it is not the host of
 		/// `SCOPE_LEDGER_ADDR`.
 		scope_ledger_tls_domain: Option<String>,
+		/// The caps of the mandate invest asks a user for (decimal USDT): the most one hold may
+		/// take from their invest account. Unset with the three below ⇒ invest cannot ask for
+		/// one (`mandate_unavailable`). Set ⇒ `MANDATE_CAP_24H` and
+		/// `MANDATE_CAP_BOOK_FILL_24H` are required. No default: the amounts are the owners' to
+		/// choose, and the user reads them before granting.
+		mandate_cap_per_op: Option<String>,
+		/// The most all holds may take in a rolling 24 hours; at least `MANDATE_CAP_PER_OP`.
+		mandate_cap_24h: Option<String>,
+		/// The most invest may hold at once; at least `MANDATE_CAP_PER_OP`. Unset ⇒
+		/// `MANDATE_CAP_24H`.
+		mandate_cap_outstanding: Option<String>,
+		/// The most fills of a user's buy orders may pay to sellers in 24 hours; at least
+		/// `MANDATE_CAP_PER_OP`.
+		mandate_cap_book_fill_24h: Option<String>,
 		/// concierge's gRPC (`http://host:55670`, or its TLS listener `https://host:55672`),
 		/// pulled for the lifecycle and scope streams the `users` projection is written
 		/// from. Unset ⇒ the projection does not run and nobody is known to invest: every
@@ -122,6 +137,16 @@ impl AppConfig {
 		Ok(Duration::from_secs(self.hold_reaper_after_secs))
 	}
 
+	/// The caps of the mandate invest asks for, or `None` when none are configured.
+	pub fn mandate_caps(&self) -> Result<Option<MandateCaps>> {
+		mandate_caps_from(
+			self.mandate_cap_per_op.as_deref(),
+			self.mandate_cap_24h.as_deref(),
+			self.mandate_cap_outstanding.as_deref(),
+			self.mandate_cap_book_fill_24h.as_deref(),
+		)
+	}
+
 	/// The concierge stream client's configuration, or `None` when none is configured.
 	/// Half a configuration is refused, as for the scope ledger: an address without its
 	/// secret is refused by concierge on every pull, and a secret without an address is a
@@ -170,6 +195,26 @@ impl AppConfig {
 			self.scope_ledger_tls_domain.as_deref(),
 		)
 	}
+}
+
+/// The rules of [`AppConfig::mandate_caps`] on plain values. Half a set is refused, as for the
+/// scope ledger: a mandate asked for with a guessed cap is a consent nobody chose.
+fn mandate_caps_from(per_op: Option<&str>, per_24h: Option<&str>, outstanding: Option<&str>, book_fill_24h: Option<&str>) -> Result<Option<MandateCaps>> {
+	if [per_op, per_24h, outstanding, book_fill_24h].iter().all(Option::is_none) {
+		return Ok(None);
+	}
+	let cap = |name: &str, raw: Option<&str>| -> Result<Usdt> {
+		let raw = raw.ok_or_else(|| color_eyre::eyre::eyre!("one MANDATE_CAP_* is set, so {name} is required"))?;
+		Usdt::parse_decimal(raw).map_err(|err| color_eyre::eyre::eyre!("{name} {raw:?} is not an amount: {err}"))
+	};
+	let per_24h = cap("MANDATE_CAP_24H", per_24h)?;
+	let outstanding = match outstanding {
+		Some(raw) => cap("MANDATE_CAP_OUTSTANDING", Some(raw))?,
+		None => per_24h,
+	};
+	MandateCaps::try_new(cap("MANDATE_CAP_PER_OP", per_op)?, per_24h, outstanding, cap("MANDATE_CAP_BOOK_FILL_24H", book_fill_24h)?)
+		.map(Some)
+		.map_err(|err| color_eyre::eyre::eyre!("invalid MANDATE_CAP_*: {err}"))
 }
 
 /// Whether `CONCIERGE_GRPC_ADDR` is concierge's TLS listener. `http://` is for development
@@ -275,6 +320,37 @@ mod scope_ledger_tests {
 			.unwrap();
 		assert_eq!((config.ca_pem.as_str(), config.client_key_pem.as_str()), ("pem of ca", "pem of key"));
 		assert_eq!(config.tls_domain.as_deref(), Some("banking.internal"));
+	}
+}
+
+#[cfg(test)]
+mod mandate_caps_tests {
+	use super::*;
+
+	fn error(per_op: Option<&str>, per_24h: Option<&str>, outstanding: Option<&str>, book_fill: Option<&str>) -> String {
+		mandate_caps_from(per_op, per_24h, outstanding, book_fill).unwrap_err().to_string()
+	}
+
+	#[test]
+	fn nothing_set_is_no_caps() {
+		assert_eq!(mandate_caps_from(None, None, None, None).unwrap(), None);
+	}
+
+	#[test]
+	fn the_open_holds_cap_is_the_daily_one_unless_set() {
+		let caps = mandate_caps_from(Some("100"), Some("500"), None, Some("300")).unwrap().unwrap();
+		assert_eq!((caps.per_op().to_decimal_string(), caps.outstanding()), ("100".into(), caps.per_24h()));
+		let caps = mandate_caps_from(Some("100"), Some("500"), Some("200"), Some("300")).unwrap().unwrap();
+		assert_eq!(caps.outstanding().to_decimal_string(), "200");
+	}
+
+	#[test]
+	fn half_a_set_or_a_wrong_amount_is_refused_by_name() {
+		assert!(error(Some("100"), None, None, Some("300")).contains("MANDATE_CAP_24H is required"));
+		assert!(error(Some("100"), Some("500"), None, None).contains("MANDATE_CAP_BOOK_FILL_24H is required"));
+		assert!(error(None, None, Some("200"), None).contains("MANDATE_CAP_24H is required"));
+		assert!(error(Some("a lot"), Some("500"), None, Some("300")).contains("MANDATE_CAP_PER_OP \"a lot\""));
+		assert!(error(Some("100"), Some("50"), None, Some("300")).contains("below its cap per operation"));
 	}
 }
 

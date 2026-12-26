@@ -12,7 +12,7 @@ use tonic::{Code, Status};
 use crate::{analytics::Unavailable, session::SessionError};
 
 /// Every `code` an error of this BFF may carry. The frontend's contract: add, never rename.
-pub const CODES: [&str; 41] = [
+pub const CODES: [&str; 45] = [
 	"access_required",
 	"account_pending",
 	"account_suspended",
@@ -31,18 +31,22 @@ pub const CODES: [&str; 41] = [
 	"internal",
 	"invalid_cursor",
 	"invalid_idempotency_key",
+	"mandate_cap",
 	"mandate_required",
+	"mandate_unavailable",
 	"method_not_allowed",
 	"money_refused",
 	"money_unavailable",
 	"not_enough_owners",
 	"not_found",
+	"not_granted",
 	"not_implemented",
 	"not_redeemable",
 	"payload_too_large",
 	"product_closed",
 	"rate_limited",
 	"reauth_required",
+	"scope_closed",
 	"scope_frozen",
 	"session_unavailable",
 	"stale_nav",

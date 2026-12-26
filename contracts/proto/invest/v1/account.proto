@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package invest.v1;
+
+// AccountService — the caller's invest account: their compartment in banking's scope
+// `invest`, and the mandate that lets invest spend from it.
+//
+// invest spends only what is on this account. The user fills it from `main` on evinvest.ltd
+// (banking's MoveFunds, where the limits by KYC level are checked); invest never moves
+// money between the two, and a short account is `insufficient_funds` whatever `main` holds.
+//
+// Both RPCs act on the caller's own access-token `sub`. Amounts are decimal USDT strings,
+// times are unix seconds. A refusal carries its code in the `x-invest-error-code` metadata:
+//   - `account_pending`      — invest does not know the caller yet; try again shortly.
+//   - `not_granted`          — banking gives invest no access to users' accounts. An operator's
+//                              to cure, not the user's.
+//   - `money_unavailable`    — banking did not answer; try again.
+//   - `scope_frozen`, `scope_closed`, `user_frozen` — banking's own.
+service AccountService {
+  // The account and the mandate as banking has them now.
+  rpc GetMyAccount(GetMyAccountRequest) returns (MyAccount);
+
+  // Ask for a mandate with the caps configured in this deployment. Lets invest draw nothing
+  // by itself: the user opens `grant_url` and grants with a second factor.
+  //
+  // `idempotency_key` is a UUID in its 36-character form (else `invalid_idempotency_key`),
+  // required. A repeat answers the same request; one after the caps changed is
+  // `idempotency_conflict`. Also `mandate_unavailable` (no caps configured) and
+  // `account_suspended`.
+  rpc RequestMandate(RequestMandateRequest) returns (MandateRequest);
+}
+
+message GetMyAccountRequest {}
+
+message MyAccount {
+  // Whether the caller's mandate allows everything invest needs. False: ask for one.
+  bool mandate_ready = 1;
+  // Unset when there is no live mandate — banking tells no balance without one. Set with
+  // `mandate_ready` false when the mandate lacks an operation.
+  Balance balance = 2;
+  // What RequestMandate would ask for; unset when no caps are configured.
+  MandateTerms terms = 3;
+
+  message Balance {
+    // What a subscription or a buy can take now, before the mandate's caps.
+    string available = 1;
+    // Held for open orders and subscriptions, by any service of the scope.
+    string held = 2;
+    Mandate mandate = 3;
+  }
+}
+
+// The live mandate and what is used of it.
+message Mandate {
+  string id = 1;
+  // `reserve`, `book_fill`, `charge`, `spill`.
+  repeated string operations = 2;
+  string cap_per_op = 3;
+  string cap_24h = 4;
+  string cap_outstanding = 5;
+  // Drawn in the rolling 24 hours.
+  string used_24h = 6;
+  // Held by invest now.
+  string outstanding = 7;
+  // Unix seconds; 0 = until revoked.
+  int64 expires_at = 8;
+}
+
+message MandateTerms {
+  repeated string operations = 1;
+  string cap_per_op = 2;
+  string cap_24h = 3;
+  string cap_outstanding = 4;
+  // What fills of the caller's buy orders may pay to sellers in 24 hours.
+  string cap_book_fill_24h = 5;
+}
+
+message RequestMandateRequest {
+  string idempotency_key = 1;
+}
+
+message MandateRequest {
+  string request_id = 1;
+  // banking's page on evinvest.ltd where the user grants it.
+  string grant_url = 2;
+  // Unix seconds until which it can be granted; ask again after it.
+  int64 expires_at = 3;
+}
