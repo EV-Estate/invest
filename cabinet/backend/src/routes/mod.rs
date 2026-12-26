@@ -1,3 +1,4 @@
+pub mod account;
 pub mod admin;
 pub mod auth;
 pub mod book;
@@ -186,6 +187,8 @@ fn requests(state: AppState) -> Router {
 		.route("/auth/session", get(auth::session))
 		.route("/auth/logout", post(auth::logout))
 		.route("/auth/reauth", get(auth::reauth))
+		.route("/account", get(account::get_account))
+		.route("/account/mandate", post(account::request_mandate))
 		.route("/allocations", get(funds::list_allocations))
 		.route("/allocations/detail", get(funds::get_allocation))
 		.route("/funds/nav", get(funds::fund_nav))

@@ -44,6 +44,10 @@ impl Grpc {
 		})
 	}
 
+	fn account(&self) -> iv::account_service_client::AccountServiceClient<Channel> {
+		iv::account_service_client::AccountServiceClient::new(self.core.clone())
+	}
+
 	fn funds(&self) -> iv::funds_service_client::FundsServiceClient<Channel> {
 		iv::funds_service_client::FundsServiceClient::new(self.core.clone())
 	}
@@ -64,6 +68,17 @@ impl Grpc {
 	pub async fn check(&self) -> Result<bool, Status> {
 		let answer = HealthClient::new(self.core.clone()).check(HealthCheckRequest { service: String::new() }).await?.into_inner();
 		Ok(answer.status == ServingStatus::Serving as i32)
+	}
+
+	/// The caller's invest account and their mandate, live from banking.
+	pub async fn my_account(&self, token: &str) -> Result<iv::MyAccount, Status> {
+		Ok(self.account().get_my_account(bearer(token, iv::GetMyAccountRequest {})?).await?.into_inner())
+	}
+
+	/// `idempotency_key` names one intent: a retry answers the same page to open.
+	pub async fn request_mandate(&self, token: &str, idempotency_key: String) -> Result<iv::MandateRequest, Status> {
+		let req = iv::RequestMandateRequest { idempotency_key };
+		Ok(self.account().request_mandate(bearer(token, req)?).await?.into_inner())
 	}
 
 	pub async fn subscribe(&self, token: &str, req: iv::SubscribeRequest) -> Result<iv::Subscription, Status> {

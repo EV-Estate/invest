@@ -46,6 +46,134 @@ macro_rules! list_dto {
 	};
 }
 
+// ── the invest account ────────────────────────────────────────────
+
+/// `GET /api/account` — the money invest may spend for the caller, and the mandate that lets
+/// it. invest never spends from `main`: the user moves money to this account themselves.
+#[derive(Serialize)]
+pub struct Account {
+	/// - `required`: no live mandate. `balance` and `mandate` are null, because banking tells
+	///   nothing without one. Ask for it: `POST /api/account/mandate`.
+	/// - `incomplete`: a mandate that lacks an operation of `terms.operations`. Ask again.
+	/// - `active`: a purchase can go through, inside the caps.
+	pub mandate_state: &'static str,
+	pub balance: Option<AccountBalance>,
+	pub mandate: Option<Mandate>,
+	/// What the request for a mandate would ask for, to show before it is sent. Null when this
+	/// deployment cannot ask; the request then answers `mandate_unavailable`.
+	pub terms: Option<MandateTerms>,
+}
+
+/// Decimal USDT.
+#[derive(Serialize)]
+pub struct AccountBalance {
+	/// What a purchase can take now, before the mandate's caps.
+	pub available: String,
+	/// Held for open buy orders and subscriptions.
+	pub held: String,
+}
+
+/// The live mandate and what is used of it. Amounts are decimal USDT.
+#[derive(Serialize)]
+pub struct Mandate {
+	pub id: String,
+	/// Of `reserve`, `book_fill`, `charge`, `spill`.
+	pub operations: Vec<String>,
+	pub cap_per_op: String,
+	pub cap_24h: String,
+	pub cap_outstanding: String,
+	/// Drawn in the last 24 hours, counted against `cap_24h`.
+	pub used_24h: String,
+	/// Held by invest now, counted against `cap_outstanding`.
+	pub outstanding: String,
+	/// Unix seconds as a string; null until revoked.
+	pub expires_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct MandateTerms {
+	pub operations: Vec<String>,
+	pub cap_per_op: String,
+	pub cap_24h: String,
+	pub cap_outstanding: String,
+	/// What fills of the caller's buy orders may pay to sellers in 24 hours.
+	pub cap_book_fill_24h: String,
+}
+
+/// `POST /api/account/mandate` — where to send the browser. The user reads the terms there and
+/// confirms with a second factor; until then nothing changed. Read `/api/account` again after.
+#[derive(Serialize)]
+pub struct MandateRequest {
+	pub request_id: String,
+	/// A page of evinvest.ltd, outside the cabinet.
+	pub grant_url: String,
+	/// Unix seconds as a string: until when the page works. Ask again after it, with a new
+	/// `idempotency_key`.
+	pub expires_at: String,
+}
+
+impl From<iv::MyAccount> for Account {
+	fn from(a: iv::MyAccount) -> Self {
+		let (balance, mandate) = match a.balance {
+			Some(b) => (
+				Some(AccountBalance {
+					available: b.available,
+					held: b.held,
+				}),
+				b.mandate.map(Mandate::from),
+			),
+			None => (None, None),
+		};
+		Self {
+			mandate_state: match (a.mandate_ready, &mandate) {
+				(true, _) => "active",
+				(false, Some(_)) => "incomplete",
+				(false, None) => "required",
+			},
+			balance,
+			mandate,
+			terms: a.terms.map(MandateTerms::from),
+		}
+	}
+}
+
+impl From<iv::Mandate> for Mandate {
+	fn from(m: iv::Mandate) -> Self {
+		Self {
+			id: m.id,
+			operations: m.operations,
+			cap_per_op: m.cap_per_op,
+			cap_24h: m.cap_24h,
+			cap_outstanding: m.cap_outstanding,
+			used_24h: m.used_24h,
+			outstanding: m.outstanding,
+			expires_at: (m.expires_at != 0).then(|| m.expires_at.to_string()),
+		}
+	}
+}
+
+impl From<iv::MandateTerms> for MandateTerms {
+	fn from(t: iv::MandateTerms) -> Self {
+		Self {
+			operations: t.operations,
+			cap_per_op: t.cap_per_op,
+			cap_24h: t.cap_24h,
+			cap_outstanding: t.cap_outstanding,
+			cap_book_fill_24h: t.cap_book_fill_24h,
+		}
+	}
+}
+
+impl From<iv::MandateRequest> for MandateRequest {
+	fn from(r: iv::MandateRequest) -> Self {
+		Self {
+			request_id: r.request_id,
+			grant_url: r.grant_url,
+			expires_at: r.expires_at.to_string(),
+		}
+	}
+}
+
 // ── fees (operator) ───────────────────────────────────────────────
 
 list_dto! {

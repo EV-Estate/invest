@@ -117,6 +117,7 @@ mutation. invest-core re-checks every act against its own projection. `SessionIn
 | ----- | ------ | ----------- |
 | auth | `auth/login`, `auth/session`, `auth/logout`, `auth/reauth`; `/cabinet/auth/callback` | — (concierge) |
 | catalog | `allocations`, `allocations/detail` | `AllocationsService` |
+| account | `account`, `account/mandate` (POST) | `AccountService` |
 | funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/property-exposure`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscriptions`, `funds/fees`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
 | book | `book`, `book/trades`, `book/candles`, `book/policy`, `book/orders` (GET, POST), `book/orders/cancel`, `book/orders/history`, `book/fills`, `book/ws` | `BookService` |
 | console | `admin/allocations{,/register,/update,/state,/cap,/access,/backing,/holders,/treasury,/book,/issue,/retire,/grants,/grants/grant,/grants/revoke}`, `admin/fees/{policies,policy,policy/cancel,policy/acknowledge-notices,changes,shares,settle,assessments}`, `admin/valuation/{queue,post,settle,fail}`, `admin/revenue` | all four |
@@ -131,6 +132,18 @@ and answer `next_cursor`, `null` on the last page.
 one intent and sends again with every retry. invest-core answers a repeat with the record the key
 already names (`contracts/proto/invest/v1/funds.proto`, RETRIES); the BFF refuses a missing or
 malformed one (`invalid_idempotency_key`).
+
+### The invest account
+
+invest spends only from the caller's invest account in banking, never from `main`. The person moves
+money there on evinvest.ltd, where the limits by KYC level are checked.
+
+`GET account` answers `mandate_state`. `required` means there is no mandate, and banking then tells no
+balance. `POST account/mandate` with an `idempotency_key` answers `grant_url`, a page of evinvest.ltd
+where the person confirms the terms with a second factor; read `GET account` again after it. The shapes
+are in `dto.rs` (`Account`, `MandateRequest`). A purchase can then still be refused:
+`insufficient_funds` (the account is short), `mandate_required`, `mandate_cap`, `user_frozen`,
+`scope_frozen`, `scope_closed`, or `not_granted` (banking gives invest no access; an operator's to fix).
 
 ### The buildings behind a fund
 
