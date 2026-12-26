@@ -37,6 +37,12 @@ pub const APPROVAL_QUEUE_FULL: &str = "approval_queue_full";
 /// Deadline on one call. A saga step that times out is retried with the same key, so a
 /// short bound costs nothing but a retry, and a hung banking cannot hold a relay pass.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Deadline on one call a user's page waits for, the token included. Half of what the cabinet's
+/// BFF waits for invest-core, so a hung banking is `money_unavailable` there and not a lost
+/// answer of invest-core's.
+const USER_CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many of those calls may be in flight at once.
+const USER_CALLS_IN_FLIGHT: usize = 16;
 
 /// Holds asked per `ListHolds` page (banking's maximum) and the pages one walk may take
 /// before it is called broken.
@@ -66,7 +72,9 @@ pub struct ScopeLedgerClient {
 	/// banking serves `MoneyEvents` on the scope ledger's listener, behind the same mTLS
 	/// identity and token.
 	events: MoneyEventsClient<Channel>,
-	/// Served on the same listener too.
+	/// The calls a user's page waits for, on a connection of their own: banking serves 64 calls
+	/// at once per connection, and page views must not take them from the money sagas.
+	user_accounts: ScopeLedgerServiceClient<Channel>,
 	mandates: MandateRequestServiceClient<Channel>,
 	tokens: TokenSource,
 }
@@ -81,24 +89,37 @@ impl ScopeLedgerClient {
 		if let Some(domain) = &config.tls_domain {
 			tls = tls.domain_name(domain.clone());
 		}
-		let channel = Endpoint::from_shared(config.addr.clone())?.timeout(CALL_TIMEOUT).tls_config(tls)?.connect_lazy();
-		let tokens = TokenSource::over_channel(channel.clone());
-		Ok(Self::from_parts(channel, tokens))
+		Ok(Self::from_parts(Endpoint::from_shared(config.addr.clone())?.tls_config(tls)?, TokenSource::over_channel))
 	}
 
-	/// A client over an already built channel and token source — the seam the tests use to
-	/// reach a stub server without TLS and to script the mint.
+	/// A client over a given endpoint and token source — the seam the tests use to reach a
+	/// stub server without TLS and to script the mint.
 	#[cfg(any(test, feature = "test-support"))]
-	pub fn with_parts(channel: Channel, tokens: TokenSource) -> Self {
-		Self::from_parts(channel, tokens)
+	pub fn with_parts(endpoint: Endpoint, tokens: impl FnOnce(Channel) -> TokenSource) -> Self {
+		Self::from_parts(endpoint, tokens)
 	}
 
-	fn from_parts(channel: Channel, tokens: TokenSource) -> Self {
+	fn from_parts(endpoint: Endpoint, tokens: impl FnOnce(Channel) -> TokenSource) -> Self {
+		let channel = endpoint.clone().timeout(CALL_TIMEOUT).connect_lazy();
+		// Its deadline is `user_call`'s: the endpoint's would not count the wait for a free slot.
+		let user_channel = endpoint.concurrency_limit(USER_CALLS_IN_FLIGHT).connect_lazy();
 		Self {
 			client: ScopeLedgerServiceClient::new(channel.clone()),
 			events: MoneyEventsClient::new(channel.clone()),
-			mandates: MandateRequestServiceClient::new(channel),
-			tokens,
+			user_accounts: ScopeLedgerServiceClient::new(user_channel.clone()),
+			mandates: MandateRequestServiceClient::new(user_channel),
+			tokens: tokens(channel),
+		}
+	}
+
+	/// [`Self::send`] for a call a user's page waits for, within [`USER_CALL_TIMEOUT`].
+	async fn user_call<C, T, R, Fut>(&self, rpc: &'static str, client: &C, message: T, call: impl FnOnce(C, Request<T>) -> Fut) -> Result<R, MoneyLedgerError>
+	where
+		C: Clone,
+		Fut: Future<Output = Result<tonic::Response<R>, Status>>, {
+		match tokio::time::timeout(USER_CALL_TIMEOUT, self.send(client, message, call)).await {
+			Ok(answer) => answer.map_err(|status| from_status(rpc, status)),
+			Err(_) => Err(MoneyLedgerError::Unavailable(format!("{rpc}: no answer in {USER_CALL_TIMEOUT:?}"))),
 		}
 	}
 
@@ -344,9 +365,10 @@ impl MoneyLedger for ScopeLedgerClient {
 			auth_subject: auth_subject.to_owned(),
 		};
 		let balance = self
-			.send(&self.client, message, |mut client, request| async move { client.get_user_balance(request).await })
-			.await
-			.map_err(|status| from_status("GetUserBalance", status))?;
+			.user_call("GetUserBalance", &self.user_accounts, message, |mut client, request| async move {
+				client.get_user_balance(request).await
+			})
+			.await?;
 		user_balance_from_proto(balance)
 	}
 
@@ -364,10 +386,12 @@ impl MoneyLedger for ScopeLedgerClient {
 			idempotency_key: request.key.as_str().to_owned(),
 		};
 		let created = self
-			.send(&self.mandates, message, |mut client, request| async move { client.create_mandate_request(request).await })
-			.await
-			.map_err(|status| from_status("CreateMandateRequest", status))?;
-		// The browser is sent there, so anything but a web address stops here.
+			.user_call("CreateMandateRequest", &self.mandates, message, |mut client, request| async move {
+				client.create_mandate_request(request).await
+			})
+			.await?;
+		// The browser is sent there, so anything but a web address stops here. Whose site it is,
+		// the cabinet's BFF checks: it is configured with the wallet's origin.
 		if created.request_id.is_empty() || !(created.grant_url.starts_with("https://") || created.grant_url.starts_with("http://")) {
 			return Err(MoneyLedgerError::Protocol(format!(
 				"CreateMandateRequest: request {:?} with the grant page {:?}",
