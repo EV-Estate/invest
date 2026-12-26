@@ -2,12 +2,14 @@ syntax = "proto3";
 
 package invest.v1;
 
-// AccountService — the caller's invest account: their compartment in banking's scope
-// `invest`, and the mandate that lets invest spend from it.
+// AccountService — the caller's product accounts: their compartment in a product's scope at
+// banking, and the mandate that lets invest spend from it.
 //
-// invest spends only what is on this account. The user fills it from `main` on evinvest.ltd
-// (banking's MoveFunds, where the limits by KYC level are checked); invest never moves
-// money between the two, and a short account is `insufficient_funds` whatever `main` holds.
+// A purchase draws only on the account of the product's own scope. Most products are of the
+// scope `invest` and draw on the invest account; a product of another scope (`service_arb` is
+// of `sa`) draws on the account there. The user fills an account from `main` on evinvest.ltd
+// (banking's MoveFunds, where the limits by KYC level are checked); invest never moves money
+// between accounts, and a short one is `insufficient_funds` whatever `main` holds.
 //
 // Both RPCs act on the caller's own access-token `sub`. Amounts are decimal USDT strings,
 // times are unix seconds. A refusal carries its code in the `x-invest-error-code` metadata:
@@ -17,7 +19,8 @@ package invest.v1;
 //   - `money_unavailable`    — banking did not answer; try again.
 //   - `scope_frozen`, `scope_closed`, `user_frozen` — banking's own.
 service AccountService {
-  // The account and the mandate as banking has them now.
+  // The account and the mandate as banking has them now. `service` malformed is
+  // INVALID_ARGUMENT; one the caller may not see is NOT_FOUND.
   rpc GetMyAccount(GetMyAccountRequest) returns (MyAccount);
 
   // Ask for a mandate in the scope `invest` (never another) with the caps configured in this
@@ -31,7 +34,11 @@ service AccountService {
   rpc RequestMandate(RequestMandateRequest) returns (MandateRequest);
 }
 
-message GetMyAccountRequest {}
+message GetMyAccountRequest {
+  // The product about to be bought: the answer is the account its purchase draws on. Empty =
+  // the invest account.
+  string service = 1;
+}
 
 message MyAccount {
   // Whether the caller's mandate allows everything invest needs. False: ask for one.
@@ -39,8 +46,14 @@ message MyAccount {
   // Unset when there is no live mandate — banking tells no balance without one. Set with
   // `mandate_ready` false when the mandate lacks an operation.
   Balance balance = 2;
-  // What RequestMandate would ask for; unset when no caps are configured.
+  // What RequestMandate would ask for; unset when no caps are configured, and in any scope but
+  // `invest`.
   MandateTerms terms = 3;
+  // The scope whose account this is and the purchase draws on: `invest`, `sa`, …
+  string account_scope = 4;
+  // banking gives invest no access to users' accounts in `account_scope`: the balance and the
+  // mandate are unknown, not absent. Never set for `invest`, where it is `not_granted`.
+  bool no_access = 5;
 
   message Balance {
     // What a subscription or a buy can take now, before the mandate's caps.

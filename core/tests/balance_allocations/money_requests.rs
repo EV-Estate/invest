@@ -1091,10 +1091,11 @@ async fn the_invest_account_opens_with_the_mandate_and_follows_the_holds() {
 	let service = product(&h).await;
 	let user = funded_user(&h, "100").await;
 	let accounts = AccountSvc::new(h.app_state());
-	let read = async || accounts.get_my_account(as_caller(user, pb::GetMyAccountRequest {})).await.unwrap().into_inner();
+	let read = async || accounts.get_my_account(as_caller(user, pb::GetMyAccountRequest::default())).await.unwrap().into_inner();
 
 	let before = read().await;
 	assert_eq!((before.mandate_ready, before.balance), (false, None));
+	assert_eq!((before.account_scope.as_str(), before.no_access), ("invest", false));
 	let terms = before.terms.unwrap();
 	assert_eq!((terms.operations, terms.cap_per_op.as_str()), (vec!["reserve".to_owned(), "book_fill".to_owned()], "1000"));
 
@@ -1125,6 +1126,59 @@ async fn the_invest_account_opens_with_the_mandate_and_follows_the_holds() {
 	let balance = after.balance.unwrap();
 	assert_eq!((balance.available.as_str(), balance.held.as_str()), ("70", "30"));
 	assert_eq!(balance.mandate.unwrap().expires_at, 0);
+}
+
+/// The account shown for a product is the one its purchase draws on, whatever the invest account
+/// holds; a scope invest has no grant in is not shown as empty.
+#[tokio::test]
+async fn a_product_of_another_scope_shows_the_account_it_draws_on() {
+	let Some(h) = harness().await else { return };
+	let sa = ScopeId::parse("sa").unwrap();
+	let service = ServiceId::parse(&format!("req-{}", Uuid::new_v4())).unwrap();
+	allocations_app::register(&h.allocations, service.clone(), &sa, "Requests", "", AllocationIcon::default())
+		.await
+		.unwrap();
+	allocations_app::open(&h.allocations, h.money.as_ref(), &service).await.unwrap();
+	h.allocations.set_access(&service, AllocationAccess::Invest).await.unwrap();
+	let user = funded_user(&h, "100").await;
+	h.money.fund(&sa, &common::auth_subject(user), usdt("7"));
+	let accounts = AccountSvc::new(h.app_state());
+	let read = async |service: &ServiceId| {
+		let request = pb::GetMyAccountRequest { service: service.to_string() };
+		accounts.get_my_account(as_caller(user, request)).await.map(tonic::Response::into_inner)
+	};
+
+	let before = read(&service).await.unwrap();
+	assert_eq!((before.account_scope.as_str(), before.mandate_ready, before.balance), ("sa", false, None));
+	assert_eq!(before.terms, None, "invest asks for no mandate in another scope");
+	assert_eq!(read(&product(&h).await).await.unwrap().account_scope, "invest");
+
+	let mandate = UserMandate {
+		id: "m-sa".into(),
+		operations: MandateOperation::REQUESTED.to_vec(),
+		cap_per_op: usdt("1000"),
+		cap_24h: usdt("5000"),
+		cap_outstanding: usdt("5000"),
+		used_24h: Usdt::ZERO,
+		outstanding: Usdt::ZERO,
+		expires_at: None,
+	};
+	h.money.grant_mandate(&sa, &common::auth_subject(user), mandate);
+	subscribe(&h, user, &service, "3", &key()).await.unwrap();
+	let after = read(&service).await.unwrap();
+	assert!(after.mandate_ready);
+	let balance = after.balance.unwrap();
+	assert_eq!((balance.available.as_str(), balance.held.as_str()), ("4", "3"));
+	assert_eq!(compartment(&h, user), usdt("100"), "the invest account is untouched");
+
+	h.money.refuse("GetUserBalance", Refusal::NotGranted);
+	let unknown = read(&service).await.unwrap();
+	assert_eq!((unknown.account_scope.as_str(), unknown.no_access, unknown.balance), ("sa", true, None));
+	h.allocations.set_access(&service, AllocationAccess::Hidden).await.unwrap();
+	let stranger = common::active_user(&h.users).await;
+	let request = pb::GetMyAccountRequest { service: service.to_string() };
+	let hidden = accounts.get_my_account(as_caller(stranger, request)).await.unwrap_err();
+	assert_eq!(hidden.code(), Code::NotFound);
 }
 
 /// A short invest account is refused as such; nothing makes up the difference.

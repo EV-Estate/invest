@@ -47,21 +47,29 @@ macro_rules! list_dto {
 	};
 }
 
-// ── the invest account ────────────────────────────────────────────
+// ── the product accounts ──────────────────────────────────────────
 
-/// `GET /api/account` — the money invest may spend for the caller, and the mandate that lets
-/// it. invest never spends from `main`: the user moves money to this account themselves.
+/// `GET /api/account` — the money invest may spend for the caller on a product, and the mandate
+/// that lets it. A product spends only from the account of its own scope, never from another
+/// one or from `main`: the user moves money to it themselves.
 #[derive(Serialize)]
 pub struct Account {
+	/// The scope whose account this is and the purchase draws on: `invest` for most products,
+	/// `sa` for `service_arb`. Never call it the invest account when it is another.
+	pub account_scope: String,
+	/// - `no_access`: banking lets invest read no account in `account_scope`, so the balance and
+	///   the mandate are unknown: null here, not zero and not missing. Never for `invest`.
 	/// - `required`: no live mandate. `balance` and `mandate` are null, because banking tells
-	///   nothing without one. Ask for it: `POST /api/account/mandate`.
+	///   nothing without one. For `invest`, ask for it: `POST /api/account/mandate`; in another
+	///   scope invest does not ask.
 	/// - `incomplete`: a mandate that lacks an operation of `terms.operations`. Ask again.
 	/// - `active`: a purchase can go through, inside the caps.
 	pub mandate_state: &'static str,
 	pub balance: Option<AccountBalance>,
 	pub mandate: Option<Mandate>,
-	/// What the request for a mandate would ask for, to show before it is sent. Null when this
-	/// deployment cannot ask; the request then answers `mandate_unavailable`.
+	/// What the request for a mandate would ask for, to show before it is sent. Null when invest
+	/// cannot ask: in any scope but `invest`, and in a deployment with no caps, where the
+	/// request answers `mandate_unavailable`.
 	pub terms: Option<MandateTerms>,
 }
 
@@ -108,8 +116,8 @@ pub struct MandateRequest {
 	pub request_id: String,
 	/// A page of evinvest.ltd, outside the cabinet.
 	pub grant_url: String,
-	/// Unix seconds as a string: until when the page works. Ask again after it, with a new
-	/// `idempotency_key`.
+	/// Unix seconds as a string: until when the page works. Ask again after it: the page is the
+	/// same, with a new date.
 	pub expires_at: String,
 }
 
@@ -126,10 +134,12 @@ impl From<iv::MyAccount> for Account {
 			None => (None, None),
 		};
 		Self {
-			mandate_state: match (a.mandate_ready, &mandate) {
-				(true, _) => "active",
-				(false, Some(_)) => "incomplete",
-				(false, None) => "required",
+			account_scope: a.account_scope,
+			mandate_state: match (a.no_access, a.mandate_ready, &mandate) {
+				(true, ..) => "no_access",
+				(_, true, _) => "active",
+				(_, false, Some(_)) => "incomplete",
+				(_, false, None) => "required",
 			},
 			balance,
 			mandate,
@@ -181,8 +191,8 @@ impl From<iv::MandateRequest> for MandateRequest {
 /// section of the settings screen.
 #[derive(Serialize)]
 pub struct NotificationSettings {
-	/// invest's own topics, in concierge's order. Empty for a user concierge does not have in
-	/// invest's scope yet.
+	/// invest's own topics, in concierge's order. Someone who is not a member of invest's scope
+	/// has no settings at all: the error `not_a_member`, never an empty list.
 	pub topics: Vec<NotificationTopic>,
 	/// invest's own channel switches. Null while concierge has none per product: hide the
 	/// block then, and `POST /api/notifications/channels` answers `channels_unavailable`.

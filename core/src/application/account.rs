@@ -1,5 +1,6 @@
-//! The user's invest account: their compartment in the scope `invest`, the only money invest
-//! spends for them, and the mandate that lets it.
+//! The user's product accounts: their compartment in a product's scope, the only money invest
+//! spends on that product, and the mandate that lets it. Most products are of the scope
+//! `invest`, and its account is the invest account.
 //!
 //! The account is banking's. The user puts money on it from `main` on evinvest.ltd, and grants
 //! the mandate there with a second factor; invest reads both and can only ask for the mandate.
@@ -7,27 +8,48 @@
 //! touched.
 
 use invest_domain::{
+	balance::ServiceId,
 	error::{DomainError, RefusalCode},
 	users::UserId,
 };
 use uuid::Uuid;
 
 use crate::{
-	application::funds::{require_active, require_auth_subject},
+	application::funds::{allocation_for_holder, require_active, require_auth_subject},
 	ports::{
-		UserDirectory,
+		AllocationRegistry, Ledger, UserDirectory,
 		money::{MandateCaps, MandateOperation, MandateRequest, MoneyKey, MoneyLedger, MoneyLedgerError, NewMandateRequest, Refusal, ScopeId, UserBalance},
 	},
 };
 
-/// The caller's invest account. `None` when they gave invest no live mandate: banking then
-/// tells nothing of the account, and the mandate is what to ask them for. A state, not a
-/// refusal, because every new user starts there.
-pub async fn read(users: &dyn UserDirectory, money: &dyn MoneyLedger, user: UserId) -> Result<Option<UserBalance>, DomainError> {
+/// What invest can know of a user's account in one scope.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Account {
+	/// banking gives invest no access to users' accounts in a scope other than its own, so
+	/// neither the balance nor the mandate can be told. Not a zero and not a missing mandate.
+	NoAccess,
+	/// The user gave invest no live mandate: banking then tells nothing of the account. A
+	/// state, not a refusal, because every new user starts there.
+	MandateRequired,
+	Open(UserBalance),
+}
+
+/// The scope whose account a purchase of `service` draws on; without a product, invest's own.
+/// `NotFound` for a product the user may not see, as everywhere in the catalog.
+pub async fn scope_of(allocations: &dyn AllocationRegistry, ledger: &dyn Ledger, service: Option<&ServiceId>, user: UserId) -> Result<ScopeId, DomainError> {
+	let Some(service) = service else { return Ok(ScopeId::invest()) };
+	allocation_for_holder(allocations, ledger, service, user, false).await?;
+	allocations.scope(service).await
+}
+
+/// The caller's account in `scope`, as banking has it now.
+pub async fn read(users: &dyn UserDirectory, money: &dyn MoneyLedger, scope: &ScopeId, user: UserId) -> Result<Account, DomainError> {
 	let auth_subject = require_auth_subject(users, user).await?;
-	match money.user_balance(&ScopeId::invest(), &auth_subject).await {
-		Ok(balance) => Ok(Some(balance)),
-		Err(MoneyLedgerError::Refused(Refusal::MandateRequired)) => Ok(None),
+	match money.user_balance(scope, &auth_subject).await {
+		Ok(balance) => Ok(Account::Open(balance)),
+		Err(MoneyLedgerError::Refused(Refusal::MandateRequired)) => Ok(Account::MandateRequired),
+		// In its own scope invest must have the grant, so there it stays an operator's to cure.
+		Err(MoneyLedgerError::Refused(Refusal::NotGranted)) if !scope.is_invest() => Ok(Account::NoAccess),
 		Err(err) => Err(answer(err)),
 	}
 }
@@ -144,6 +166,10 @@ mod tests {
 		}
 	}
 
+	fn sa() -> ScopeId {
+		ScopeId::parse("sa").unwrap()
+	}
+
 	fn code<T: std::fmt::Debug>(result: Result<T, DomainError>) -> RefusalCode {
 		match result {
 			Err(DomainError::Refused { code, .. }) => code,
@@ -152,23 +178,40 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn an_account_without_a_mandate_is_a_state_and_one_with_it_is_the_invest_balance() {
-		let money = InMemoryMoneyLedger::new();
-		money.fund(&ScopeId::invest(), SUBJECT, usdt("40"));
-		money.fund(&ScopeId::parse("sa").unwrap(), SUBJECT, usdt("7"));
-		assert_eq!(read(&ACTIVE, &money, UserId::new()).await.unwrap(), None);
+	async fn an_account_without_a_mandate_is_a_state_and_one_with_it_is_the_scope_s_balance() {
+		let (money, invest) = (InMemoryMoneyLedger::new(), ScopeId::invest());
+		money.fund(&invest, SUBJECT, usdt("40"));
+		money.fund(&sa(), SUBJECT, usdt("7"));
+		assert_eq!(read(&ACTIVE, &money, &invest, UserId::new()).await.unwrap(), Account::MandateRequired);
 
-		money.grant_mandate(&ScopeId::invest(), SUBJECT, mandate(&MandateOperation::REQUESTED));
-		let balance = read(&ACTIVE, &money, UserId::new()).await.unwrap().unwrap();
-		assert_eq!(balance.available, usdt("40"), "another product's account is not counted");
+		money.grant_mandate(&invest, SUBJECT, mandate(&MandateOperation::REQUESTED));
+		let Account::Open(balance) = read(&ACTIVE, &money, &invest, UserId::new()).await.unwrap() else {
+			panic!("the mandate was granted");
+		};
+		assert_eq!(balance.available, usdt("40"), "another scope's account is not counted");
 		assert!(is_complete(&balance));
+		assert_eq!(read(&ACTIVE, &money, &sa(), UserId::new()).await.unwrap(), Account::MandateRequired, "a mandate is for one scope");
 	}
 
+	/// What invest has no right to read is said to be unknown in another product's scope, and is
+	/// a broken deployment in its own.
 	#[tokio::test]
-	async fn a_mandate_for_less_than_invest_needs_is_not_complete() {
+	async fn a_scope_invest_has_no_grant_in_is_its_own_state() {
 		let money = InMemoryMoneyLedger::new();
-		money.grant_mandate(&ScopeId::invest(), SUBJECT, mandate(&[MandateOperation::Reserve]));
-		assert!(!is_complete(&read(&ACTIVE, &money, UserId::new()).await.unwrap().unwrap()));
+		money.refuse("GetUserBalance", Refusal::NotGranted);
+		assert_eq!(read(&ACTIVE, &money, &sa(), UserId::new()).await.unwrap(), Account::NoAccess);
+		assert_eq!(code(read(&ACTIVE, &money, &ScopeId::invest(), UserId::new()).await), RefusalCode::NotGranted);
+	}
+
+	#[test]
+	fn a_mandate_for_less_than_invest_needs_is_not_complete() {
+		let balance = |operations: &[MandateOperation]| UserBalance {
+			available: Usdt::ZERO,
+			held: Usdt::ZERO,
+			mandate: mandate(operations),
+		};
+		assert!(!is_complete(&balance(&[MandateOperation::Reserve])));
+		assert!(is_complete(&balance(&MandateOperation::REQUESTED)));
 	}
 
 	#[tokio::test]
@@ -190,10 +233,10 @@ mod tests {
 		assert_eq!(code(request_mandate(&ACTIVE, &money, None, user).await), RefusalCode::MandateUnavailable);
 		assert_eq!(code(request_mandate(&Known { active: false }, &money, caps("100"), user).await), RefusalCode::AccountSuspended);
 		money.refuse("GetUserBalance", Refusal::NotGranted);
-		assert_eq!(code(read(&ACTIVE, &money, user).await), RefusalCode::NotGranted);
+		assert_eq!(code(read(&ACTIVE, &money, &ScopeId::invest(), user).await), RefusalCode::NotGranted);
 		money.serve("GetUserBalance");
 		money.outage("GetUserBalance", 1);
-		assert_eq!(code(read(&ACTIVE, &money, user).await), RefusalCode::MoneyUnavailable);
+		assert_eq!(code(read(&ACTIVE, &money, &ScopeId::invest(), user).await), RefusalCode::MoneyUnavailable);
 		money.refuse("CreateMandateRequest", Refusal::ScopeClosed);
 		assert_eq!(code(request_mandate(&ACTIVE, &money, caps("100"), user).await), RefusalCode::ScopeClosed);
 	}

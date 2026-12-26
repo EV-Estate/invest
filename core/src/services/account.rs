@@ -2,12 +2,12 @@
 //! only: every RPC acts on the caller's own `sub`.
 
 use invest_contracts::invest::v1::{self as pb, account_service_server::AccountService};
-use invest_domain::request_key::RequestKey;
+use invest_domain::{balance::ServiceId, request_key::RequestKey};
 use tonic::{Request, Response, Status};
 
 use crate::{
 	AppState,
-	application::account as account_app,
+	application::account::{self as account_app, Account},
 	ports::money::{MandateCaps, MandateOperation, UserBalance},
 	services::support::{caller_id, map_err},
 };
@@ -27,11 +27,24 @@ impl AccountSvc {
 impl AccountService for AccountSvc {
 	async fn get_my_account(&self, request: Request<pb::GetMyAccountRequest>) -> Result<Response<pb::MyAccount>, Status> {
 		let user = caller_id(&request)?;
-		let balance = account_app::read(self.state.users.as_ref(), self.state.money.as_ref(), user).await.map_err(map_err)?;
+		let service = &request.get_ref().service;
+		let service = (!service.is_empty()).then(|| ServiceId::parse(service)).transpose().map_err(map_err)?;
+		let scope = account_app::scope_of(self.state.allocations.as_ref(), self.state.ledger.as_ref(), service.as_ref(), user)
+			.await
+			.map_err(map_err)?;
+		let account = account_app::read(self.state.users.as_ref(), self.state.money.as_ref(), &scope, user).await.map_err(map_err)?;
+		let no_access = matches!(account, Account::NoAccess);
+		let balance = match account {
+			Account::Open(balance) => Some(balance),
+			Account::NoAccess | Account::MandateRequired => None,
+		};
 		Ok(Response::new(pb::MyAccount {
 			mandate_ready: balance.as_ref().is_some_and(account_app::is_complete),
 			balance: balance.map(balance_to_proto),
-			terms: self.state.mandate_caps.map(terms_to_proto),
+			// invest asks for a mandate in its own scope only.
+			terms: self.state.mandate_caps.filter(|_| scope.is_invest()).map(terms_to_proto),
+			account_scope: scope.as_str().to_owned(),
+			no_access,
 		}))
 	}
 

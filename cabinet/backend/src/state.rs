@@ -80,12 +80,14 @@ impl Grpc {
 		Ok(answer.status == ServingStatus::Serving as i32)
 	}
 
-	/// The caller's invest account and their mandate, live from banking.
-	pub async fn my_account(&self, token: &str) -> Result<iv::MyAccount, Status> {
-		Ok(self.account().get_my_account(bearer(token, iv::GetMyAccountRequest {})?).await?.into_inner())
+	/// The account a purchase of `service` draws on (empty = the invest account) and the
+	/// caller's mandate there, live from banking.
+	pub async fn my_account(&self, token: &str, service: String) -> Result<iv::MyAccount, Status> {
+		let req = iv::GetMyAccountRequest { service };
+		Ok(self.account().get_my_account(bearer(token, req)?).await?.into_inner())
 	}
 
-	/// `idempotency_key` names one intent: a retry answers the same page to open.
+	/// Every call on the same terms answers the same page to open, whatever `idempotency_key`.
 	pub async fn request_mandate(&self, token: &str, idempotency_key: String) -> Result<iv::MandateRequest, Status> {
 		let req = iv::RequestMandateRequest { idempotency_key };
 		Ok(self.account().request_mandate(bearer(token, req)?).await?.into_inner())

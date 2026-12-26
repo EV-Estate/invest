@@ -134,22 +134,30 @@ one intent and sends again with every retry. invest-core answers a repeat with t
 already names (`contracts/proto/invest/v1/funds.proto`, RETRIES); the BFF refuses a missing or
 malformed one (`invalid_idempotency_key`).
 
-### The invest account
+### The product accounts
 
-invest spends only from the caller's invest account in banking, never from `main`. The person moves
-money there on evinvest.ltd, where the limits by KYC level are checked.
+A product spends only from the caller's account in its own scope in banking, never from `main` or from
+another scope. Most products are of the scope `invest` and spend from the invest account; `service_arb`
+is of `sa` and spends from the account there. The person moves money to an account on evinvest.ltd,
+where the limits by KYC level are checked.
 
-`GET account` answers `mandate_state`. `required` means there is no mandate, and banking then tells no
-balance. `POST account/mandate` with an `idempotency_key` answers `grant_url`, a page of evinvest.ltd
-where the person confirms the terms with a second factor; read `GET account` again after it. The shapes
-are in `dto.rs` (`Account`, `MandateRequest`). A purchase can then still be refused:
+`GET account?service=<service>` answers the account that a purchase of the product draws on, and
+`account_scope` names its scope. Without `service` it is the invest account. `mandate_state` `required`
+means there is no mandate, and banking then tells no balance. `no_access` means banking lets invest read
+no account in that scope, so the balance is unknown, not zero.
+
+invest asks for a mandate in the scope `invest` only. `POST account/mandate` with an `idempotency_key`
+answers `grant_url`, a page of evinvest.ltd where the person confirms the terms with a second factor;
+read `GET account` again after it. Until the terms change the answer is the same page, whatever the key,
+so a caller has one request at banking and not one per key. The shapes are in `dto.rs` (`Account`, `MandateRequest`). A purchase can then still be refused:
 `insufficient_funds` (the account is short), `mandate_required`, `mandate_cap`, `user_frozen`,
 `scope_frozen`, `scope_closed`, or `not_granted` (banking gives invest no access; an operator's to fix).
 
 ### Notification settings
 
 `GET notifications/settings` is the Invest section of the settings screen: invest's topics, invest's own
-channel switches (`channels`), and the account's switches, read-only. the concierge client in
+channel switches (`channels`), and the account's switches, read-only. A caller who is not a member of
+invest's scope in concierge gets `not_a_member`, not empty settings. The concierge client in
 use has no switches per product yet, so `channels` is null and `POST notifications/channels` answers 501
 `channels_unavailable`. `src/notifications.rs` (`ProductChannels`) is the one place to change then.
 

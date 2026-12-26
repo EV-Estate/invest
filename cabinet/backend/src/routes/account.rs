@@ -1,8 +1,14 @@
-//! The caller's invest account — `/cabinet/api/account*`: the balance invest may spend from,
+//! The caller's product accounts — `/cabinet/api/account*`: the balance a purchase may draw on,
 //! the mandate that lets it, and the request for one.
 
-use axum::{Json, body::Bytes, extract::State, http::HeaderMap};
+use axum::{
+	Json,
+	body::Bytes,
+	extract::{Query, State},
+	http::HeaderMap,
+};
 use invest_domain::error::RefusalCode;
+use serde::Deserialize;
 
 use crate::{
 	cookies::Cookies,
@@ -12,20 +18,31 @@ use crate::{
 	state::AppState,
 };
 
-/// `GET /api/account` — the invest account and the mandate, live from banking. No mandate is
-/// an answer (`mandate_state: "required"`), not an error. Errors: `account_pending`,
-/// `not_granted`, `money_unavailable`, `scope_frozen`, `scope_closed`, `user_frozen`.
-pub async fn get_account(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::Account>, ApiError> {
+/// `?service=` — the product about to be bought.
+#[derive(Deserialize)]
+pub struct AccountQuery {
+	service: Option<String>,
+}
+
+/// `GET /api/account[?service=]` — the account a purchase of the product draws on, named by
+/// `account_scope`, and the mandate there, live from banking; without a product, the invest
+/// account. No mandate is an answer (`mandate_state: "required"`), not an error. Errors:
+/// `account_pending`, `not_granted`, `money_unavailable`, `scope_frozen`, `scope_closed`,
+/// `user_frozen`; for the product, `bad_request` (malformed) and `not_found`.
+pub async fn get_account(State(st): State<AppState>, jar: Cookies, Query(q): Query<AccountQuery>) -> Result<Json<dto::Account>, ApiError> {
 	let token = require_token(&st, &jar).await?;
-	let account = st.grpc.my_account(&token).await.map_err(|s| ApiError::read(s, "invest account unavailable"))?;
+	let account = st
+		.grpc
+		.my_account(&token, q.service.unwrap_or_default())
+		.await
+		.map_err(|s| ApiError::read(s, "invest account unavailable"))?;
 	Ok(Json(account.into()))
 }
 
-/// `POST /api/account/mandate` `{idempotency_key}` — ask banking for a mandate on
-/// `terms` and answer the page where the user grants it. Moves nothing. A repeat with the same key
-/// answers the same page. Errors: those of [`get_account`], `mandate_unavailable`,
-/// `invalid_idempotency_key`, `idempotency_conflict` (the terms changed: use a new key),
-/// `account_suspended`.
+/// `POST /api/account/mandate` `{idempotency_key}` — ask banking for a mandate for the invest
+/// account on `terms` and answer the page where the user grants it. Moves nothing. Until the
+/// terms change every call answers the same page, whatever the key. Errors: those of
+/// [`get_account`], `mandate_unavailable`, `invalid_idempotency_key`, `account_suspended`.
 pub async fn request_mandate(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::MandateRequest>, ApiError> {
 	let session = authorize_mutation(&st, &jar, &headers).await?;
 	let key = idempotency_key(&parse_body(&body))?;
@@ -90,7 +107,10 @@ mod tests {
 	impl AccountService for Core {
 		async fn get_my_account(&self, request: GrpcRequest<iv::GetMyAccountRequest>) -> Result<GrpcResponse<iv::MyAccount>, Status> {
 			assert!(bearer_ok(&request));
-			self.refused().map(GrpcResponse::new)
+			let mut account = self.refused()?;
+			// As invest-core: a product of the scope `sa`, and every other of invest's.
+			account.account_scope = if request.get_ref().service == "service_arb" { "sa".into() } else { "invest".into() };
+			Ok(GrpcResponse::new(account))
 		}
 
 		async fn request_mandate(&self, request: GrpcRequest<iv::RequestMandateRequest>) -> Result<GrpcResponse<iv::MandateRequest>, Status> {
@@ -138,7 +158,7 @@ mod tests {
 					expires_at,
 				}),
 			}),
-			terms: None,
+			..Default::default()
 		}
 	}
 
@@ -157,6 +177,7 @@ mod tests {
 		};
 		let Some(answer) = read(Core::Has(Box::new(account))).await else { return };
 		let expected = json!({
+			"account_scope": "invest",
 			"mandate_state": "required",
 			"balance": null,
 			"mandate": null,
@@ -180,6 +201,19 @@ mod tests {
 			return;
 		};
 		assert_eq!((&body["mandate_state"], &body["mandate"]["expires_at"]), (&json!("incomplete"), &json!("1800000000")));
+	}
+
+	#[tokio::test]
+	async fn the_answer_names_the_account_of_the_product_and_does_not_invent_one() {
+		let account = iv::MyAccount {
+			no_access: true,
+			..Default::default()
+		};
+		let Some(h) = harness(Core::Has(Box::new(account))).await else { return };
+		let signed = h.sign_in(INVESTOR).await;
+		let (status, body, _) = h.send(request("GET", "/cabinet/api/account?service=service_arb", Some(&signed), None, false)).await;
+		let expected = json!({"account_scope": "sa", "mandate_state": "no_access", "balance": null, "mandate": null, "terms": null});
+		assert_eq!((status, body), (StatusCode::OK, expected));
 	}
 
 	#[tokio::test]
