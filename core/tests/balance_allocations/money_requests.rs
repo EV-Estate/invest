@@ -1104,9 +1104,8 @@ async fn the_invest_account_opens_with_the_mandate_and_follows_the_holds() {
 		};
 		accounts.request_mandate(as_caller(user, request)).await.map(tonic::Response::into_inner)
 	};
-	let intent = key();
-	let asked = ask(&intent).await.unwrap();
-	assert_eq!(ask(&intent).await.unwrap(), asked);
+	let asked = ask(&key()).await.unwrap();
+	assert_eq!(ask(&key()).await.unwrap(), asked, "a new key is not a new request at banking");
 	assert_eq!(refusal(&ask("").await.unwrap_err()), (Code::InvalidArgument, "invalid_idempotency_key"));
 
 	let mandate = UserMandate {

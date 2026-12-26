@@ -8,9 +8,9 @@
 
 use invest_domain::{
 	error::{DomainError, RefusalCode},
-	request_key::RequestKey,
 	users::UserId,
 };
+use uuid::Uuid;
 
 use crate::{
 	application::funds::{require_active, require_auth_subject},
@@ -38,39 +38,50 @@ pub fn is_complete(balance: &UserBalance) -> bool {
 	MandateOperation::REQUESTED.iter().all(|needed| balance.mandate.operations.contains(needed))
 }
 
-/// Ask for the caller's mandate with `caps`, the configured ones. `key` names one intent, so a
-/// retry gets the same page to open.
-pub async fn request_mandate(users: &dyn UserDirectory, money: &dyn MoneyLedger, caps: Option<MandateCaps>, user: UserId, key: RequestKey) -> Result<MandateRequest, DomainError> {
+/// Ask for the caller's mandate with `caps`, the configured ones, in invest's own scope. The
+/// same caps answer the same request for good: banking extends one that expired.
+pub async fn request_mandate(users: &dyn UserDirectory, money: &dyn MoneyLedger, caps: Option<MandateCaps>, user: UserId) -> Result<MandateRequest, DomainError> {
 	require_active(users, user).await?;
 	let caps = caps.ok_or_else(|| DomainError::refused(RefusalCode::MandateUnavailable, "invest cannot ask for a mandate yet"))?;
 	let request = NewMandateRequest {
 		scope: ScopeId::invest(),
 		caps,
-		// banking's keys are per client, not per user, and its answer names no user: without the
-		// user in the key, two people's equal keys would share one request.
-		key: MoneyKey::parse(&format!("mandate:{}:{}", user.raw().hyphenated(), key.raw().hyphenated()))?,
+		key: mandate_key(user, caps)?,
 	};
 	money.request_mandate(&request).await.map_err(|err| match err {
 		// The caps are checked at boot, so the terms banking calls invalid are the client's:
 		// invest has no grant on users' compartments in the scope, or the scope is unknown.
 		MoneyLedgerError::Invalid(_) | MoneyLedgerError::NotFound => {
-			tracing::error!("banking does not let invest ask for a mandate — check the `compartments` grant of client `invest` in scope `invest`: {err}");
+			tracing::warn!("banking does not let invest ask for a mandate — check the `compartments` grant of client `invest` in scope `invest`: {err}");
 			DomainError::refused(RefusalCode::NotGranted, "invest may not ask for a mandate")
 		}
-		MoneyLedgerError::IdempotencyConflict(_) => DomainError::refused(RefusalCode::IdempotencyConflict, "this key already asked for a mandate on other terms — use a new one"),
 		err => answer(err),
 	})
 }
 
-/// Any other answer of banking's, by its code.
+/// banking's key for the one request of this user on these terms. banking keeps every request
+/// for good, so a key the caller chose would let them grow its table without limit. The user is
+/// in it because banking's keys are per client and its answer names no user; the terms are,
+/// because banking refuses other terms under a key it knows.
+fn mandate_key(user: UserId, caps: MandateCaps) -> Result<MoneyKey, DomainError> {
+	let operations = MandateOperation::REQUESTED.map(MandateOperation::as_str).join(",");
+	let caps = [caps.per_op(), caps.per_24h(), caps.outstanding(), caps.book_fill_24h()]
+		.map(|cap| cap.to_decimal_string())
+		.join("|");
+	let terms = Uuid::new_v5(&user.raw(), format!("{operations}|{caps}").as_bytes());
+	MoneyKey::parse(&format!("mandate:{}:{}", user.raw().hyphenated(), terms.hyphenated()))
+}
+
+/// Any other answer of banking's, by its code. A warning, not an error: each is one user's
+/// page view, and a banking that is down would otherwise flood the error monitoring.
 fn answer(err: MoneyLedgerError) -> DomainError {
 	if let MoneyLedgerError::Refused(refusal) = &err {
 		if matches!(refusal, Refusal::NotGranted) {
-			tracing::error!("banking does not let invest read a user's account — check the `compartments` grant of client `invest` in scope `invest`");
+			tracing::warn!("banking does not let invest read a user's account — check the `compartments` grant of client `invest` in scope `invest`");
 		}
 		return err.into();
 	}
-	tracing::error!("the money ledger did not answer for a user's account: {err}");
+	tracing::warn!("the money ledger did not answer for a user's account: {err}");
 	DomainError::refused(RefusalCode::MoneyUnavailable, "the money ledger is unavailable, try again")
 }
 
@@ -133,10 +144,6 @@ mod tests {
 		}
 	}
 
-	fn key() -> RequestKey {
-		RequestKey::parse(&uuid::Uuid::new_v4().to_string()).unwrap()
-	}
-
 	fn code<T: std::fmt::Debug>(result: Result<T, DomainError>) -> RefusalCode {
 		match result {
 			Err(DomainError::Refused { code, .. }) => code,
@@ -165,33 +172,29 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_repeat_opens_the_same_page_and_another_user_s_equal_key_another() {
-		let (money, user, key) = (InMemoryMoneyLedger::new(), UserId::new(), key());
-		let first = request_mandate(&ACTIVE, &money, caps("100"), user, key).await.unwrap();
-		assert_eq!(request_mandate(&ACTIVE, &money, caps("100"), user, key).await.unwrap(), first);
-		assert_ne!(request_mandate(&ACTIVE, &money, caps("100"), UserId::new(), key).await.unwrap().id, first.id);
-		assert_eq!(
-			code(request_mandate(&ACTIVE, &money, caps("200"), user, key).await),
-			RefusalCode::IdempotencyConflict,
-			"the caps changed in between"
-		);
+	async fn a_user_has_one_request_per_set_of_caps() {
+		let (money, user) = (InMemoryMoneyLedger::new(), UserId::new());
+		let ask = async |user: UserId, per_op: &str| request_mandate(&ACTIVE, &money, caps(per_op), user).await.unwrap();
+		let first = ask(user, "100").await;
+		assert_eq!(ask(user, "100").await, first);
+		assert_ne!(ask(UserId::new(), "100").await.id, first.id, "another user's is another");
+		let changed = ask(user, "200").await;
+		assert_ne!(changed.id, first.id, "changed caps are a new request, not a conflict");
+		assert_eq!(ask(user, "200").await, changed);
 	}
 
 	#[tokio::test]
 	async fn what_stands_in_the_way_has_its_code() {
 		let money = InMemoryMoneyLedger::new();
 		let user = UserId::new();
-		assert_eq!(code(request_mandate(&ACTIVE, &money, None, user, key()).await), RefusalCode::MandateUnavailable);
-		assert_eq!(
-			code(request_mandate(&Known { active: false }, &money, caps("100"), user, key()).await),
-			RefusalCode::AccountSuspended
-		);
+		assert_eq!(code(request_mandate(&ACTIVE, &money, None, user).await), RefusalCode::MandateUnavailable);
+		assert_eq!(code(request_mandate(&Known { active: false }, &money, caps("100"), user).await), RefusalCode::AccountSuspended);
 		money.refuse("GetUserBalance", Refusal::NotGranted);
 		assert_eq!(code(read(&ACTIVE, &money, user).await), RefusalCode::NotGranted);
 		money.serve("GetUserBalance");
 		money.outage("GetUserBalance", 1);
 		assert_eq!(code(read(&ACTIVE, &money, user).await), RefusalCode::MoneyUnavailable);
 		money.refuse("CreateMandateRequest", Refusal::ScopeClosed);
-		assert_eq!(code(request_mandate(&ACTIVE, &money, caps("100"), user, key()).await), RefusalCode::ScopeClosed);
+		assert_eq!(code(request_mandate(&ACTIVE, &money, caps("100"), user).await), RefusalCode::ScopeClosed);
 	}
 }

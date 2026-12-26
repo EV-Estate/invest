@@ -37,8 +37,10 @@ impl AccountService for AccountSvc {
 
 	async fn request_mandate(&self, request: Request<pb::RequestMandateRequest>) -> Result<Response<pb::MandateRequest>, Status> {
 		let user = caller_id(&request)?;
-		let key = RequestKey::parse(&request.get_ref().idempotency_key).map_err(map_err)?;
-		let created = account_app::request_mandate(self.state.users.as_ref(), self.state.money.as_ref(), self.state.mandate_caps, user, key)
+		// Required as on every mutation, but it does not name the request: the caller and the
+		// caps do, so new keys make no new ones.
+		RequestKey::parse(&request.get_ref().idempotency_key).map_err(map_err)?;
+		let created = account_app::request_mandate(self.state.users.as_ref(), self.state.money.as_ref(), self.state.mandate_caps, user)
 			.await
 			.map_err(map_err)?;
 		Ok(Response::new(pb::MandateRequest {

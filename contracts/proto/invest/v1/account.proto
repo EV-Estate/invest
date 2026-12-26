@@ -20,13 +20,14 @@ service AccountService {
   // The account and the mandate as banking has them now.
   rpc GetMyAccount(GetMyAccountRequest) returns (MyAccount);
 
-  // Ask for a mandate with the caps configured in this deployment. Lets invest draw nothing
-  // by itself: the user opens `grant_url` and grants with a second factor.
+  // Ask for a mandate in the scope `invest` (never another) with the caps configured in this
+  // deployment. Lets invest draw nothing by itself: the user opens `grant_url` and grants with
+  // a second factor.
   //
   // `idempotency_key` is a UUID in its 36-character form (else `invalid_idempotency_key`),
-  // required. A repeat answers the same request; one after the caps changed is
-  // `idempotency_conflict`. Also `mandate_unavailable` (no caps configured) and
-  // `account_suspended`.
+  // required. It does not name the request: a caller has one per set of caps, so every call
+  // answers that one, whatever the key, and after the caps changed a new one. Also
+  // `mandate_unavailable` (no caps configured) and `account_suspended`.
   rpc RequestMandate(RequestMandateRequest) returns (MandateRequest);
 }
 
