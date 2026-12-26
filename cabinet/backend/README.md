@@ -218,7 +218,7 @@ it on every run.
 | `CONCIERGE_GRPC_ADDR` | — | `http://…:55670` |
 | `CONCIERGE_CLIENT_ID` | `invest` | |
 | `CONCIERGE_CLIENT_SECRET` | — | secret; concierge's `RP_CLIENT_SECRET_INVEST` |
-| `CONCIERGE_PUBLIC_ORIGIN` | `https://evinvest.ltd` | where the browser authorizes |
+| `CONCIERGE_PUBLIC_ORIGIN` | `https://evinvest.ltd` | where the browser authorizes, and the only site a mandate's `grant_url` may be on (else `money_unavailable`) |
 | `ANALYTICS_BASE_URL` | — | optional; the analytics service inside the cluster, `http://<host>:59079`. Plain http, no path. Unset ⇒ `funds/property-exposure` answers 503, logged once at boot |
 | `CABINET_PUBLIC_ORIGIN` | — | `https://invest.evinvest.ltd`; the redirect URI's origin and the only accepted `Origin` |
 | `AUTH_COOKIE_SECURE` | from the origin's scheme | `__Host-` + `Secure` cookies; must match the frontend's. `false` with an https origin exits 78 |

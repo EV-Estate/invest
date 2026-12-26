@@ -2,6 +2,7 @@
 //! the mandate that lets it, and the request for one.
 
 use axum::{Json, body::Bytes, extract::State, http::HeaderMap};
+use invest_domain::error::RefusalCode;
 
 use crate::{
 	cookies::Cookies,
@@ -28,7 +29,17 @@ pub async fn get_account(State(st): State<AppState>, jar: Cookies) -> Result<Jso
 pub async fn request_mandate(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::MandateRequest>, ApiError> {
 	let session = authorize_mutation(&st, &jar, &headers).await?;
 	let key = idempotency_key(&parse_body(&body))?;
-	Ok(Json(st.grpc.request_mandate(&session.access_token, key).await?.into()))
+	let created = st.grpc.request_mandate(&session.access_token, key).await?;
+	// The page sends the browser there to confirm with a second factor, so a look-alike site is
+	// the worst answer there is.
+	if !st.config.is_wallet_page(&created.grant_url) {
+		tracing::error!(grant_url = %created.grant_url, "the grant page of a mandate is not on CONCIERGE_PUBLIC_ORIGIN");
+		return Err(ApiError::Refused {
+			code: RefusalCode::MoneyUnavailable,
+			message: "the page to grant the mandate is unavailable".into(),
+		});
+	}
+	Ok(Json(created.into()))
 }
 
 #[cfg(test)]
@@ -58,11 +69,14 @@ mod tests {
 	enum Core {
 		Has(Box<iv::MyAccount>),
 		Refuses(&'static str),
+		/// Answers a request for a mandate with this page.
+		Sends(&'static str),
 	}
 	impl Core {
 		fn refused(&self) -> Result<iv::MyAccount, Status> {
 			match self {
 				Self::Has(account) => Ok(iv::MyAccount::clone(account)),
+				Self::Sends(_) => Ok(iv::MyAccount::default()),
 				Self::Refuses(code) => {
 					let mut status = Status::failed_precondition("why");
 					status.metadata_mut().insert(REFUSAL_CODE_METADATA, code.parse().unwrap());
@@ -84,7 +98,10 @@ mod tests {
 			self.refused()?;
 			Ok(GrpcResponse::new(iv::MandateRequest {
 				request_id: "r-1".into(),
-				grant_url: format!("https://evinvest.test/wallet/mandate?request={}", request.get_ref().idempotency_key),
+				grant_url: match self {
+					Self::Sends(page) => (*page).into(),
+					_ => format!("https://concierge.test/wallet/mandate?request={}", request.get_ref().idempotency_key),
+				},
 				expires_at: 1_760_086_400,
 			}))
 		}
@@ -166,6 +183,18 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_grant_page_of_another_site_never_reaches_the_browser() {
+		for page in ["https://evil.test/wallet/mandate?request=r-1", "https://concierge.test.evil.test/wallet"] {
+			let Some(h) = harness(Core::Sends(page)).await else { return };
+			let signed = h.sign_in(INVESTOR).await;
+			let body = json!({ "idempotency_key": KEY }).to_string();
+			let (status, answer, _) = h.send(request("POST", MANDATE, Some(&signed), Some(&body), true)).await;
+			assert_eq!((status, &answer["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("money_unavailable")));
+			assert!(!answer.to_string().contains(page));
+		}
+	}
+
+	#[tokio::test]
 	async fn a_refusal_keeps_its_code_on_both_routes() {
 		let Some(h) = harness(Core::Refuses("not_granted")).await else { return };
 		let signed = h.sign_in(INVESTOR).await;
@@ -184,7 +213,7 @@ mod tests {
 		let (status, answer, _) = h.send(request("POST", MANDATE, Some(&signed), Some(&body), true)).await;
 		let expected = json!({
 			"request_id": "r-1",
-			"grant_url": format!("https://evinvest.test/wallet/mandate?request={KEY}"),
+			"grant_url": format!("https://concierge.test/wallet/mandate?request={KEY}"),
 			"expires_at": "1760086400",
 		});
 		assert_eq!((status, answer), (StatusCode::OK, expected));
