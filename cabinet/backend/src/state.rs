@@ -7,7 +7,13 @@ use tonic::{
 };
 use tonic_health::pb::{HealthCheckRequest, health_check_response::ServingStatus, health_client::HealthClient};
 
-use crate::{analytics::Analytics, config::AppConfig, cookies::CookieNames, session::Sessions};
+use crate::{
+	analytics::Analytics,
+	config::AppConfig,
+	cookies::CookieNames,
+	notifications::{ProductChannels, ScopeInbox},
+	session::Sessions,
+};
 
 /// Cap on establishing a TCP connection to invest-core: a black-holed or half-open replica
 /// must fail fast rather than wedge the awaiting request task.
@@ -26,6 +32,10 @@ pub struct AppState {
 	pub analytics: Arc<Analytics>,
 	pub sessions: Arc<Sessions>,
 	pub cookies: Arc<CookieNames>,
+	/// invest's own notification topics, in concierge.
+	pub inbox: Arc<dyn ScopeInbox>,
+	/// invest's own channel switches.
+	pub channels: Arc<dyn ProductChannels>,
 }
 
 /// gRPC egress to invest-core. The channel is lazily connected and cheap to clone, so a

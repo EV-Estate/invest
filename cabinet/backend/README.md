@@ -118,6 +118,7 @@ mutation. invest-core re-checks every act against its own projection. `SessionIn
 | auth | `auth/login`, `auth/session`, `auth/logout`, `auth/reauth`; `/cabinet/auth/callback` | — (concierge) |
 | catalog | `allocations`, `allocations/detail` | `AllocationsService` |
 | account | `account`, `account/mandate` (POST) | `AccountService` |
+| notifications | `notifications/settings`, `notifications/topics` (POST), `notifications/channels` (POST) | — (concierge, `ScopeInboxService`) |
 | funds | `funds/nav`, `funds/nav/history`, `funds/positions`, `funds/property-exposure`, `funds/fee-policy`, `funds/accrued-fees`, `funds/redemptions`, `funds/redemptions/cancel`, `funds/subscriptions`, `funds/fees`, `funds/subscribe`, `funds/redeem` | `FundsService`, `FeesService` |
 | book | `book`, `book/trades`, `book/candles`, `book/policy`, `book/orders` (GET, POST), `book/orders/cancel`, `book/orders/history`, `book/fills`, `book/ws` | `BookService` |
 | console | `admin/allocations{,/register,/update,/state,/cap,/access,/backing,/holders,/treasury,/book,/issue,/retire,/grants,/grants/grant,/grants/revoke}`, `admin/fees/{policies,policy,policy/cancel,policy/acknowledge-notices,changes,shares,settle,assessments}`, `admin/valuation/{queue,post,settle,fail}`, `admin/revenue` | all four |
@@ -144,6 +145,13 @@ where the person confirms the terms with a second factor; read `GET account` aga
 are in `dto.rs` (`Account`, `MandateRequest`). A purchase can then still be refused:
 `insufficient_funds` (the account is short), `mandate_required`, `mandate_cap`, `user_frozen`,
 `scope_frozen`, `scope_closed`, or `not_granted` (banking gives invest no access; an operator's to fix).
+
+### Notification settings
+
+`GET notifications/settings` is the Invest section of the settings screen: invest's topics, invest's own
+channel switches (`channels`), and the account's switches, read-only. the concierge client in
+use has no switches per product yet, so `channels` is null and `POST notifications/channels` answers 501
+`channels_unavailable`. `src/notifications.rs` (`ProductChannels`) is the one place to change then.
 
 ### The buildings behind a fund
 

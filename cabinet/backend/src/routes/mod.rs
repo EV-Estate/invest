@@ -4,6 +4,7 @@ pub mod auth;
 pub mod book;
 pub mod book_ws;
 pub mod funds;
+pub mod notifications;
 #[cfg(test)]
 mod session_rules_tests;
 pub mod system;
@@ -173,6 +174,13 @@ pub fn required(v: &Value, key: &str) -> Option<String> {
 pub fn required_u32(v: &Value, key: &str) -> Option<u32> {
 	v.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
 }
+/// A required yes or no. A missing or misspelt one is refused: read as `false`, it would switch
+/// something off that the person never touched.
+pub fn required_bool(v: &Value, key: &str) -> Result<bool, ApiError> {
+	v.get(key)
+		.and_then(Value::as_bool)
+		.ok_or_else(|| ApiError::BadRequest(format!("{key} is required and must be true or false")))
+}
 /// An editable string field: missing ⇒ `""` (full-replace semantics; empty clears).
 pub fn editable(v: &Value, key: &str) -> String {
 	v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
@@ -189,6 +197,9 @@ fn requests(state: AppState) -> Router {
 		.route("/auth/reauth", get(auth::reauth))
 		.route("/account", get(account::get_account))
 		.route("/account/mandate", post(account::request_mandate))
+		.route("/notifications/settings", get(notifications::get_settings))
+		.route("/notifications/topics", post(notifications::set_topic))
+		.route("/notifications/channels", post(notifications::set_channel))
 		.route("/allocations", get(funds::list_allocations))
 		.route("/allocations/detail", get(funds::get_allocation))
 		.route("/funds/nav", get(funds::fund_nav))

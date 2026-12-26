@@ -4,10 +4,11 @@
 //! from banking — stay valid. The invest.v1 messages are banking.v1's under another
 //! package, so the conversions moved over unchanged.
 
+use evconcierge_client::proto as concierge;
 use invest_contracts::invest::v1 as iv;
 use serde::Serialize;
 
-use crate::analytics;
+use crate::{analytics, notifications::ProductChannel};
 
 /// Declares one of the list DTOs: a `Vec` of an already-converted element type, the scalar
 /// fields the wire shape carries alongside it, and the `From` that builds it from the proto
@@ -170,6 +171,104 @@ impl From<iv::MandateRequest> for MandateRequest {
 			request_id: r.request_id,
 			grant_url: r.grant_url,
 			expires_at: r.expires_at.to_string(),
+		}
+	}
+}
+
+// ── notification settings ─────────────────────────────────────────
+
+/// `GET /api/notifications/settings`, and the answer of every change to them: the Invest
+/// section of the settings screen.
+#[derive(Serialize)]
+pub struct NotificationSettings {
+	/// invest's own topics, in concierge's order. Empty for a user concierge does not have in
+	/// invest's scope yet.
+	pub topics: Vec<NotificationTopic>,
+	/// invest's own channel switches. Null while concierge has none per product: hide the
+	/// block then, and `POST /api/notifications/channels` answers `channels_unavailable`.
+	pub channels: Option<Vec<NotificationChannel>>,
+	/// The account's own switches, over every product. Read-only here; they are set on
+	/// evinvest.ltd. One that is off mutes that channel for invest's topics too.
+	pub account: AccountChannels,
+}
+
+#[derive(Serialize)]
+pub struct NotificationTopic {
+	/// For example `invest:fee-terms`.
+	pub topic: String,
+	/// `label` and `description` are the publisher's words, in English.
+	pub label: String,
+	pub description: String,
+	pub subscribed: bool,
+	/// Means something only while `subscribed`.
+	pub email_enabled: bool,
+	/// On and locked: switching it or its mail off is refused with `required_topic`.
+	pub required: bool,
+	/// Why; null unless `required`.
+	pub required_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct NotificationChannel {
+	/// `in_app` and `email`, always; then any invest declares. Render a key you do not know
+	/// by its `label`.
+	pub channel: String,
+	pub label: String,
+	pub description: String,
+	/// The user's switch for invest.
+	pub enabled: bool,
+	/// False while the account's switch of this channel is off: nothing goes out whatever
+	/// `enabled` says.
+	pub account_enabled: bool,
+}
+
+impl From<ProductChannel> for NotificationChannel {
+	fn from(c: ProductChannel) -> Self {
+		Self {
+			channel: c.channel,
+			label: c.label,
+			description: c.description,
+			enabled: c.enabled,
+			account_enabled: c.account_enabled,
+		}
+	}
+}
+
+#[derive(Serialize)]
+pub struct AccountChannels {
+	pub in_app_enabled: bool,
+	pub email_enabled: bool,
+	/// Where mail goes, and whether the address is confirmed: nothing is mailed to one that
+	/// is not.
+	pub email: String,
+	pub email_verified: bool,
+}
+
+impl NotificationSettings {
+	pub fn new(settings: concierge::NotificationSettings, channels: Option<Vec<ProductChannel>>) -> Self {
+		Self {
+			topics: settings.topics.into_iter().map(NotificationTopic::from).collect(),
+			channels: channels.map(|channels| channels.into_iter().map(NotificationChannel::from).collect()),
+			account: AccountChannels {
+				in_app_enabled: settings.in_app_enabled,
+				email_enabled: settings.email_enabled,
+				email: settings.email,
+				email_verified: settings.email_verified,
+			},
+		}
+	}
+}
+
+impl From<concierge::TopicSubscription> for NotificationTopic {
+	fn from(t: concierge::TopicSubscription) -> Self {
+		Self {
+			topic: t.topic,
+			label: t.label,
+			description: t.description,
+			subscribed: t.subscribed,
+			email_enabled: t.email_enabled,
+			required: t.required,
+			required_reason: non_empty(t.required_reason),
 		}
 	}
 }
