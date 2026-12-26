@@ -74,8 +74,8 @@ export function OrderFormPane({
   const list = positions.data?.positions;
   const context: OrderContext = {
     policy,
-    // Cash is banking's and the cabinet does not read it (the wallet element does): a buy
-    // is checked against it by banking's hold when the order is placed.
+    // The account that pays is shown on the product page, not here: a buy is checked against
+    // it by banking's hold when the order is placed.
     availableCash: null,
     availableUnits: list ? (list.find((p) => p.service === service)?.units_free ?? asUnits(0n)) : null,
     referencePrice: referencePrice(book.data ?? null, draft.side),
@@ -122,7 +122,7 @@ export function OrderFormPane({
         {policy === null && policyRead.error !== null && <ResourceError error={policyRead.error} onRetry={() => void policyRead.refresh()} retrying={policyRead.isValidating} className="mx-3 mt-3" />}
         <OrderGate closed={closed} locked={locked} unbacked={policy?.allow_unbacked_trading === true} />
         <OrderFormFields draft={draft} context={context} positions={positions} disabled={disabled} busy={busy} onChange={setDraft} onSubmit={submit} />
-        {outcome && <OrderOutcome outcome={outcome} />}
+        {outcome && <OrderOutcome service={service} outcome={outcome} />}
         {/* Collapsed (see the catalog) and last in flow: the book vs. NAV subscription is the
             one thing a newcomer to this screen has not been told, and the form is where they
             find out they need it — but opening it must move none of the controls above.

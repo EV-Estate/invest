@@ -15,14 +15,15 @@ import { Field, FieldDescription, FieldError, FieldLabel, InputGroup, InputGroup
 import type { FundNav } from "@/shared/contracts";
 import { TipAnchor } from "@/shared/tips";
 import { amountProblemText } from "@/shared/lib/amount-words";
-import type { Units } from "@/shared/lib/money";
-import { formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
+import type { Units, Usdt } from "@/shared/lib/money";
+import { formatExactUsdt, formatUnits, formatUsdt, pluralCount } from "@/views/invest/lib/format";
 import type { SubscribeCheck } from "@/views/invest/lib/subscribe-check";
 
 export function SubscribeField({
   amount,
   check,
   nav,
+  short,
   action,
   disabled,
   onChange,
@@ -30,12 +31,16 @@ export function SubscribeField({
   amount: string;
   check: SubscribeCheck;
   nav: FundNav;
+  /** What the account that pays lacks for this amount. Said and not enforced: the balance on the
+   *  screen may be older than a transfer. */
+  short: Usdt | null;
   /** The submit, under the field and its hint. */
   action: ReactNode;
   disabled: boolean;
   onChange: (amount: string) => void;
 }) {
   const t = useT();
+  const locale = useLocale();
   const id = useId();
   const hintId = `${id}-hint`;
   const invalid = check.issue !== null;
@@ -46,7 +51,7 @@ export function SubscribeField({
         <FieldLabel htmlFor={id}>{t("invest.amountUsdt", "Amount (USDT)")}</FieldLabel>
         <TipAnchor anchor="invest.subscribe.amount" />
       </span>
-      {/* No "Max": what there is to spend is the wallet's to know, and this page does not read it. */}
+      {/* No "Max": the balance, the limits of the permission and the fund's room each bound it. */}
       <InputGroup>
         <InputGroupInput id={id} value={amount} onChange={(e) => onChange(e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0.00" disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={hintId} className="tabular-nums" />
         <InputGroupAddon align="inline-end" aria-hidden>
@@ -54,6 +59,9 @@ export function SubscribeField({
         </InputGroupAddon>
       </InputGroup>
       <SubscribeHint id={hintId} check={check} nav={nav} />
+      <p role="status" className="text-xs text-accent-warn tabular-nums wrap-anywhere empty:hidden">
+        {short !== null && t("invest.shortHint", "The account for this product is {amount} USDT short of this. Add money to it first.", { amount: formatExactUsdt(short, locale) })}
+      </p>
       {action}
     </Field>
   );

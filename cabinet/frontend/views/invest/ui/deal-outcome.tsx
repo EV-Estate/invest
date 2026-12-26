@@ -14,7 +14,7 @@ import { Alert, AlertDescription, AlertTitle, Button } from "@evinvest/uikit";
 import { redemptionStatus, subscriptionStatus } from "@/entities/fund/lib/operation-status";
 import { redemptionsResource, subscriptionsResource } from "@/entities/fund/model/fund-resource";
 import { OperationStatusBadge } from "@/entities/fund/ui/operation-status-badge";
-
+import { FundAccount } from "@/features/product-account";
 import type { Redemption, Subscription } from "@/shared/contracts";
 import { subscriptionPhase } from "@/shared/contracts";
 import { refusalText } from "@/shared/lib/api-client";
@@ -29,32 +29,35 @@ import { RedemptionSteps } from "@/views/invest/ui/redemption-steps";
 import { hasNotice, SubmissionNotice } from "@/views/invest/ui/submission-notice";
 
 interface DealOutcomeProps<T> {
+  service: string;
   deal: Deal<T>;
   /** Whether the form is on screen. It shows its own progress; without it the notice does. */
   formOpen: boolean;
 }
 
-export function SubscribeOutcome({ deal, formOpen }: DealOutcomeProps<Subscription>) {
+export function SubscribeOutcome({ service, deal, formOpen }: DealOutcomeProps<Subscription>) {
   const t = useT();
   const locale = useLocale();
   const asked = deal.submission.pending && fromWire(deal.submission.pending.amount);
   return (
     <DealOutcome
+      service={service}
       deal={deal}
       formOpen={formOpen}
       title={t("invest.subscribeFailed", "Subscription failed")}
       asked={asked === null ? null : t("invest.askedToInvest", "You asked to invest {amount} USDT.", { amount: formatExactUsdt(asUsdt(asked), locale) })}
-      receipt={deal.done && <SubscriptionReceipt done={deal.done} onDone={deal.dismiss} />}
+      receipt={deal.done && <SubscriptionReceipt service={service} done={deal.done} onDone={deal.dismiss} />}
     />
   );
 }
 
-export function RedeemOutcome({ deal, formOpen }: DealOutcomeProps<Redemption>) {
+export function RedeemOutcome({ service, deal, formOpen }: DealOutcomeProps<Redemption>) {
   const t = useT();
   const locale = useLocale();
   const asked = deal.submission.pending && fromWire(deal.submission.pending.amount);
   return (
     <DealOutcome
+      service={service}
       deal={deal}
       formOpen={formOpen}
       title={t("invest.redeemFailed", "Redemption failed")}
@@ -66,7 +69,7 @@ export function RedeemOutcome({ deal, formOpen }: DealOutcomeProps<Redemption>) 
 
 /** The receipt and the notice take the same slot and replace one another, so they share a
  *  presence boundary: a retry swaps them in place. */
-function DealOutcome<T>({ deal, formOpen, title, asked, receipt }: DealOutcomeProps<T> & { title: string; asked: string | null; receipt: ReactNode }) {
+function DealOutcome<T>({ service, deal, formOpen, title, asked, receipt }: DealOutcomeProps<T> & { title: string; asked: string | null; receipt: ReactNode }) {
   const { submission } = deal;
   return (
     <PanelPresence>
@@ -77,7 +80,7 @@ function DealOutcome<T>({ deal, formOpen, title, asked, receipt }: DealOutcomePr
       )}
       {(hasNotice(submission) || (submission.submitting && !formOpen)) && (
         <Panel key="notice" from="bottom">
-          <SubmissionNotice title={title} asked={asked} submission={submission} onRetry={() => void deal.retry()} />
+          <SubmissionNotice service={service} title={title} asked={asked} submission={submission} onRetry={() => void deal.retry()} />
         </Panel>
       )}
     </PanelPresence>
@@ -85,7 +88,7 @@ function DealOutcome<T>({ deal, formOpen, title, asked, receipt }: DealOutcomePr
 }
 
 /** The subscription as the saga left it: minted, on its way, or refused with banking's reason. */
-function SubscriptionReceipt({ done, onDone }: { done: Subscription; onDone: () => void }) {
+function SubscriptionReceipt({ service, done, onDone }: { service: string; done: Subscription; onDone: () => void }) {
   const t = useT();
   const locale = useLocale();
   const subscription = useResource(subscriptionsResource).data?.subscriptions.find((s) => s.id === done.id) ?? done;
@@ -101,13 +104,11 @@ function SubscriptionReceipt({ done, onDone }: { done: Subscription; onDone: () 
         <AlertDescription className="space-y-2">
           <p>{refusalText(subscription.failure_reason, t) ?? t("invest.subscribeRefused", "The cash for this subscription was not taken, and nothing moved.")}</p>
           <p className="flex flex-wrap gap-x-3">
-            <Link href="/wallet" className={link}>
-              {t("invest.topUp", "Top up")}
-            </Link>
             <Link href="/account" className={link}>
               {t("invest.cta.verify", "Verify to invest")}
             </Link>
           </p>
+          {subscription.failure_reason === "insufficient_funds" && <FundAccount service={service} />}
           <Button type="button" variant="outline" size="sm" onClick={onDone}>
             {t("invest.receipt.newOrder", "New order")}
           </Button>

@@ -8,8 +8,7 @@ import { type AmountProblem, parseUsdt, type Units, unitsFor, type Usdt } from "
 /**
  * Why the amount as typed cannot go through, in the order the reader can act on it: what was
  * typed, then the fund's own ceiling, then an amount too small to mint a single unit. The
- * balance is not among them — cash is banking's, unread here, and banking's hold refuses a
- * shortfall.
+ * balance is not among them: the form warns of a shortfall, and banking's hold refuses it.
  */
 export type SubscribeIssue = Exclude<AmountProblem, "empty"> | "overCap" | "dust";
 

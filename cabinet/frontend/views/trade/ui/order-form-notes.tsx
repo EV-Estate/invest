@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@evinvest/uikit";
 import type { ApiErrorCode } from "@/shared/contracts";
 import type { Order } from "@/shared/contracts/book";
 import { RequestError, errorMessage } from "@/shared/lib/api-client";
+import { Link } from "@/shared/ui/cabinet-link";
 import { SupportLink } from "@/shared/ui/support-link";
 import { Note } from "@/views/invest/ui/atoms";
 import { formatUnits, formatUsdt } from "@/views/trade/lib/format";
@@ -70,14 +71,21 @@ const REFUSALS: ReadonlySet<ApiErrorCode> = new Set([
   "failed_precondition",
   "insufficient_funds",
   "insufficient_units",
+  "mandate_cap",
   "mandate_required",
   "money_refused",
+  "not_granted",
   "product_closed",
+  "scope_closed",
   "scope_frozen",
   "user_frozen",
 ]);
 
-export function OrderOutcome({ outcome }: { outcome: Outcome }) {
+/** Settled on the account that pays, which the product page shows with the way to fill it and
+ *  the request for the permission. */
+const ACCOUNT_CODES: ReadonlySet<ApiErrorCode> = new Set(["insufficient_funds", "mandate_cap", "mandate_required"]);
+
+export function OrderOutcome({ service, outcome }: { service: string; outcome: Outcome }) {
   const t = useT();
   const locale = useLocale();
   if (outcome.order) {
@@ -111,6 +119,13 @@ export function OrderOutcome({ outcome }: { outcome: Outcome }) {
               {" "}
               <SupportLink />
             </>
+          )}
+          {code !== null && ACCOUNT_CODES.has(code) && (
+            <p>
+              <Link href={`/invest/${encodeURIComponent(service)}`} className="rounded-sm font-medium text-primary-ink underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {t("trade.form.openAccount", "See the account for this product")}
+              </Link>
+            </p>
           )}
         </AlertDescription>
       </Alert>

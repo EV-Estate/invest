@@ -1,7 +1,107 @@
 {
+  "account.limit.day": {
+    "en": "In 24 hours",
+    "t": "En 24 heures"
+  },
+  "account.limit.fills": {
+    "en": "Paid to sellers in 24 hours",
+    "t": "Versé aux vendeurs en 24 heures"
+  },
+  "account.limit.outstanding": {
+    "en": "On hold at once",
+    "t": "Bloqué en même temps"
+  },
+  "account.limit.perOperation": {
+    "en": "One purchase",
+    "t": "Un achat"
+  },
+  "account.limit.upTo": {
+    "en": "up to {cap} USDT",
+    "t": "jusqu’à {cap} USDT"
+  },
+  "account.limit.used": {
+    "en": "{used} of {cap} USDT",
+    "t": "{used} sur {cap} USDT"
+  },
   "account.loadFailed": {
     "en": "Your account did not load. Your money is not affected.",
     "t": "Votre compte ne s’est pas chargé. Votre argent n’est pas concerné."
+  },
+  "account.mandate.foreign": {
+    "en": "We couldn't open the permission page safely, so we stopped. Please contact support.",
+    "t": "Nous n’avons pas pu ouvrir la page d’autorisation en toute sécurité et nous sommes arrêtés là. Veuillez contacter le support."
+  },
+  "account.mandate.grant": {
+    "en": "Grant permission",
+    "t": "Accorder l’autorisation"
+  },
+  "account.mandate.incompleteBody": {
+    "en": "The permission you gave doesn't cover everything invest needs to buy units for you. Grant the new one on evinvest.ltd.",
+    "t": "L’autorisation que vous avez donnée ne couvre pas tout ce dont invest a besoin pour acheter des parts pour vous. Accordez la nouvelle sur evinvest.ltd."
+  },
+  "account.mandate.incompleteTitle": {
+    "en": "Your permission needs an update",
+    "t": "Votre autorisation doit être mise à jour"
+  },
+  "account.mandate.limits": {
+    "en": "Limits of your permission",
+    "t": "Limites de votre autorisation"
+  },
+  "account.mandate.requiredBody": {
+    "en": "To buy units for you, invest has to put money on your invest account on hold. You allow this once on evinvest.ltd, within the limits below.",
+    "t": "Pour acheter des parts pour vous, invest doit bloquer de l’argent sur votre compte invest. Vous l’autorisez une seule fois sur evinvest.ltd, dans les limites ci-dessous."
+  },
+  "account.mandate.requiredTitle": {
+    "en": "Invest needs your permission",
+    "t": "Invest a besoin de votre autorisation"
+  },
+  "account.mandate.untilRevoked": {
+    "en": "Valid until you take it back in your wallet.",
+    "t": "Valable jusqu’à ce que vous la retiriez dans votre wallet."
+  },
+  "account.mandate.validUntil": {
+    "en": "Valid until {date}.",
+    "t": "Valable jusqu’au {date}."
+  },
+  "account.openWallet": {
+    "en": "Manage this account in your EV wallet",
+    "t": "Gérer ce compte dans votre wallet EV"
+  },
+  "account.product.available": {
+    "en": "Available",
+    "t": "Disponible"
+  },
+  "account.product.balanceHidden": {
+    "en": "We can show your balance once you grant the permission.",
+    "t": "Nous pourrons afficher votre solde une fois l’autorisation accordée."
+  },
+  "account.product.fromInvest": {
+    "en": "This product is paid from your invest account, never from your main account.",
+    "t": "Ce produit est payé depuis votre compte invest, jamais depuis votre compte principal."
+  },
+  "account.product.fromOther": {
+    "en": "This product is paid from your {scope} account. The money on your invest account can't be used for it.",
+    "t": "Ce produit est payé depuis votre compte {scope}. L’argent de votre compte invest ne peut pas servir à le payer."
+  },
+  "account.product.held": {
+    "en": "On hold",
+    "t": "Bloqué"
+  },
+  "account.product.noAccess": {
+    "en": "Invest can't see this account, so we can't show its balance or limits here.",
+    "t": "Invest ne peut pas consulter ce compte : nous ne pouvons donc pas afficher son solde ni ses limites ici."
+  },
+  "account.product.otherIncomplete": {
+    "en": "The permission invest has for this account doesn't cover everything it needs to buy units for you. Invest can't ask for a new one here.",
+    "t": "L’autorisation dont invest dispose pour ce compte ne couvre pas tout ce qu’il faut pour acheter des parts pour vous. Invest ne peut pas en demander une nouvelle ici."
+  },
+  "account.product.otherRequired": {
+    "en": "Invest doesn't have your permission for this account and can't ask for it here, so we can't show its balance.",
+    "t": "Invest n’a pas votre autorisation pour ce compte et ne peut pas la demander ici : nous ne pouvons donc pas afficher son solde."
+  },
+  "account.product.title": {
+    "en": "Account for this product",
+    "t": "Compte pour ce produit"
   },
   "account.subtitle": {
     "en": "Profile, identity verification and security",
@@ -10,6 +110,22 @@
   "account.title": {
     "en": "Account",
     "t": "Compte"
+  },
+  "account.transfer.failed": {
+    "en": "The transfer page reported an error. Check your balance before you try again.",
+    "t": "La page de transfert a signalé une erreur. Vérifiez votre solde avant de réessayer."
+  },
+  "account.transfer.open": {
+    "en": "Transfer from your main account",
+    "t": "Transférer depuis votre compte principal"
+  },
+  "account.transfer.unopened": {
+    "en": "We couldn't open the transfer page. Open your wallet and make the transfer there.",
+    "t": "Nous n’avons pas pu ouvrir la page de transfert. Ouvrez votre wallet et faites le transfert là-bas."
+  },
+  "account.transfer.waiting": {
+    "en": "Waiting for the transfer window…",
+    "t": "En attente de la fenêtre de transfert…"
   },
   "admin.ago.days": {
     "en": "{n, plural, one {#d ago} other {#d ago}}",
@@ -1795,6 +1911,10 @@
     "en": "Your account is suspended. Please contact support.",
     "t": "Votre compte est suspendu. Veuillez contacter le support."
   },
+  "err.accountUnavailable": {
+    "en": "We couldn't read this account. Your money is not affected. Please try again.",
+    "t": "Nous n’avons pas pu lire ce compte. Votre argent n’est pas concerné. Veuillez réessayer."
+  },
   "err.belowMinimum": {
     "en": "This amount is too small. Enter a larger one.",
     "t": "Ce montant est trop faible. Saisissez-en un plus élevé."
@@ -1802,6 +1922,10 @@
   "err.capacityExceeded": {
     "en": "This product doesn't have enough units left for that amount.",
     "t": "Ce produit n’a plus assez de parts pour ce montant."
+  },
+  "err.channelsUnavailable": {
+    "en": "Invest has no channel settings of its own yet.",
+    "t": "Invest n’a pas encore ses propres réglages de canaux."
   },
   "err.chunkLoad": {
     "en": "This part of the page didn't load.",
@@ -1840,8 +1964,8 @@
     "t": "Le fonds ne peut pas couvrir ce rachat pour le moment."
   },
   "err.insufficientFunds": {
-    "en": "There isn't enough money in your wallet for this.",
-    "t": "Il n’y a pas assez d’argent dans votre wallet pour cela."
+    "en": "There isn't enough money for this on the account that pays for this product.",
+    "t": "Il n’y a pas assez d’argent sur le compte qui paie ce produit."
   },
   "err.insufficientUnits": {
     "en": "You don't have that many free units. Units in sell orders and pending redemptions aren't free.",
@@ -1855,9 +1979,17 @@
     "en": "We couldn't identify this request, so we didn't act on it. Reload the page and try again.",
     "t": "Nous n’avons pas pu identifier cette demande et ne l’avons pas exécutée. Rechargez la page et réessayez."
   },
+  "err.mandateCap": {
+    "en": "This amount is above a limit of the permission you gave invest. Enter a smaller amount, or wait until less of the limit is in use.",
+    "t": "Ce montant dépasse une limite de l’autorisation donnée à invest. Saisissez un montant plus petit ou attendez que la limite se libère."
+  },
   "err.mandateRequired": {
-    "en": "Invest isn't allowed to use this amount from your wallet. Raise the limit in your wallet, then try again.",
-    "t": "Invest n’est pas autorisé à utiliser ce montant depuis votre wallet. Augmentez la limite dans votre wallet, puis réessayez."
+    "en": "Invest doesn't have your permission to use the account that pays for this product. Grant it, then try again.",
+    "t": "Invest n’a pas votre autorisation d’utiliser le compte qui paie ce produit. Accordez-la, puis réessayez."
+  },
+  "err.mandateUnavailable": {
+    "en": "Invest can't ask for your permission yet, so you can't buy units for now. Your money is not affected.",
+    "t": "Invest ne peut pas encore demander votre autorisation : vous ne pouvez donc pas acheter de parts pour l’instant. Votre argent n’est pas concerné."
   },
   "err.moneyRefused": {
     "en": "Your wallet refused this payment.",
@@ -1871,13 +2003,25 @@
     "en": "Can't reach the server. Check your connection and try again.",
     "t": "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez."
   },
+  "err.notAMember": {
+    "en": "Your EV account isn't a member of invest yet, so it has no invest notifications to set.",
+    "t": "Votre compte EV n’est pas encore membre d’invest : il n’a donc aucune notification invest à régler."
+  },
   "err.notFound": {
     "en": "Not found.",
     "t": "Introuvable."
   },
+  "err.notGranted": {
+    "en": "Invest can't work with this account right now. This is a problem on our side, and you can't fix it from here. Please contact support.",
+    "t": "Invest ne peut pas utiliser ce compte pour le moment. Le problème vient de nous et vous ne pouvez pas le résoudre ici. Veuillez contacter le support."
+  },
   "err.notRedeemable": {
     "en": "These units can't be redeemed for cash. You can sell them on the order book.",
     "t": "Ces parts ne peuvent pas être rachetées contre des liquidités. Vous pouvez les vendre dans le carnet d’ordres."
+  },
+  "err.notificationsUnavailable": {
+    "en": "The notification settings didn't answer. Check what is switched on before you try again.",
+    "t": "Les réglages de notification n’ont pas répondu. Vérifiez ce qui est activé avant de réessayer."
   },
   "err.productClosed": {
     "en": "This product isn't open for this right now.",
@@ -1894,6 +2038,14 @@
   "err.requestFailed": {
     "en": "Something went wrong on our side. Please try again.",
     "t": "Un problème est survenu de notre côté. Veuillez réessayer."
+  },
+  "err.requiredTopic": {
+    "en": "This notice can't be switched off.",
+    "t": "Cette notification ne peut pas être désactivée."
+  },
+  "err.scopeClosed": {
+    "en": "This section is closed and takes no new payments.",
+    "t": "Cette section est fermée et n’accepte plus de paiements."
   },
   "err.scopeFrozen": {
     "en": "Payments to invest are paused right now. Please try again later.",
@@ -1918,6 +2070,14 @@
   "err.unauthenticated": {
     "en": "We couldn't confirm your session. Reload the page or sign in again.",
     "t": "Nous n’avons pas pu confirmer votre session. Rechargez la page ou reconnectez-vous."
+  },
+  "err.unknownChannel": {
+    "en": "Invest no longer sends notices this way. Reload the page.",
+    "t": "Invest n’envoie plus de notifications par ce moyen. Rechargez la page."
+  },
+  "err.unknownTopic": {
+    "en": "Invest no longer sends these notices. Reload the page.",
+    "t": "Invest n’envoie plus ces notifications. Rechargez la page."
   },
   "err.unreadable": {
     "en": "We couldn't read the server's answer, so we don't show it. Please try again.",
@@ -2199,10 +2359,6 @@
     "en": "{pct} of the gain",
     "t": "{pct} du gain"
   },
-  "invest.openWallet": {
-    "en": "Open your wallet",
-    "t": "Ouvrir votre wallet"
-  },
   "invest.outcomeUnknown": {
     "en": "We don't know yet if this went through",
     "t": "Nous ne savons pas encore si l’opération a abouti"
@@ -2371,6 +2527,10 @@
     "en": "You redeem",
     "t": "Vous rachetez"
   },
+  "invest.shortHint": {
+    "en": "The account for this product is {amount} USDT short of this. Add money to it first.",
+    "t": "Il manque {amount} USDT sur le compte pour ce produit. Ajoutez-y d’abord de l’argent."
+  },
   "invest.subscribe": {
     "en": "Subscribe",
     "t": "Souscrire"
@@ -2410,10 +2570,6 @@
   "invest.title": {
     "en": "Invest",
     "t": "Investir"
-  },
-  "invest.topUp": {
-    "en": "Top up",
-    "t": "Alimenter"
   },
   "invest.trade": {
     "en": "Trade",
@@ -3750,6 +3906,10 @@
   "trade.form.notionalEstimate": {
     "en": "Est. value",
     "t": "Montant estimé"
+  },
+  "trade.form.openAccount": {
+    "en": "See the account for this product",
+    "t": "Voir le compte pour ce produit"
   },
   "trade.form.placed.cancelled": {
     "en": "Nothing crossed, so the order was cancelled.",
