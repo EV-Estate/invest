@@ -79,6 +79,14 @@ pub enum Refresh {
 	Refuse,
 	Unavailable,
 }
+/// How [`USER`] stands in invest's scope, for the notification settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Standing {
+	#[default]
+	Member,
+	Stranger,
+	ScopeClosed,
+}
 /// concierge as the BFF sees it through [`IdentityPlane`]. Every token it issues belongs to
 /// [`USER`]; access tokens are numbered so a rotation is visible.
 #[derive(Default)]
@@ -136,6 +144,10 @@ impl FakeConcierge {
 	/// The notification settings stop answering, and nothing else does.
 	pub fn lose_inbox(&self) {
 		self.with(|f| f.inbox_lost = true);
+	}
+
+	pub fn stand(&self, standing: Standing) {
+		self.with(|f| f.standing = standing);
 	}
 
 	pub fn expect_challenge(&self, challenge: &str) {
@@ -381,6 +393,7 @@ struct Fake {
 	/// `GetMe` answers nothing at all: concierge being slower than anyone waits.
 	me_stalled: bool,
 	inbox_lost: bool,
+	standing: Standing,
 	/// The topics [`USER`] switched, over [`inbox_topics`].
 	topics: HashMap<String, (bool, bool)>,
 	exchanges: usize,
@@ -495,6 +508,13 @@ fn inbox_topics() -> [TopicSubscription; 2] {
 	]
 }
 
+fn scope_closed() -> ConciergeError {
+	ConciergeError::Rejected {
+		code: Code::FailedPrecondition,
+		message: "the scope is closed".into(),
+	}
+}
+
 #[async_trait]
 impl ScopeInbox for FakeConcierge {
 	async fn settings(&self, user: Uuid) -> Result<NotificationSettings, ConciergeError> {
@@ -502,6 +522,11 @@ impl ScopeInbox for FakeConcierge {
 		self.with(|f| {
 			if f.inbox_lost {
 				return Err(ConciergeError::Unavailable("concierge is down".into()));
+			}
+			match f.standing {
+				Standing::Member => {}
+				Standing::Stranger => return Ok(NotificationSettings::default()),
+				Standing::ScopeClosed => return Err(scope_closed()),
 			}
 			let mut topics = inbox_topics();
 			for topic in &mut topics {
@@ -522,6 +547,11 @@ impl ScopeInbox for FakeConcierge {
 	async fn set_topic(&self, access_token: &str, topic: &str, subscribed: bool, email_enabled: bool) -> Result<NotificationSettings, ConciergeError> {
 		assert_eq!(access_token, ACCESS_TOKEN);
 		let rejected = |code, message: &str| Err(ConciergeError::Rejected { code, message: message.into() });
+		match self.with(|f| f.standing) {
+			Standing::Member => {}
+			Standing::Stranger => return rejected(Code::FailedPrecondition, "not an active member of this scope"),
+			Standing::ScopeClosed => return Err(scope_closed()),
+		}
 		match inbox_topics().iter().find(|t| t.topic == topic) {
 			None => return rejected(Code::InvalidArgument, "unknown topic"),
 			Some(t) if t.required && !(subscribed && email_enabled) => return rejected(Code::FailedPrecondition, "required_topic: the notice period"),

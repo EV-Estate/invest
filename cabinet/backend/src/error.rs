@@ -13,7 +13,7 @@ use tonic::{Code, Status};
 use crate::{analytics::Unavailable, session::SessionError};
 
 /// Every `code` an error of this BFF may carry. The frontend's contract: add, never rename.
-pub const CODES: [&str; 50] = [
+pub const CODES: [&str; 51] = [
 	"access_required",
 	"account_pending",
 	"account_suspended",
@@ -39,6 +39,7 @@ pub const CODES: [&str; 50] = [
 	"method_not_allowed",
 	"money_refused",
 	"money_unavailable",
+	"not_a_member",
 	"not_enough_owners",
 	"not_found",
 	"not_granted",
@@ -73,6 +74,8 @@ const REAUTH_REQUIRED: &str = "reauth_required:";
 const REQUIRED_TOPIC: &str = "required_topic:";
 /// How concierge starts its answer to a channel the product does not have.
 const UNKNOWN_CHANNEL: &str = "unknown_channel:";
+/// How concierge answers any call for a scope that was closed.
+const SCOPE_CLOSED: &str = "the scope is closed";
 /// The BFF's HTTP error surface. Renders as `{ "error": <message>, "code": <code> }` with a
 /// status mapped from the upstream gRPC code. `error` is prose and may change; `code` is the
 /// contract, one of [`CODES`].
@@ -106,8 +109,8 @@ pub enum ApiError {
 	UnknownChannel,
 	/// The topic is one invest must send, and neither it nor its mail can be switched off (412).
 	RequiredTopic,
-	/// The caller has no notifications of invest's to set yet: concierge does not have them as
-	/// a member of its scope (412 `account_pending`).
+	/// concierge does not have the caller as an active member of invest's scope, so they have no
+	/// notification settings here (412 `not_a_member`).
 	NotAMember,
 	/// concierge did not answer for the notification settings (503). A change whose answer was
 	/// lost may have been taken, so the page reads the settings again.
@@ -230,6 +233,10 @@ impl From<ConciergeError> for ApiError {
 			ConciergeError::Rejected { message, .. } if message.starts_with(UNKNOWN_CHANNEL) => ApiError::UnknownChannel,
 			ConciergeError::Rejected { code: Code::InvalidArgument, .. } => ApiError::UnknownTopic,
 			ConciergeError::Rejected { message, .. } if message.starts_with(REQUIRED_TOPIC) => ApiError::RequiredTopic,
+			ConciergeError::Rejected { message, .. } if message.starts_with(SCOPE_CLOSED) => ApiError::Refused {
+				code: RefusalCode::ScopeClosed,
+				message: "invest is closed".into(),
+			},
 			ConciergeError::Rejected { .. } => ApiError::NotAMember,
 			// Not a sign-out: here a refusal is this service's credential, or a token concierge
 			// took for the session a moment ago.
@@ -284,11 +291,7 @@ impl IntoResponse for ApiError {
 			ApiError::UnknownChannel => (StatusCode::BAD_REQUEST, "unknown_channel", "invest has no such notification channel".to_string()),
 			ApiError::UnknownTopic => (StatusCode::BAD_REQUEST, "unknown_topic", "invest has no such notification topic".to_string()),
 			ApiError::RequiredTopic => (StatusCode::PRECONDITION_FAILED, "required_topic", "this notice cannot be switched off".to_string()),
-			ApiError::NotAMember => (
-				StatusCode::PRECONDITION_FAILED,
-				"account_pending",
-				"your account is not known to invest yet; try again shortly".to_string(),
-			),
+			ApiError::NotAMember => (StatusCode::PRECONDITION_FAILED, "not_a_member", "this account has no notification settings in invest".to_string()),
 			ApiError::NotificationsUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "notifications_unavailable", "notification settings unavailable".to_string()),
 			ApiError::ChannelsUnavailable => (StatusCode::NOT_IMPLEMENTED, "channels_unavailable", "invest has no channel switches of its own yet".to_string()),
 			ApiError::Internal(report) => {
@@ -349,7 +352,7 @@ mod tests {
 			(ApiError::UnknownTopic, 400, "unknown_topic"),
 			(ApiError::UnknownChannel, 400, "unknown_channel"),
 			(ApiError::RequiredTopic, 412, "required_topic"),
-			(ApiError::NotAMember, 412, "account_pending"),
+			(ApiError::NotAMember, 412, "not_a_member"),
 			(ApiError::NotificationsUnavailable, 503, "notifications_unavailable"),
 			(ApiError::ChannelsUnavailable, 501, "channels_unavailable"),
 			(ApiError::Internal(color_eyre::eyre::eyre!("the store")), 500, "internal"),

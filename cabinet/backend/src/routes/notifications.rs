@@ -5,6 +5,8 @@
 //! race left behind.
 
 use axum::{Json, body::Bytes, extract::State, http::HeaderMap};
+use evconcierge_client::proto::NotificationSettings;
+use uuid::Uuid;
 
 use crate::{
 	cookies::Cookies,
@@ -14,16 +16,21 @@ use crate::{
 	state::AppState,
 };
 
-/// `GET /api/notifications/settings`. Error: `notifications_unavailable`.
+/// `GET /api/notifications/settings`. Errors: `not_a_member`, `scope_closed`,
+/// `notifications_unavailable`, `session_unavailable`.
 pub async fn get_settings(State(st): State<AppState>, jar: Cookies) -> Result<Json<dto::NotificationSettings>, ApiError> {
-	let user = require_session(&st, &jar).await?.user_id;
-	let (settings, channels) = tokio::try_join!(st.inbox.settings(user), st.channels.read(user))?;
+	let session = require_session(&st, &jar).await?;
+	// concierge answers this read for the user's id under invest's own credential and sees no
+	// token, so whether the session was revoked has to be asked first.
+	st.sessions.me(&session, false).await?;
+	let channels = async { st.channels.read(session.user_id).await.map_err(ApiError::from) };
+	let (settings, channels) = tokio::try_join!(settings_of(&st, session.user_id), channels)?;
 	Ok(Json(dto::NotificationSettings::new(settings, channels)))
 }
 
 /// `POST /api/notifications/topics` `{topic, subscribed, email_enabled}` — follow or leave one
 /// topic, and say whether it may mail. All three are required. Errors: `unknown_topic`,
-/// `required_topic`, `account_pending`, `notifications_unavailable`.
+/// `required_topic`, `not_a_member`, `scope_closed`, `notifications_unavailable`.
 pub async fn set_topic(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::NotificationSettings>, ApiError> {
 	let session = authorize_mutation(&st, &jar, &headers).await?;
 	let body = parse_body(&body);
@@ -38,15 +45,25 @@ pub async fn set_topic(State(st): State<AppState>, jar: Cookies, headers: Header
 
 /// `POST /api/notifications/channels` `{channel, enabled}` — switch one of invest's own channels.
 /// Both are required. Errors: `channels_unavailable` while concierge has none per product,
-/// `unknown_channel`, `account_pending`, `notifications_unavailable`.
+/// `unknown_channel`, `not_a_member`, `scope_closed`, `notifications_unavailable`.
 pub async fn set_channel(State(st): State<AppState>, jar: Cookies, headers: HeaderMap, body: Bytes) -> Result<Json<dto::NotificationSettings>, ApiError> {
 	let session = authorize_mutation(&st, &jar, &headers).await?;
 	let body = parse_body(&body);
 	let channel = required(&body, "channel").ok_or_else(|| ApiError::BadRequest("channel is required".into()))?;
 	let enabled = required_bool(&body, "enabled")?;
-	let settings = st.inbox.settings(session.user_id).await?;
+	let settings = settings_of(&st, session.user_id).await?;
 	let channels = st.channels.set(&session.access_token, &channel, enabled).await?.ok_or(ApiError::ChannelsUnavailable)?;
 	Ok(Json(dto::NotificationSettings::new(settings, Some(channels))))
+}
+
+/// The settings of a member. For anyone else concierge answers the empty message, so as not to
+/// say whose id it was given; a member's always carries their address.
+async fn settings_of(st: &AppState, user: Uuid) -> Result<NotificationSettings, ApiError> {
+	let settings = st.inbox.settings(user).await?;
+	if settings == NotificationSettings::default() {
+		return Err(ApiError::NotAMember);
+	}
+	Ok(settings)
 }
 
 #[cfg(test)]
@@ -64,7 +81,7 @@ mod tests {
 		notifications::{ProductChannel, ProductChannels},
 		routes::{
 			router,
-			test_support::{Harness, INVESTOR, Signed, request},
+			test_support::{Harness, INVESTOR, Signed, Standing, request},
 		},
 	};
 
@@ -121,6 +138,31 @@ mod tests {
 			})
 		);
 		assert_eq!(body["topics"][0]["required_reason"], Value::Null);
+	}
+
+	#[tokio::test]
+	async fn a_revoked_session_reads_no_settings() {
+		let Some((h, signed)) = signed().await else { return };
+		h.concierge.refuse_me();
+		let (status, body, _) = h.send(request("GET", SETTINGS, Some(&signed), None, false)).await;
+		assert_eq!((status, &body["code"]), (StatusCode::UNAUTHORIZED, &json!("unauthenticated")));
+		assert_eq!(body["account"], Value::Null);
+	}
+
+	#[tokio::test]
+	async fn no_settings_are_shown_to_a_non_member_or_in_a_closed_scope() {
+		let topic = json!({"topic": "invest:fund:quy-nhon", "subscribed": true, "email_enabled": false});
+		let channel = json!({"channel": "email", "enabled": false});
+		for (standing, code) in [(Standing::Stranger, "not_a_member"), (Standing::ScopeClosed, "scope_closed")] {
+			let Some((h, signed)) = signed().await else { return };
+			h.concierge.stand(standing);
+			let (status, body, _) = h.send(request("GET", SETTINGS, Some(&signed), None, false)).await;
+			assert_eq!((status, &body["code"]), (StatusCode::PRECONDITION_FAILED, &json!(code)));
+			for (uri, change) in [(TOPICS, &topic), (CHANNELS, &channel)] {
+				let (status, body) = post(&h, &signed, uri, change.clone()).await;
+				assert_eq!((status, &body["code"]), (StatusCode::PRECONDITION_FAILED, &json!(code)), "{uri}");
+			}
+		}
 	}
 
 	#[tokio::test]
